@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
+  CalendarRange,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   CircleAlert,
   FileSpreadsheet,
   Info,
+  Landmark,
   Pencil,
   Plus,
   Save,
@@ -118,65 +120,110 @@ export function BankAccountsImportCard({
     <Card>
       <CardHeader>
         <CardTitle>Importa dai conti</CardTitle>
+        {doc.bankAccounts.length ? (
+          <CardDescription>
+            Puoi scaricare anche qualche giorno in più: i movimenti già presenti
+            vengono riconosciuti. Si importano solo i movimenti contabilizzati;
+            quelli in attesa entrano con un import successivo.
+          </CardDescription>
+        ) : null}
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent>
         {!doc.bankAccounts.length ? (
           <p className="text-sm text-muted-foreground">
             Per importare i movimenti da file XLSX o CSV, crea prima un conto
             (per esempio Fineco o Revolut) in Impostazioni → Conti bancari.
           </p>
         ) : (
-          <ul className="divide-y">
+          <ul className="grid gap-3 md:grid-cols-2">
             {doc.bankAccounts.map((account) => {
               const { lastExpense, exportFrom } = bankAccountImportStatus(
                 doc,
                 account.id,
               );
+              const imported = doc.bankExpenses.filter(
+                (expense) => expense.accountId === account.id,
+              ).length;
               return (
                 <li
                   key={account.id}
-                  className="flex flex-wrap items-center gap-4 py-3 first:pt-0 last:pb-0"
+                  className="flex min-w-0 flex-col gap-3 rounded-xl border bg-muted/20 p-4"
                 >
-                  <div className="min-w-60 flex-1 space-y-1 text-sm">
-                    <p className="font-medium">{account.name}</p>
-                    <p className="text-muted-foreground">
-                      {lastExpense
-                        ? `Ultima spesa importata: ${dateIt(lastExpense.date)} · ${lastExpense.description} · ${eur(lastExpense.amount)}`
-                        : 'Nessuna spesa importata.'}
-                    </p>
-                    {exportFrom ? (
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                      <Landmark className="size-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{account.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {bankImportPresetName(account.importConfig) ??
+                          'Formato da scegliere'}{' '}
+                        · {imported}{' '}
+                        {imported === 1
+                          ? 'movimento importato'
+                          : 'movimenti importati'}
+                      </p>
+                    </div>
+                    <Button
+                      disabled={readOnly || importing}
+                      onClick={() =>
+                        account.importConfig
+                          ? void appState.importBankExpenses(account.id)
+                          : setChoosing(account)
+                      }
+                    >
+                      {importing ? <Spinner aria-hidden="true" /> : <Upload />}
+                      {importing ? 'Importazione in corso…' : 'Importa'}
+                    </Button>
+                  </div>
+                  {exportFrom ? (
+                    <div className="flex gap-2.5 rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm">
+                      <CalendarRange
+                        className="mt-0.5 size-4 shrink-0 text-primary"
+                        aria-hidden="true"
+                      />
                       <p>
                         Scarica il file dal{' '}
                         <strong>{dateIt(exportFrom)}</strong> a oggi.
-                        {account.pendingSince === exportFrom
-                          ? ' Da questa data c’erano movimenti in attesa, non ancora importati.'
-                          : ''}
+                        {account.pendingSince === exportFrom ? (
+                          <span className="block text-xs text-muted-foreground">
+                            Da questa data c’erano movimenti in attesa, non
+                            ancora importati.
+                          </span>
+                        ) : null}
                       </p>
-                    ) : null}
+                    </div>
+                  ) : null}
+                  <div className="mt-auto border-t pt-3 text-sm">
+                    {lastExpense ? (
+                      <>
+                        <p className="text-xs text-muted-foreground">
+                          Ultima spesa importata
+                        </p>
+                        <p className="flex items-baseline justify-between gap-3">
+                          <span
+                            className="truncate"
+                            title={lastExpense.description}
+                          >
+                            {dateIt(lastExpense.date)} ·{' '}
+                            {lastExpense.description}
+                          </span>
+                          <span className="shrink-0 font-medium tabular-nums">
+                            {eur(lastExpense.amount)}
+                          </span>
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-muted-foreground">
+                        Nessuna spesa importata.
+                      </p>
+                    )}
                   </div>
-                  <Button
-                    disabled={readOnly || importing}
-                    onClick={() =>
-                      account.importConfig
-                        ? void appState.importBankExpenses(account.id)
-                        : setChoosing(account)
-                    }
-                  >
-                    {importing ? <Spinner aria-hidden="true" /> : <Upload />}
-                    {importing ? 'Importazione in corso…' : 'Importa'}
-                  </Button>
                 </li>
               );
             })}
           </ul>
         )}
-        {doc.bankAccounts.length ? (
-          <p className="text-xs text-muted-foreground">
-            Puoi scaricare anche qualche giorno in più: i movimenti già presenti
-            vengono riconosciuti. Si importano solo i movimenti contabilizzati;
-            quelli in attesa entrano con un import successivo.
-          </p>
-        ) : null}
       </CardContent>
       {choosing ? (
         <BankFormatChoice

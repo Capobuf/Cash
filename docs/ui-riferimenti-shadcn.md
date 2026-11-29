@@ -86,3 +86,8 @@ Nota: `npx shadcn add` di un blocco crea file nuovi (es. `app-sidebar.tsx`, `sec
 | Movimenti: filtri nella testata della tabella, barra di selezione solo con righe selezionate, azioni nel menu "…", descrizioni a 2 righe | `datatable-advanced-01` | `views/BankMovementsView.tsx` |
 | Breadcrumb nell'intestazione (sezione › Spese) | `dashboard-shell-01` | `components/Layout.tsx`, `ui/breadcrumb.tsx` (ufficiale) |
 | Categorie in griglia a muratura con azioni a icona; il motivo del blocco eliminazione va nel tooltip | `widget-component-22` | `views/BankCategoriesView.tsx`, `components/IconAction.tsx` |
+| Panoramica finanziaria a schede (Flussi · Andamento e clienti · Fisco e fonti · Dettagli e documenti), barra schede fissa in alto: da ~7.700 px a ~2.000 px | `empty-state-07` (tab Overview/Details) | `components/FinancialOverviewDashboard.tsx` |
+| Barra "Come si ripartisce l'incassato" (uscite + ancora da versare + disponibilità), mostrata solo se tutte le parti sono note e non negative | `statistics-component-19` | `components/BreakdownBar.tsx` |
+| Importa dai conti: una scheda per conto con formato, movimenti importati, finestra "Scarica dal … a oggi" evidenziata e ultima spesa | `widget-component-24` | `components/BankAccounts.tsx` |
+
+Non fatto: trascinamento del file sull'import (`file-upload-03`). L'import passa dalla finestra di dialogo del processo principale; per accettare un file trascinato servirebbe un nuovo canale IPC nel preload.

@@ -5,13 +5,18 @@ import {
   BadgeCheck,
   CircleAlert,
   Clock3,
+  ChartColumn,
   Landmark,
   Maximize2,
   Minimize2,
   ReceiptText,
   Scale,
+  TableProperties,
   WalletCards,
+  Workflow,
 } from 'lucide-react';
+import { BreakdownBar } from '@/components/BreakdownBar';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { StatCard } from '@/components/StatCard';
 import {
   Bar,
@@ -758,24 +763,93 @@ export function FinancialOverviewDashboard({
         onFiscalCorrection={onFiscalCorrection}
         correctionDisabled={correctionDisabled}
       />
-      <section aria-label="Flussi" className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">Flussi</h2>
-        <AnnualFlow overview={overview} />
-        <MonthlyFlow overview={overview} />
-      </section>
-      {overview.analysis ? (
-        <FinancialCharts
-          analysis={overview.analysis}
-          bankCategories={categories}
-        />
-      ) : null}
-      <section aria-label="Tabelle" className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">Tabelle</h2>
-        <FiscalProjection overview={overview} />
-        <SourceComparison overview={overview} />
-        <MonthlyDetail overview={overview} />
-        {children}
-      </section>
+      <CollectedBreakdown overview={overview} />
+      {/* keepMounted: hidden panels stay rendered, so charts and tables keep their state. */}
+      <Tabs defaultValue="flows" className="min-w-0 gap-4">
+        <TabsList className="sticky top-18 z-10 h-9! w-full justify-start overflow-x-auto bg-muted/95 backdrop-blur sm:w-fit">
+          <TabsTrigger value="flows">
+            <Workflow />
+            Flussi
+          </TabsTrigger>
+          {overview.analysis ? (
+            <TabsTrigger value="trends">
+              <ChartColumn />
+              Andamento e clienti
+            </TabsTrigger>
+          ) : null}
+          <TabsTrigger value="fiscal">
+            <Landmark />
+            Fisco e fonti
+          </TabsTrigger>
+          <TabsTrigger value="details">
+            <TableProperties />
+            Dettagli e documenti
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="flows" keepMounted className="min-w-0 space-y-4">
+          <section aria-label="Flussi" className="min-w-0 space-y-4">
+            <AnnualFlow overview={overview} />
+            <MonthlyFlow overview={overview} />
+          </section>
+        </TabsContent>
+        {overview.analysis ? (
+          <TabsContent value="trends" keepMounted className="min-w-0 space-y-4">
+            <FinancialCharts
+              analysis={overview.analysis}
+              bankCategories={categories}
+            />
+          </TabsContent>
+        ) : null}
+        <TabsContent value="fiscal" keepMounted className="min-w-0 space-y-4">
+          <FiscalProjection overview={overview} />
+          <SourceComparison overview={overview} />
+        </TabsContent>
+        <TabsContent value="details" keepMounted className="min-w-0 space-y-4">
+          <section aria-label="Tabelle" className="min-w-0 space-y-4">
+            <MonthlyDetail overview={overview} />
+            {children}
+          </section>
+        </TabsContent>
+      </Tabs>
     </div>
+  );
+}
+
+// Collected = bank outflows + fiscal remainder + availability (see financial-overview.ts).
+function CollectedBreakdown({ overview: o }: { overview: FinancialOverview }) {
+  const parts = [o.bankExpenses, o.fiscalReserve, o.estimatedAvailability];
+  if (
+    o.collectedRevenue === undefined ||
+    !d(o.collectedRevenue).gt(0) ||
+    parts.some((part) => part === undefined || d(part).lt(0))
+  )
+    return null;
+  const [bank, reserve, available] = parts as string[];
+  return (
+    <BreakdownBar
+      title={`Come si ripartisce l’incassato ${o.year}`}
+      total={eur(o.collectedRevenue)}
+      description="Uscite dal conto, imposte ancora da versare e disponibilità stimata."
+      segments={[
+        {
+          label: 'Uscite dal conto',
+          value: Number(bank),
+          display: eur(bank),
+          color: 'var(--muted-foreground)',
+        },
+        {
+          label: 'Ancora da versare',
+          value: Number(reserve),
+          display: eur(reserve),
+          color: 'var(--chart-4)',
+        },
+        {
+          label: 'Disponibilità stimata',
+          value: Number(available),
+          display: eur(available),
+          color: 'var(--chart-1)',
+        },
+      ]}
+    />
   );
 }
