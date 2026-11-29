@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 12;
+export const CURRENT_SCHEMA_VERSION = 13;
 
 export interface EntityMeta {
   id: string;
@@ -426,20 +426,32 @@ export interface FicFinancialSnapshot {
   pendingReceivedDocuments?: FicPendingReceivedDocument[];
 }
 
+/** One booked bank movement, debit or credit: the single movement register.
+ * Manual registrations have no account and no source. */
 export interface BankExpense extends EntityMeta {
+  /** Booking day. */
   date: string;
   description: string;
+  /** Signed: negative debit, positive credit; never zero. */
   amount: DecimalString;
   categoryIds: string[];
   excludedFromCalculations?: boolean;
   accountId?: string;
   /** HH:MM as written in the bank file (Revolut: already Europe/Rome), never shifted
-   * by the computer's timezone; shown only, not part of the identity. */
+   * by the computer's timezone. */
   time?: string;
+  /** The row as the bank file stated it when imported: the import identity,
+   * never changed by editing the movement. Absent on legacy and manual ones. */
+  source?: BankExpenseRow;
 }
+
+export const bankNames = ['Fineco', 'Revolut'] as const;
+export type BankName = (typeof bankNames)[number];
 
 export interface BankAccount extends EntityMeta {
   name: string;
+  /** Absent only on legacy accounts whose bank could not be recognized. */
+  bank?: BankName;
   /** Earliest pending movement skipped by the last import into this account. */
   pendingSince?: string;
   /** How to read this bank's export; absent until the user chooses it. */

@@ -30,7 +30,7 @@ describe('migrazione fiscale allo schema corrente', () => {
     await writeFile(path, JSON.stringify(legacy));
     expect(await previewMigration(path)).toMatchObject({
       ok: true,
-      value: { fromVersion: 9, toVersion: 12 },
+      value: { fromVersion: 9, toVersion: 13 },
     });
     const migrated = await importJsonArchive(path, `${path}.sqlite`);
     if (!migrated.ok) throw new Error(migrated.error.message);
@@ -85,7 +85,7 @@ describe('migrazione fiscale allo schema corrente', () => {
         ...meta(),
         description: 'F24',
         date: '2026-06-01',
-        amount: '7000.00',
+        amount: '-7000.00',
         categoryIds: [taxId],
       },
     ];
@@ -162,7 +162,7 @@ describe('migrazione fiscale allo schema corrente', () => {
     const preview = await previewMigration(path);
     expect(preview).toMatchObject({
       ok: true,
-      value: { fromVersion: 8, toVersion: 12, blockers: [] },
+      value: { fromVersion: 8, toVersion: 13, blockers: [] },
     });
     if (!preview.ok) throw new Error(preview.error.message);
     expect(preview.value.changes.join(' ')).toContain(
@@ -195,7 +195,7 @@ describe('migrazione fiscale allo schema corrente', () => {
 
   it('crea e valida documenti correnti senza il contenitore abbandonato', () => {
     const document = createEmptyDocument();
-    expect(document.schemaVersion).toBe(12);
+    expect(document.schemaVersion).toBe(13);
     expect(document).not.toHaveProperty('financialProvisions');
     expect(
       parseDocument({
@@ -223,7 +223,7 @@ describe('migrazione fiscale allo schema corrente', () => {
           ...meta(),
           description: 'F24',
           date: '2026-06-01',
-          amount: '6000.00',
+          amount: '-6000.00',
           categoryIds: [category.id],
         },
       ];
@@ -271,7 +271,7 @@ describe('migrazione fiscale allo schema corrente', () => {
       });
       expect(await previewMigration(path)).toMatchObject({
         ok: true,
-        value: { fromVersion: version, toVersion: 12, blockers: [] },
+        value: { fromVersion: version, toVersion: 13, blockers: [] },
       });
       expect(await readFile(path, 'utf8')).toBe(bytes);
       const migrated = await importJsonArchive(path, `${path}.sqlite`);

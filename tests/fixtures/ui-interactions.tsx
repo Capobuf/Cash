@@ -1113,7 +1113,7 @@ export async function runUiChecks() {
       ...meta(),
       date: '2026-01-01',
       description: 'Adobe',
-      amount: '10.00',
+      amount: '-10.00',
       categoryIds: [],
     });
     await render(
@@ -1738,7 +1738,7 @@ export async function runFinancialFlowChecks() {
       ...meta(),
       date: '2026-01-01',
       description: 'Spese operative',
-      amount: '10000.00',
+      amount: '-10000.00',
       categoryIds: [],
     },
   ];

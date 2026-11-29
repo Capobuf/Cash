@@ -263,6 +263,7 @@ export class AppState {
       }
       const { added, duplicates, repeatedInFile } = deduplicateBankExpenses(
         this.document.bankExpenses,
+        accountId,
         parsed.data.rows,
       );
       const pendingSince = (document: CashDocument) =>

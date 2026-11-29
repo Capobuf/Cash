@@ -1,6 +1,8 @@
 import {
+  bankNames,
   err,
   meta,
+  type BankName,
   nowIso,
   ok,
   type BankAccount,
@@ -66,6 +68,14 @@ export function bankImportPresetName(
       ([, preset]) => json(preset) === json(config),
     )?.[0] ?? 'Personalizzato'
   );
+}
+
+/** The bank whose own format this is; a custom format names no bank. */
+export function bankOfImportConfig(
+  config: BankImportConfig | undefined,
+): BankName | undefined {
+  const name = bankImportPresetName(config);
+  return bankNames.find((bank) => bank === name);
 }
 
 const minDate = (...dates: (string | undefined)[]): string | undefined =>

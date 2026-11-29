@@ -76,8 +76,8 @@ describe('regole di importazione configurabili', () => {
       ok: true,
       value: {
         rows: [
-          { date: '2026-11-02', description: 'Bar Centrale', amount: '3.50' },
-          { date: '2026-11-03', description: 'Bonifico', amount: '1200.00' },
+          { date: '2026-11-02', description: 'Bar Centrale', amount: '-3.50' },
+          { date: '2026-11-03', description: 'Bonifico', amount: '-1200.00' },
         ],
         ignoredIncome: 1,
         skippedPending: 1,
@@ -127,7 +127,7 @@ describe('regole di importazione configurabili', () => {
     ).toEqual({
       ok: true,
       value: {
-        rows: [{ date: '2026-11-01', description: 'Treno', amount: '9.90' }],
+        rows: [{ date: '2026-11-01', description: 'Treno', amount: '-9.90' }],
         ignoredIncome: 1,
         skippedPending: 0,
       },

@@ -39,28 +39,28 @@ function fixture() {
       ...meta(),
       date: '2026-01-05',
       description: 'Licenza',
-      amount: '10.10',
+      amount: '-10.10',
       categoryIds: [software.id],
     },
     {
       ...meta(),
       date: '2026-02-06',
       description: 'HOSTING',
-      amount: '20.20',
+      amount: '-20.20',
       categoryIds: [hosting.id],
     },
     {
       ...meta(),
       date: '2026-02-07',
       description: 'Spesa da classificare',
-      amount: '30.30',
+      amount: '-30.30',
       categoryIds: [],
     },
     {
       ...meta(),
       date: '2025-12-31',
       description: 'Anno precedente',
-      amount: '99.00',
+      amount: '-99.00',
       categoryIds: [travel.id],
     },
   ];
@@ -226,8 +226,8 @@ describe('uscite dal conto', () => {
         [],
       ).uncategorized.count,
     ).toBe(3);
-    const imported = deduplicateBankExpenses(doc.bankExpenses, [
-      { date: '2027-01-01', description: 'HOSTING', amount: '5.00' },
+    const imported = deduplicateBankExpenses(doc.bankExpenses, 'conto', [
+      { date: '2027-01-01', description: 'HOSTING', amount: '-5.00' },
     ]).added[0]!;
     expect(imported.categoryIds).toEqual([]);
     expect(effectiveCategoryIds(imported, rules)).toEqual([hosting.id]);
@@ -288,13 +288,14 @@ describe('uscite dal conto', () => {
 
   it('deduplica intersezioni e righe ripetute, senza cambiare categorie o distinguere descrizioni per euristica', () => {
     const { doc } = fixture();
+    doc.bankExpenses[0]!.accountId = 'conto';
     const before = structuredClone(doc);
     const added = {
       date: '2027-01-01',
       description: '  Nuova\n spesa  ',
-      amount: '1.00',
+      amount: '-1.00',
     };
-    const result = deduplicateBankExpenses(doc.bankExpenses, [
+    const result = deduplicateBankExpenses(doc.bankExpenses, 'conto', [
       doc.bankExpenses[0]!,
       added,
       added,
@@ -302,14 +303,40 @@ describe('uscite dal conto', () => {
     ]);
     expect(result.duplicates).toBe(1);
     expect(result.repeatedInFile).toBe(1);
+    expect(result.outcomes).toEqual(['present', 'new', 'repeated', 'new']);
     expect(result.added).toHaveLength(2);
-    expect(result.added[0]?.description).toBe('Nuova spesa');
-    expect(result.added[0]?.categoryIds).toEqual([]);
+    expect(result.added[0]).toMatchObject({
+      description: 'Nuova spesa',
+      categoryIds: [],
+      accountId: 'conto',
+      source: {
+        date: '2027-01-01',
+        description: 'Nuova spesa',
+        amount: '-1.00',
+      },
+    });
     expect(doc).toEqual(before);
     expect(
-      deduplicateBankExpenses([...doc.bankExpenses, ...result.added], [added])
-        .added,
+      deduplicateBankExpenses([...doc.bankExpenses, ...result.added], 'conto', [
+        added,
+      ]).added,
     ).toHaveLength(0);
+    // Another account's identical movements are not duplicates.
+    expect(
+      deduplicateBankExpenses(doc.bankExpenses, 'altro', [
+        doc.bankExpenses[0]!,
+        added,
+      ]).added,
+    ).toHaveLength(2);
+    // A customized description leaves the import identity as it was.
+    const customized = result.added.map((expense) => ({
+      ...expense,
+      description: 'Descrizione personalizzata',
+      date: '2027-01-02',
+    }));
+    expect(
+      deduplicateBankExpenses(customized, 'conto', [added]).duplicates,
+    ).toBe(1);
   });
 
   it('filtra anno, descrizione, padre e figlio; solo non categorizzati prevale sul filtro categoria', () => {
@@ -438,11 +465,22 @@ describe('uscite dal conto', () => {
     invalid((copy) => {
       copy.bankExpenseCategories = [];
     });
-    invalid((copy) =>
-      copy.bankExpenses.push({ ...copy.bankExpenses[0]!, ...meta() }),
-    );
+    // Identical movements are legitimate: no uniqueness beyond the id.
+    const repeated = structuredClone(doc);
+    repeated.bankExpenses.push({ ...repeated.bankExpenses[0]!, ...meta() });
+    expect(cashDocumentSchema.safeParse(repeated).success).toBe(true);
     invalid((copy) => {
       copy.bankExpenses[0]!.amount = '0.00';
+    });
+    invalid((copy) => {
+      copy.bankExpenses[0]!.amount = '-0.00';
+    });
+    invalid((copy) => {
+      copy.bankExpenses[0]!.source = {
+        date: '2026-01-05',
+        description: 'Licenza',
+        amount: '-10.10',
+      };
     });
     invalid((copy) => {
       copy.bankExpenses[0]!.amount = 'invalid';

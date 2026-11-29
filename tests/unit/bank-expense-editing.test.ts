@@ -26,7 +26,7 @@ function fixture() {
       updatedAt: '2020-01-01T00:00:00.000Z',
       date: '2026-01-01',
       description: 'PAYPAL',
-      amount: '10.00',
+      amount: '-10.00',
       categoryIds: [a.id],
     },
     {
@@ -34,14 +34,14 @@ function fixture() {
       updatedAt: '2020-01-01T00:00:00.000Z',
       date: '2026-02-01',
       description: 'Acquisto',
-      amount: '20.00',
+      amount: '-20.00',
       categoryIds: [b.id],
     },
     {
       ...meta(),
       date: '2025-01-01',
       description: 'Storico',
-      amount: '30.00',
+      amount: '-30.00',
       categoryIds: [],
     },
   ];
@@ -114,7 +114,7 @@ describe('creazione, modifica ed operazioni multiple sulle spese', () => {
     expect(result.value).toMatchObject({
       date: '2026-03-01',
       description: 'PAYPAL *ADOBE',
-      amount: '34.90',
+      amount: '-34.90',
       categoryIds: [a.id],
     });
     expect(automaticCategoryIds(result.value, doc.bankExpenseRules)).toEqual([
@@ -165,26 +165,74 @@ describe('creazione, modifica ed operazioni multiple sulle spese', () => {
     ).toBe('19.95');
   });
 
-  it('rifiuta duplicati nella creazione e nella modifica, ma accetta il salvataggio della stessa spesa', () => {
+  it('accetta movimenti identici nella creazione e nella modifica, senza un vincolo di unicità', () => {
     const { doc } = fixture();
-    const row = doc.bankExpenses[0]!;
-    expect(prepareBankExpense(doc, row).ok).toBe(false);
-    expect(prepareBankExpense(doc, row, doc.bankExpenses[1]!.id).ok).toBe(
-      false,
-    );
+    const row = { ...doc.bankExpenses[0]!, amount: '10,00' };
+    expect(prepareBankExpense(doc, row).ok).toBe(true);
+    expect(prepareBankExpense(doc, row, doc.bankExpenses[1]!.id).ok).toBe(true);
     expect(prepareBankExpense(doc, row, row.id).ok).toBe(true);
-    expect(
-      prepareBankExpense(doc, {
-        ...row,
-        description: '  PAYPAL  ',
-        amount: '010,0',
-      }).ok,
-    ).toBe(false);
+    const same = prepareBankExpense(doc, {
+      ...row,
+      description: '  PAYPAL  ',
+      amount: '010,0',
+    });
+    expect(same).toMatchObject({
+      ok: true,
+      value: { description: 'PAYPAL', amount: '-10.00' },
+    });
+    if (!same.ok) return;
+    doc.bankExpenses.push(same.value);
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+  });
+
+  it('conserva fonte di import e verso del movimento modificando descrizione e importo', () => {
+    const { doc } = fixture();
+    const account = { ...meta(), name: 'Conto' };
+    doc.bankAccounts = [account];
+    const source = {
+      date: '2026-01-01',
+      description: 'PAYPAL',
+      amount: '-10.00',
+    };
+    Object.assign(doc.bankExpenses[0]!, { accountId: account.id, source });
+    doc.bankExpenses[1]!.amount = '20.00';
+    const debit = prepareBankExpense(
+      doc,
+      {
+        date: '2026-01-03',
+        description: 'Abbonamento personalizzato',
+        amount: '12,00',
+        categoryIds: [],
+      },
+      doc.bankExpenses[0]!.id,
+    );
+    expect(debit).toMatchObject({
+      ok: true,
+      value: {
+        description: 'Abbonamento personalizzato',
+        date: '2026-01-03',
+        amount: '-12.00',
+        accountId: account.id,
+        source,
+      },
+    });
+    const credit = prepareBankExpense(
+      doc,
+      {
+        date: '2026-02-01',
+        description: 'Rimborso',
+        amount: '25,00',
+        categoryIds: [],
+      },
+      doc.bankExpenses[1]!.id,
+    );
+    expect(credit).toMatchObject({ ok: true, value: { amount: '25.00' } });
+    expect(credit.ok && 'source' in credit.value).toBe(false);
   });
 
   it('rifiuta importi invalidi, date impossibili, descrizioni vuote e riferimenti rimossi', () => {
     const { doc } = fixture();
-    const row = doc.bankExpenses[0]!;
+    const row = { ...doc.bankExpenses[0]!, amount: '10,00' };
     for (const amount of [
       '',
       '-1',
@@ -256,8 +304,9 @@ describe('creazione, modifica ed operazioni multiple sulle spese', () => {
     expect(doc.bankExpenseCategories).toEqual(before.bankExpenseCategories);
     expect(doc.bankExpenseRules).toEqual(before.bankExpenseRules);
     expect(
-      deduplicateBankExpenses(doc.bankExpenses, [before.bankExpenses[0]!])
-        .added,
+      deduplicateBankExpenses(doc.bankExpenses, 'conto', [
+        before.bankExpenses[0]!,
+      ]).added,
     ).toHaveLength(1);
     expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
   });

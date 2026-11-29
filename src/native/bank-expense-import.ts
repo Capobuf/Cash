@@ -270,7 +270,8 @@ function parseSheet(
       const parsed = bankExpenseRowSchema.safeParse({
         date: moment.date,
         description: normalizeBankDescription(description),
-        amount: debit.toFixed(2),
+        // Signed register: an outflow is a negative movement.
+        amount: debit.neg().toFixed(2),
         ...(time ? { time } : {}),
       });
       if (!parsed.success)

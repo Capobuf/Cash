@@ -11,7 +11,10 @@ import {
   openArchive,
   saveArchive,
 } from '../../src/native/persistence';
-import { downgradeToStorageV2 } from '../fixtures/storage-v2';
+import {
+  downgradeToStorageV2,
+  downgradeToStorageV5,
+} from '../fixtures/storage-v2';
 import { bankImportPresets } from '../../src/domain/bank-accounts';
 
 const directories: string[] = [];
@@ -36,7 +39,7 @@ function documentWithExpense() {
       ...meta(),
       date: '2026-11-21',
       description: 'Negozio',
-      amount: '57.03',
+      amount: '-57.03',
       categoryIds: [],
     },
   ];
@@ -68,7 +71,7 @@ describe('conti bancari nell’archivio SQLite', () => {
       db.close();
     }
     const migrated = unwrap(await openArchive(path));
-    expect(migrated.storageVersion).toBe(5);
+    expect(migrated.storageVersion).toBe(6);
     expect(migrated.document!.bankAccounts).toEqual([]);
     expect(migrated.document!.bankExpenses).toEqual(
       created.document!.bankExpenses,
@@ -93,6 +96,7 @@ describe('conti bancari nell’archivio SQLite', () => {
     closeArchive(path);
     const db = new DatabaseSync(path);
     try {
+      downgradeToStorageV5(db);
       db.exec(
         'ALTER TABLE bank_accounts DROP COLUMN importConfig; ALTER TABLE bank_expenses DROP COLUMN time; PRAGMA user_version=3',
       );
@@ -100,7 +104,7 @@ describe('conti bancari nell’archivio SQLite', () => {
       db.close();
     }
     const migrated = unwrap(await openArchive(path));
-    expect(migrated.storageVersion).toBe(5);
+    expect(migrated.storageVersion).toBe(6);
     expect(migrated.document!.bankAccounts).toEqual([account]);
     const next = structuredClone(migrated.document!);
     next.bankAccounts[0]!.importConfig = bankImportPresets.Revolut;

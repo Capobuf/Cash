@@ -20,11 +20,12 @@ import {
   bankImportDraft,
   bankImportPresetName,
   bankImportPresets,
+  bankOfImportConfig,
   prepareBankAccount,
   type BankImportDraft,
 } from '../../domain/bank-accounts';
 import {
-  bankExpenseIdentity,
+  bankImportIdentity,
   deduplicateBankExpenses,
 } from '../../domain/bank-expenses';
 import {
@@ -457,6 +458,9 @@ function saveImportConfig(
     );
     if (!target) return;
     target.importConfig = config;
+    // Choosing a bank's format names the bank; a custom one keeps the choice made.
+    const bank = bankOfImportConfig(config);
+    if (bank) target.bank = bank;
     touch(target);
   });
 }
@@ -740,13 +744,17 @@ function BankAccountPage({
     bankImportPresets,
   ) as (keyof typeof bankImportPresets)[];
   const result = previewed?.ok
-    ? deduplicateBankExpenses(doc.bankExpenses, previewed.value.rows)
+    ? deduplicateBankExpenses(
+        doc.bankExpenses,
+        account.id,
+        previewed.value.rows,
+      )
     : undefined;
-  // The same checks as the import, row by row, to label the sample file.
+  // The import's own outcomes, row by row, to label the sample file: booked
+  // rows appear in the preview in the same order as in the import.
   const outcomes = new Map<number, RowOutcome>();
-  if (previewed?.ok) {
-    const present = new Set(doc.bankExpenses.map(bankExpenseIdentity));
-    const seen = new Set<string>();
+  if (previewed?.ok && result) {
+    let booked = 0;
     for (const outcome of previewed.value.outcomes) {
       if (outcome.kind !== 'expense') {
         outcomes.set(
@@ -755,16 +763,15 @@ function BankAccountPage({
         );
         continue;
       }
-      const key = bankExpenseIdentity(outcome.expense);
+      const kind = result.outcomes[booked++];
       outcomes.set(
         outcome.row,
-        present.has(key)
+        kind === 'present'
           ? 'Già in Cash'
-          : seen.has(key)
+          : kind === 'repeated'
             ? 'Ripetuta nel file'
             : 'Nuova',
       );
-      seen.add(key);
     }
   }
   return (
@@ -1209,8 +1216,8 @@ function BankAccountPage({
                     <TableBody>
                       {result?.added.map((expense) => (
                         <TableRow
-                          // ids are new on every render; the row identity is unique here.
-                          key={bankExpenseIdentity(expense)}
+                          // ids are new on every render; the import identity is unique here.
+                          key={bankImportIdentity(expense.source!)}
                         >
                           <TableCell className="tabular-nums">
                             {dateIt(expense.date)}

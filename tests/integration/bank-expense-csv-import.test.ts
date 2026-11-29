@@ -65,19 +65,19 @@ describe('Importazione CSV bancario', () => {
           {
             date: '2026-06-25',
             description: 'Commissione per la consegna della carta',
-            amount: '6.99',
+            amount: '-6.99',
             time: '16:57',
           },
           {
             date: '2026-06-30',
             description: 'Negozio',
-            amount: '57.03',
+            amount: '-57.03',
             time: '13:27',
           },
           {
             date: '2026-06-30',
             description: 'Pagamento con commissione',
-            amount: '10.15',
+            amount: '-10.15',
             time: '13:27',
           },
         ],
@@ -100,7 +100,7 @@ describe('Importazione CSV bancario', () => {
           {
             date: '2026-07-01',
             description: 'Caffè, "Centro" Roma',
-            amount: '57.03',
+            amount: '-57.03',
             time: '05:42',
           },
         ],
@@ -174,7 +174,7 @@ describe('Importazione CSV bancario', () => {
     );
     expect(result).toMatchObject({
       ok: true,
-      value: { rows: [{ description: 'Negozio', amount: '57.03' }] },
+      value: { rows: [{ description: 'Negozio', amount: '-57.03' }] },
     });
   });
 
@@ -184,14 +184,17 @@ describe('Importazione CSV bancario', () => {
       Revolut,
     );
     if (!parsed.ok) throw new Error(parsed.error.message);
-    const first = deduplicateBankExpenses([], parsed.value.rows);
+    const first = deduplicateBankExpenses([], 'conto', parsed.value.rows);
     expect(first.added).toHaveLength(1);
     expect(first.duplicates).toBe(0);
     expect(first.repeatedInFile).toBe(1);
-    expect(deduplicateBankExpenses(first.added, parsed.value.rows)).toEqual({
+    expect(
+      deduplicateBankExpenses(first.added, 'conto', parsed.value.rows),
+    ).toEqual({
       added: [],
       duplicates: 2,
       repeatedInFile: 0,
+      outcomes: ['present', 'present'],
     });
   });
 
@@ -222,7 +225,9 @@ describe('Importazione CSV bancario', () => {
     expect(await readBankExpenseFile(path, Fineco)).toMatchObject({
       ok: true,
       value: {
-        rows: [{ date: '2026-06-30', description: 'Negozio', amount: '57.03' }],
+        rows: [
+          { date: '2026-06-30', description: 'Negozio', amount: '-57.03' },
+        ],
       },
     });
     expect(

@@ -84,7 +84,7 @@ describe('XLSX bancario nativo e archivio corrente', () => {
         skippedPending: 2,
         pendingFrom: '2026-09-30',
         rows: [
-          { date: '2025-02-01', amount: '11.54', description: 'Fallback' },
+          { date: '2025-02-01', amount: '-11.54', description: 'Fallback' },
         ],
       },
     });
@@ -117,7 +117,7 @@ describe('XLSX bancario nativo e archivio corrente', () => {
       value: {
         ignoredIncome: 6,
         skippedPending: 0,
-        rows: [{ date: '2026-01-01', description: 'Uscita', amount: '34.90' }],
+        rows: [{ date: '2026-01-01', description: 'Uscita', amount: '-34.90' }],
       },
     });
   });
@@ -154,7 +154,7 @@ describe('XLSX bancario nativo e archivio corrente', () => {
       parseBankExpenseWorkbook(book, bankImportPresets.Fineco),
     ).toMatchObject({
       ok: true,
-      value: { rows: [{ date: '1904-01-01', amount: '1.25' }] },
+      value: { rows: [{ date: '1904-01-01', amount: '-1.25' }] },
     });
     sheet.getCell('A3').value = 'Altro';
     book.addWorksheet('Secondo').addRow(headers);
@@ -208,7 +208,7 @@ describe('XLSX bancario nativo e archivio corrente', () => {
     });
     expect(await previewMigration(path)).toMatchObject({
       ok: true,
-      value: { fromVersion: 5, toVersion: 12, blockers: [] },
+      value: { fromVersion: 5, toVersion: 13, blockers: [] },
     });
     const migrated = await importJsonArchive(path, `${path}.sqlite`);
     if (!migrated.ok) throw new Error(migrated.error.message);
@@ -227,7 +227,7 @@ describe('XLSX bancario nativo e archivio corrente', () => {
       ...meta(),
       date: '2026-01-01',
       description: 'Licenza',
-      amount: '25.00',
+      amount: '-25.00',
       categoryIds: [category.id],
     });
     updated.bankExpenseRules.push({
@@ -319,14 +319,14 @@ describe('XLSX bancario nativo e archivio corrente', () => {
         ...meta(),
         date: '2026-01-01',
         description: 'Con categoria',
-        amount: '10.00',
+        amount: '-10.00',
         categoryId: category.id,
       },
       {
         ...meta(),
         date: '2026-01-02',
         description: 'Senza categoria',
-        amount: '20.00',
+        amount: '-20.00',
       },
     ];
     const path = join(await directory(), 'legacy-categories.json');

@@ -3,7 +3,7 @@ import { parseDocument, documentHeaderSchema } from '../domain/schema';
 import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
 
-export const STORAGE_VERSION = 5;
+export const STORAGE_VERSION = 6;
 export const APPLICATION_ID = 0x43415348;
 
 type Row = Record<string, SQLInputValue>;
@@ -90,18 +90,19 @@ const tables: Table[] = [
   },
   {
     name: 'bank_accounts',
-    // importConfig is last: storage v4 added it with ALTER TABLE.
-    fields: `${meta}, name TEXT NOT NULL, pendingSince TEXT, importConfig TEXT`,
+    // importConfig and bank are last: storage v4 and v6 added them with ALTER TABLE.
+    fields: `${meta}, name TEXT NOT NULL, pendingSince TEXT, importConfig TEXT, bank TEXT`,
     keys: ['id'],
     json: ['importConfig'],
   },
   {
     name: 'bank_expenses',
-    // accountId and time are last: storage v3 and v5 added them with ALTER TABLE.
-    fields: `${meta}, date TEXT NOT NULL, description TEXT NOT NULL, amount TEXT NOT NULL, excludedFromCalculations INTEGER, accountId TEXT REFERENCES bank_accounts(id) DEFERRABLE INITIALLY DEFERRED, time TEXT`,
+    // Signed amounts; identical movements are legitimate, so no unique key
+    // beyond the id (storage v6 rebuilt the table without one).
+    fields: `${meta}, date TEXT NOT NULL, description TEXT NOT NULL, amount TEXT NOT NULL, excludedFromCalculations INTEGER, accountId TEXT REFERENCES bank_accounts(id) DEFERRABLE INITIALLY DEFERRED, time TEXT, source TEXT`,
     keys: ['id'],
+    json: ['source'],
     booleans: ['excludedFromCalculations'],
-    constraints: ', UNIQUE(date, description, amount)',
   },
   {
     name: 'bank_expense_manual_categories',
@@ -315,11 +316,7 @@ export function writeDocumentRows(
       const replacement = next.get(table.name)!.get(key);
       if (
         !replacement ||
-        (table.name === 'profiles' && old.year !== replacement.year) ||
-        (table.name === 'bank_expenses' &&
-          ['date', 'description', 'amount'].some(
-            (field) => old[field] !== replacement[field],
-          ))
+        (table.name === 'profiles' && old.year !== replacement.year)
       ) {
         remove.run(...table.keys.map((key) => old[key]!));
       }

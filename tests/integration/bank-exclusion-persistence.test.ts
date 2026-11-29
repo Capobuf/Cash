@@ -30,7 +30,7 @@ function fixture() {
       ...meta(),
       date: '2026-10-04',
       description: 'Rinnovo',
-      amount: '1234.56',
+      amount: '-1234.56',
       categoryIds: [category.id],
     },
   ];
@@ -64,12 +64,13 @@ describe('migrazione e persistenza delle esclusioni nello schema 11', () => {
     const preview = await previewMigration(path);
     expect(preview).toMatchObject({
       ok: true,
-      value: { fromVersion: 10, toVersion: 12, blockers: [] },
+      value: { fromVersion: 10, toVersion: 13, blockers: [] },
     });
     if (!preview.ok) throw new Error(preview.error.message);
     expect(preview.value.changes).toEqual([
       expect.stringContaining('non esclude automaticamente'),
       expect.stringContaining('progressivo'),
+      expect.stringContaining('addebiti con importo negativo'),
     ]);
     expect(await readFile(path, 'utf8')).toBe(bytes);
     const migrated = await importJsonArchive(path, `${path}.sqlite`);

@@ -3,12 +3,12 @@ import { z } from 'zod';
 import { isYearMonth } from './calendar';
 import { calculateProfile } from './calculations';
 import {
+  bankNames,
   CURRENT_SCHEMA_VERSION,
   type CashDocument,
   type CashError,
 } from './model';
 import {
-  bankExpenseIdentity,
   normalizeBankDescription,
   normalizeBankRuleText,
 } from './bank-expenses';
@@ -609,13 +609,14 @@ export const bankExpenseRowSchema = z.object({
       (value) => value === normalizeBankDescription(value),
       'descrizione non normalizzata',
     ),
+  // Signed: − debit, + credit. A net zero is not an economic movement.
   amount: z
     .string()
-    .regex(/^(?:0|[1-9]\d*)\.\d{2}$/)
+    .regex(/^-?(?:0|[1-9]\d*)\.\d{2}$/)
     .refine(
       (value) =>
-        /^(?:0|[1-9]\d*)\.\d{2}$/.test(value) && new Decimal(value).gt(0),
-      'importo non positivo',
+        /^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value) && !new Decimal(value).isZero(),
+      'importo nullo',
     ),
   time: z
     .string()
@@ -664,6 +665,7 @@ const bankExpenseSchema = z.preprocess(
     categoryIds: z.array(uuid),
     excludedFromCalculations: z.boolean().optional(),
     accountId: uuid.optional(),
+    source: bankExpenseRowSchema.strict().optional(),
   }),
 );
 const label = z.string().trim().min(1);
@@ -724,6 +726,7 @@ export const bankImportConfigSchema = z
 export const bankAccountSchema = z.object({
   ...entity,
   name: z.string().trim().min(1),
+  bank: z.enum(bankNames).optional(),
   pendingSince: z.string().date().optional(),
   importConfig: bankImportConfigSchema.optional(),
 });
@@ -1051,7 +1054,6 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         });
       accountNames.add(name);
     });
-    const movements = new Set<string>();
     document.bankExpenses.forEach((expense, index) => {
       const path = ['bankExpenses', index];
       if (expense.accountId && !accounts.has(expense.accountId))
@@ -1072,14 +1074,13 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
           path: [...path, 'categoryIds'],
           message: 'Categorie manuali duplicate',
         });
-      const key = bankExpenseIdentity(expense);
-      if (movements.has(key))
+      // Identical movements are legitimate; only an import has a source.
+      if (expense.source && !expense.accountId)
         ctx.addIssue({
           code: 'custom',
-          path,
-          message: 'Movimento bancario duplicato',
+          path: [...path, 'source'],
+          message: 'Movimento importato senza conto',
         });
-      movements.add(key);
     });
     document.bankExpenseRules.forEach((rule, index) => {
       const path = ['bankExpenseRules', index];

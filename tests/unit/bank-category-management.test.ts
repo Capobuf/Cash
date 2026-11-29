@@ -35,14 +35,14 @@ function fixture() {
       ...meta(),
       date: '2026-01-01',
       description: 'Pagamento manuale',
-      amount: '10.00',
+      amount: '-10.00',
       categoryIds: [hosting.id],
     },
     {
       ...meta(),
       date: '2026-02-01',
       description: 'Rinnovo hosting',
-      amount: '20.00',
+      amount: '-20.00',
       categoryIds: [services.id],
     },
   ];

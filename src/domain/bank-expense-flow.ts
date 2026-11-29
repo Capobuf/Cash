@@ -1,7 +1,7 @@
 import {
   bankCategoryLabel,
   effectiveCategoryIds,
-  isBankExpenseExcluded,
+  includedBankExpenses,
 } from './bank-expenses';
 import { d, money, sumMoney } from './decimal';
 import type { CashDocument } from './model';
@@ -12,14 +12,11 @@ export function buildBankExpenseFlow(
 ) {
   const nodes: { key: string; name: string; amount: string }[] = [];
   const links: { source: number; target: number; value: number }[] = [];
-  const expenses = doc.bankExpenses.filter(
-    (expense) =>
-      expense.date.slice(0, 4) === String(year) &&
-      !isBankExpenseExcluded(
-        expense,
-        doc.bankExpenseCategories,
-        doc.bankExpenseRules,
-      ),
+  const expenses = includedBankExpenses(
+    doc.bankExpenses,
+    doc.bankExpenseCategories,
+    year,
+    doc.bankExpenseRules,
   );
   if (!expenses.length) return { nodes, links };
   const categories = new Map(

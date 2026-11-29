@@ -50,6 +50,12 @@ export function effectiveCategoryIds(
   ];
 }
 
+export const isBankDebit = (expense: Pick<BankExpense, 'amount'>): boolean =>
+  expense.amount.startsWith('-');
+/** What a debit costs, as the positive amount the expense views and totals use. */
+export const bankDebitAmount = (expense: Pick<BankExpense, 'amount'>): string =>
+  money(d(expense.amount).neg());
+
 export function isBankExpenseExcluded(
   expense: BankExpense,
   categories: BankExpenseCategory[],
@@ -119,44 +125,78 @@ export function bankCategoryLabel(
     : label;
 }
 // A tuple avoids collisions when bank descriptions contain separators.
-export const bankExpenseIdentity = (row: BankExpenseRow): string =>
+export const bankImportIdentity = (row: BankExpenseRow): string =>
+  JSON.stringify([
+    row.date,
+    row.time ?? null,
+    normalizeBankDescription(row.description),
+    row.amount,
+  ]);
+// Movements imported before the source existed: their visible fields, as the
+// old import compared them (without the time).
+const legacyIdentity = (row: BankExpenseRow): string =>
   JSON.stringify([
     row.date,
     normalizeBankDescription(row.description),
     row.amount,
   ]);
 
+/** Compares a file only with the movements already imported into the same account. */
 export function deduplicateBankExpenses(
   existing: BankExpense[],
+  accountId: string,
   rows: BankExpenseRow[],
 ) {
-  const present = new Set(existing.map(bankExpenseIdentity));
+  const account = existing.filter((expense) => expense.accountId === accountId);
+  const present = new Set(
+    account.flatMap((expense) =>
+      expense.source ? [bankImportIdentity(expense.source)] : [],
+    ),
+  );
+  const legacy = new Set(
+    account.flatMap((expense) =>
+      expense.source ? [] : [legacyIdentity(expense)],
+    ),
+  );
   const seen = new Set<string>();
   const added: BankExpense[] = [];
-  let duplicates = 0;
-  // shortcut: identical rows in one file are merged (storage keeps date+description+amount unique); needs a bank transaction ID to lift.
-  let repeatedInFile = 0;
+  /** What happens to each row, in file order. */
+  const outcomes: ('new' | 'present' | 'repeated')[] = [];
+  // shortcut: identical rows in one file are merged; the multiplicity check belongs to the native importers.
   for (const row of rows) {
-    const key = bankExpenseIdentity(row);
-    if (present.has(key)) {
-      duplicates++;
-      continue;
-    }
-    if (seen.has(key)) {
-      repeatedInFile++;
-      continue;
-    }
-    seen.add(key);
-    added.push({
-      ...meta(),
+    const source: BankExpenseRow = {
       date: row.date,
       description: normalizeBankDescription(row.description),
       amount: row.amount,
       ...(row.time ? { time: row.time } : {}),
+    };
+    const key = bankImportIdentity(source);
+    if (present.has(key) || legacy.has(legacyIdentity(source))) {
+      outcomes.push('present');
+      continue;
+    }
+    if (seen.has(key)) {
+      outcomes.push('repeated');
+      continue;
+    }
+    seen.add(key);
+    outcomes.push('new');
+    added.push({
+      ...meta(),
+      ...source,
       categoryIds: [],
+      accountId,
+      source: { ...source },
     });
   }
-  return { added, duplicates, repeatedInFile };
+  const count = (kind: (typeof outcomes)[number]) =>
+    outcomes.filter((outcome) => outcome === kind).length;
+  return {
+    added,
+    duplicates: count('present'),
+    repeatedInFile: count('repeated'),
+    outcomes,
+  };
 }
 
 export function bankCategoryTree(categories: BankExpenseCategory[]) {
@@ -239,17 +279,31 @@ export function filterBankExpenses(
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
+/** The year's expenses: included debits only, each with its positive amount.
+ * Credits are kept in the register but never count as expenses. */
+export function includedBankExpenses(
+  expenses: BankExpense[],
+  categories: BankExpenseCategory[],
+  year: number | undefined,
+  rules: BankExpenseRule[] = [],
+): BankExpense[] {
+  return expenses
+    .filter(
+      (expense) =>
+        isBankDebit(expense) &&
+        expense.date.slice(0, 4) === String(year) &&
+        !isBankExpenseExcluded(expense, categories, rules),
+    )
+    .map((expense) => ({ ...expense, amount: bankDebitAmount(expense) }));
+}
+
 export function summarizeBankExpenses(
   expenses: BankExpense[],
   categories: BankExpenseCategory[],
   year: number | undefined,
   rules: BankExpenseRule[] = [],
 ) {
-  const annual = expenses.filter(
-    (expense) =>
-      expense.date.slice(0, 4) === String(year) &&
-      !isBankExpenseExcluded(expense, categories, rules),
-  );
+  const annual = includedBankExpenses(expenses, categories, year, rules);
   const total = annual.reduce((sum, expense) => sum.plus(expense.amount), d(0));
   const percentage = (amount: string) =>
     total.isZero() ? '0.0' : d(amount).div(total).mul(100).toFixed(1);

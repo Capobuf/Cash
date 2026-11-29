@@ -65,7 +65,7 @@ describe('archivio finanziario corrente', () => {
       ok: true,
       value: {
         document: {
-          schemaVersion: 12,
+          schemaVersion: 13,
           financialSnapshot: document.financialSnapshot,
         },
       },
@@ -116,12 +116,12 @@ describe('archivio finanziario corrente', () => {
     await writeFile(path, JSON.stringify(legacyDocument(document, 4)));
     expect(await previewMigration(path)).toMatchObject({
       ok: true,
-      value: { fromVersion: 4, toVersion: 12, blockers: [] },
+      value: { fromVersion: 4, toVersion: 13, blockers: [] },
     });
     const migrated = await importJsonArchive(path, `${path}.sqlite`);
     expect(migrated.ok).toBe(true);
     if (!migrated.ok) throw new Error(migrated.error.message);
-    expect(migrated.value.document).toEqual({ ...document, schemaVersion: 12 });
+    expect(migrated.value.document).toEqual({ ...document, schemaVersion: 13 });
     expect(migrated.value.document).not.toHaveProperty('financialSnapshot');
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(
       legacyDocument(document, 4),
@@ -140,7 +140,7 @@ describe('archivio finanziario corrente', () => {
     );
     expect(await importJsonArchive(path, `${path}.sqlite`)).toMatchObject({
       ok: true,
-      value: { document: { schemaVersion: 12 } },
+      value: { document: { schemaVersion: 13 } },
     });
   });
 
