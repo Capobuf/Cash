@@ -1,5 +1,6 @@
 import { DataTable } from '@/components/ui/data-table';
 import { useId } from 'react';
+import { StatCard } from '@/components/StatCard';
 import {
   AlertTriangle,
   ArrowRight,
@@ -191,37 +192,41 @@ export function DashboardView({
       </Card>
 
       <div className="dashboard-metrics grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Metric
+        <StatCard
+          className="dashboard-enter"
           icon={WalletCards}
-          label="Fatturato obiettivo"
-          value={profile ? eur(profile.revenueTarget) : '—'}
-          note={
-            profile
-              ? profile.confirmed
-                ? undefined
-                : 'Obiettivo del profilo da verificare'
-              : 'Profilo non configurato'
-          }
-        />
-        <Metric
+          title="Fatturato obiettivo"
+          value={profile ? eur(profile.revenueTarget) : undefined}
+          tone="primary"
+        >
+          {!profile ? (
+            <p>Profilo non configurato</p>
+          ) : !profile.confirmed ? (
+            <p>Obiettivo del profilo da verificare</p>
+          ) : null}
+        </StatCard>
+        <StatCard
+          className="dashboard-enter"
           icon={CheckCircle2}
-          label="Netto fiscale stimato"
-          value={eur(values?.fiscalNet)}
+          title="Netto fiscale stimato"
+          value={
+            values?.fiscalNet !== undefined ? eur(values.fiscalNet) : undefined
+          }
           help={
             values?.fiscalNet !== undefined
               ? 'Stima interna non contabile'
               : undefined
           }
-          note={
-            values && values.fiscalNet === undefined
-              ? 'Proiezione fiscale non disponibile'
-              : undefined
-          }
-        />
-        <Metric
+        >
+          {values && values.fiscalNet === undefined ? (
+            <p>Proiezione fiscale non disponibile</p>
+          ) : null}
+        </StatCard>
+        <StatCard
+          className="dashboard-enter"
           icon={Clock3}
-          label="Capacità cliente"
-          value={values ? hours(values.availableClientMinutes) : '—'}
+          title="Capacità cliente"
+          value={values ? hours(values.availableClientMinutes) : undefined}
           help={
             values ? `${values.availableDays} giorni disponibili` : undefined
           }
@@ -382,58 +387,6 @@ export function DashboardView({
         </div>
       </div>
     </div>
-  );
-}
-
-function Metric({
-  icon: Icon,
-  label,
-  value,
-  note,
-  help,
-}: {
-  icon: typeof Clock3;
-  label: string;
-  value: string;
-  note?: string;
-  help?: string;
-}) {
-  const helpId = useId();
-  return (
-    <Card className="dashboard-enter min-w-0 gap-2 transition-colors duration-200 hover:bg-secondary/20 hover:ring-primary/40">
-      <CardHeader className="gap-2">
-        <div className="flex min-h-8 items-center justify-between gap-3">
-          <CardTitle className="text-sm">
-            {help ? (
-              <Tooltip>
-                <TooltipTrigger
-                  aria-describedby={helpId}
-                  className="cursor-help rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-                >
-                  {label}
-                </TooltipTrigger>
-                <TooltipContent id={helpId} role="tooltip">
-                  {help}
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              label
-            )}
-          </CardTitle>
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary text-secondary-foreground">
-            <Icon className="size-4" aria-hidden="true" />
-          </span>
-        </div>
-        <p className="text-2xl font-semibold tracking-tight break-words tabular-nums 2xl:text-3xl">
-          {value}
-        </p>
-      </CardHeader>
-      {note ? (
-        <CardContent className="mt-auto">
-          <CardDescription className="text-xs">{note}</CardDescription>
-        </CardContent>
-      ) : null}
-    </Card>
   );
 }
 

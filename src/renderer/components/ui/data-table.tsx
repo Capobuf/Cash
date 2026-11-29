@@ -61,6 +61,8 @@ interface DataTableProps<T> {
   loading?: boolean;
   onRowDoubleClick?: (row: T) => void;
   searchPlaceholder?: string;
+  /** false when the view already filters the rows: pagination stays, the built-in search is hidden. */
+  searchable?: boolean;
   longTableThreshold?: number;
   pageSize?: number;
   initialSort?: { id: string; direction: 'asc' | 'desc' };
@@ -98,6 +100,7 @@ function DataTableContent<T>({
   getRowClassName,
   emptyMessage,
   searchPlaceholder = 'Cerca nella tabella…',
+  searchable = true,
   longTableThreshold = 20,
   pageSize = 20,
   initialSort,
@@ -147,12 +150,12 @@ function DataTableContent<T>({
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('it');
     if (!needle) return data;
-    const searchable =
+    const searchColumns =
       filterColumn === 'all'
         ? columns
         : columns.filter((column) => column.id === filterColumn);
     const matches = (row: T): boolean =>
-      searchable.some((column) =>
+      searchColumns.some((column) =>
         String(column.value(row) ?? '')
           .toLocaleLowerCase('it')
           .includes(needle),
@@ -200,7 +203,7 @@ function DataTableContent<T>({
   return (
     <div data-slot="data-table" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {isLong ? (
+        {isLong && searchable ? (
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <div className="relative min-w-52 flex-1 sm:max-w-sm">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -394,8 +397,11 @@ function DataTableContent<T>({
 
       {isLong ? (
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-          <p>
-            {filtered.length} risultati · pagina {safePage + 1} di {totalPages}
+          <p className="tabular-nums">
+            {sorted.length
+              ? `${safePage * selectedPageSize + 1}–${safePage * selectedPageSize + rows.length} di ${sorted.length}`
+              : '0 risultati'}{' '}
+            · pagina {safePage + 1} di {totalPages}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={pageSizeId}>Righe per pagina</label>

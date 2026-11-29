@@ -39,6 +39,13 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb';
+import {
   Card,
   CardContent,
   CardDescription,
@@ -91,15 +98,27 @@ const titles: Record<View, string> = {
   quotes: 'Preventivi',
   clients: 'Clienti',
   'financial-analysis': 'Panoramica finanziaria',
-  'bank-summary': 'Spese · Riepilogo',
-  'bank-movements': 'Spese · Movimenti',
-  'bank-categories': 'Spese · Categorie',
+  'bank-summary': 'Riepilogo spese',
+  'bank-movements': 'Movimenti',
+  'bank-categories': 'Categorie di spesa',
   catalog: 'Catalogo',
   settings: 'Impostazioni',
 };
 
 const descriptions: Partial<Record<View, string>> = {
   clients: 'Clienti Fatture in Cloud e sedi correlate',
+};
+
+const sections: Record<View, string> = {
+  dashboard: 'Preventivazione',
+  quotes: 'Preventivazione',
+  clients: 'Preventivazione',
+  catalog: 'Preventivazione',
+  'financial-analysis': 'Analisi finanziaria',
+  'bank-summary': 'Analisi finanziaria',
+  'bank-movements': 'Analisi finanziaria',
+  'bank-categories': 'Analisi finanziaria',
+  settings: 'Configurazione',
 };
 
 function BrandLogo({ className }: { className: string }) {
@@ -397,15 +416,37 @@ export function AppShell({
       </Sidebar>
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b bg-background/95 px-6 py-3 backdrop-blur 2xl:px-8">
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-0.5">
+            <Breadcrumb>
+              <BreadcrumbList className="text-xs">
+                <BreadcrumbItem>{sections[view]}</BreadcrumbItem>
+                {view.startsWith('bank-') ? (
+                  <>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={
+                          <button
+                            type="button"
+                            onClick={() => onView('bank-summary')}
+                          />
+                        }
+                      >
+                        Spese
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                  </>
+                ) : null}
+              </BreadcrumbList>
+            </Breadcrumb>
+            <h1 className="text-xl font-semibold tracking-tight">
+              {titles[view]}
+            </h1>
             {descriptions[view] ? (
               <p className="text-sm text-muted-foreground">
                 {descriptions[view]}
               </p>
             ) : null}
-            <h1 className="text-xl font-semibold tracking-tight">
-              {titles[view]}
-            </h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {appState.backup?.error ||

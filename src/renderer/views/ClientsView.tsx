@@ -388,7 +388,7 @@ export function ClientsView({
               preferencesKey="clients"
               data={clients}
               loading={loading}
-              longTableThreshold={Infinity}
+              searchable={false}
               getRowKey={(client) => client.clientId}
               emptyMessage="Nessun cliente."
               onRowClick={(client) => void openDetails(client)}
