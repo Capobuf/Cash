@@ -4,7 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { PartialBadge } from '@/components/PartialBadge';
 import type { PartialMetric } from '@/lib/quote-analysis-navigation';
-import { eur, hours } from '@/lib/format';
+import { eur, formatNumber, hours } from '@/lib/format';
 
 type AnalysisValue =
   ReturnType<typeof calculateItem> | ReturnType<typeof calculateQuote>;
@@ -28,92 +28,98 @@ export function Analysis({
       : (value.chosenPrice ?? chosenPrice);
   if (totals)
     return (
-      <section
-        data-quote-totals
-        aria-label="Analisi economica"
-        className="min-w-0 overflow-hidden rounded-xl border bg-card"
-      >
-        <h3 className="border-b px-5 py-4 text-sm font-medium">
-          Totali preventivo
-        </h3>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-6 p-5 lg:grid-cols-4">
-          <TotalMetric
-            label="Tempo"
-            value={hours(value.minutes)}
-            partial={value.minutes !== undefined && value.minutesPartial}
-            onShowMissing={() => onShowMissing?.('minutes')}
-          />
-          <TotalMetric
-            label="Spese"
-            value={eur(value.expenses)}
-            partial={value.expenses !== undefined && value.expensesPartial}
-            onShowMissing={() => onShowMissing?.('expenses')}
-          />
-          <TotalMetric
-            label="Valore teorico"
-            value={eur(value.theoreticalValue)}
-            partial={value.theoreticalPartial}
-            missing={
-              value.theoreticalValue === undefined
-                ? 'Non calcolabile'
-                : undefined
-            }
-            onShowMissing={() => onShowMissing?.('theoretical')}
-          />
-          <TotalMetric
-            label="Prezzo scelto"
-            emphasized
-            value={eur(selected)}
-            partial={'chosenPartial' in value && value.chosenPartial}
-            missing={selected === undefined ? 'Non inserito' : undefined}
-            onShowMissing={() => onShowMissing?.('chosen')}
-          />
-        </dl>
-        <dl className="grid gap-4 border-t bg-muted/15 px-5 py-4 text-sm sm:grid-cols-3">
-          <div>
-            <dt className="text-xs text-muted-foreground">Resa prevista</dt>
-            <dd className="mt-1 tabular-nums">
-              {value.yieldPerHour !== undefined
-                ? `${eur(value.yieldPerHour)}/h`
-                : '—'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">
-              Scostamento dall’obiettivo
-            </dt>
-            <dd className="mt-1 tabular-nums">
-              {value.deviationPercent !== undefined
-                ? `${value.deviationPercent}% · ${Number(value.deviationPercent) >= 0 ? 'Sopra obiettivo' : 'Sotto obiettivo'}`
-                : '—'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">Tempo coerente</dt>
-            <dd className="mt-1 tabular-nums">
-              {hours(value.coherentMinutes)}
-            </dd>
-          </div>
-        </dl>
-        {value.deficit ? (
-          <p className="border-t px-5 py-3 text-sm text-destructive">
-            Prezzo inferiore alle spese · Disavanzo previsto:{' '}
-            {eur(value.deficit)}. Non esiste un tempo positivo coerente.
-          </p>
-        ) : null}
-        {value.blockers.length ? (
-          <details className="border-t px-5 py-3 text-xs text-muted-foreground">
-            <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-ring">
-              Dati tecnici da completare ({value.blockers.length})
-            </summary>
-            <ul className="mt-2 list-disc space-y-1 pl-4">
-              {value.blockers.map((blocker) => (
-                <li key={blocker}>{blocker}</li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
-      </section>
+      // Sticky on wide screens; the opaque wrapper hides rows scrolling through the gap under the card.
+      <div className="lg:sticky lg:bottom-0 lg:z-10 lg:bg-background lg:pb-3">
+        <section
+          data-quote-totals
+          aria-label="Analisi economica"
+          className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-lg"
+        >
+          <h3 className="sr-only">Totali preventivo</h3>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-4 sm:grid-cols-3 lg:grid-cols-[repeat(4,minmax(0,1fr))_minmax(11rem,auto)] lg:items-center">
+            <TotalMetric
+              label="Tempo"
+              value={hours(value.minutes)}
+              partial={value.minutes !== undefined && value.minutesPartial}
+              note={
+                value.coherentMinutes !== undefined
+                  ? `Tempo coerente ${hours(value.coherentMinutes)}`
+                  : undefined
+              }
+              onShowMissing={() => onShowMissing?.('minutes')}
+            />
+            <TotalMetric
+              label="Spese"
+              value={eur(value.expenses)}
+              partial={value.expenses !== undefined && value.expensesPartial}
+              onShowMissing={() => onShowMissing?.('expenses')}
+            />
+            <TotalMetric
+              label="Valore teorico"
+              value={eur(value.theoreticalValue)}
+              partial={value.theoreticalPartial}
+              missing={
+                value.theoreticalValue === undefined
+                  ? 'Non calcolabile'
+                  : undefined
+              }
+              onShowMissing={() => onShowMissing?.('theoretical')}
+            />
+            <div className="min-w-0 space-y-1">
+              <dt className="text-xs text-muted-foreground">Resa prevista</dt>
+              <dd className="text-lg font-semibold tracking-tight tabular-nums">
+                {value.yieldPerHour !== undefined
+                  ? `${eur(value.yieldPerHour)}/h`
+                  : '—'}
+              </dd>
+              {value.deviationPercent !== undefined ? (
+                <dd>
+                  <Badge
+                    variant="outline"
+                    className={
+                      Number(value.deviationPercent) >= 0
+                        ? 'border-primary/40 bg-primary/10 text-primary'
+                        : 'border-destructive/40 bg-destructive/10 text-destructive'
+                    }
+                  >
+                    {Number(value.deviationPercent) >= 0 ? '+' : ''}
+                    {formatNumber(value.deviationPercent, 2)}% ·{' '}
+                    {Number(value.deviationPercent) >= 0
+                      ? 'Sopra obiettivo'
+                      : 'Sotto obiettivo'}
+                  </Badge>
+                </dd>
+              ) : null}
+            </div>
+            <TotalMetric
+              label="Prezzo scelto"
+              emphasized
+              value={eur(selected)}
+              partial={'chosenPartial' in value && value.chosenPartial}
+              missing={selected === undefined ? 'Non inserito' : undefined}
+              onShowMissing={() => onShowMissing?.('chosen')}
+            />
+          </dl>
+          {value.deficit ? (
+            <p className="border-t px-5 py-3 text-sm text-destructive">
+              Prezzo inferiore alle spese · Disavanzo previsto:{' '}
+              {eur(value.deficit)}. Non esiste un tempo positivo coerente.
+            </p>
+          ) : null}
+          {value.blockers.length ? (
+            <details className="border-t px-5 py-3 text-xs text-muted-foreground">
+              <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-ring">
+                Dati tecnici da completare ({value.blockers.length})
+              </summary>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                {value.blockers.map((blocker) => (
+                  <li key={blocker}>{blocker}</li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </section>
+      </div>
     );
   return (
     <div className="space-y-4">
@@ -223,6 +229,7 @@ function TotalMetric({
   value,
   partial,
   missing,
+  note,
   onShowMissing,
   emphasized = false,
 }: {
@@ -230,18 +237,21 @@ function TotalMetric({
   value: string;
   partial?: boolean;
   missing?: string;
+  note?: string;
   onShowMissing: () => void;
   emphasized?: boolean;
 }) {
   return (
-    <div className={`min-w-0 space-y-2 ${emphasized ? 'border-l pl-5' : ''}`}>
+    <div
+      className={`min-w-0 space-y-1 ${emphasized ? '-my-1 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2.5' : ''}`}
+    >
       <dt
         className={`text-xs ${emphasized ? 'font-medium' : 'text-muted-foreground'}`}
       >
         {label}
       </dt>
       <dd
-        className={`break-words font-semibold tracking-tight tabular-nums ${emphasized ? 'text-2xl' : 'text-xl'}`}
+        className={`font-semibold tracking-tight break-words tabular-nums ${emphasized ? 'text-2xl' : 'text-lg'}`}
       >
         {value}
       </dd>
@@ -251,6 +261,8 @@ function TotalMetric({
         </dd>
       ) : missing ? (
         <dd className="text-xs text-muted-foreground">{missing}</dd>
+      ) : note ? (
+        <dd className="text-xs text-muted-foreground tabular-nums">{note}</dd>
       ) : null}
     </div>
   );

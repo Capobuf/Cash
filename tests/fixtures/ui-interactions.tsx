@@ -1685,7 +1685,7 @@ export async function runQuoteClientLayoutChecks() {
       const button = document.querySelector<HTMLButtonElement>(
         'button:has(.lucide-user-round)',
       )!;
-      const grid = button.closest('[data-slot=card-content]')!;
+      const grid = button.closest('[data-quote-properties]')!;
       const bounds = button.getBoundingClientRect();
       check(
         button.scrollWidth <= button.clientWidth,
