@@ -4,6 +4,7 @@ import {
   bankAccountDeletionError,
   bankCoverageStatus,
   bankPeriodProblem,
+  bankAccountLabel,
   prepareBankAccount,
   type BankReviewChoice,
 } from '../../domain/bank-accounts';
@@ -91,10 +92,10 @@ export function BankAccountsImportCard({
                 >
                   <div className="min-w-60 flex-1 space-y-1 text-sm">
                     <p className="flex items-center gap-2 font-medium">
-                      {account.name}
-                      <Badge variant={account.bank ? 'secondary' : 'outline'}>
-                        {account.bank ?? 'Banca da scegliere'}
-                      </Badge>
+                      {bankAccountLabel(account)}
+                      {account.bank ? null : (
+                        <Badge variant="outline">Banca da scegliere</Badge>
+                      )}
                     </p>
                     <p className="text-muted-foreground">
                       {ranges.length
@@ -216,7 +217,9 @@ function BankImportDialog({
     >
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Importa in {account?.name}</DialogTitle>
+          <DialogTitle>
+            Importa in {account && bankAccountLabel(account)}
+          </DialogTitle>
           <DialogDescription>{statement.fileName}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[60vh] space-y-4 overflow-y-auto text-sm">
@@ -390,7 +393,12 @@ export function BankAccountsSettings({
         <CardTitle>Conti bancari</CardTitle>
         <Button
           variant="outline"
-          disabled={readOnly}
+          disabled={
+            readOnly ||
+            bankNames.every((bank) =>
+              doc.bankAccounts.some((account) => account.bank === bank),
+            )
+          }
           onClick={() => setEditing({})}
         >
           <Plus />
@@ -417,10 +425,10 @@ export function BankAccountsSettings({
                 >
                   <span className="min-w-0 flex-1 text-sm">
                     <span className="flex items-center gap-2 font-medium">
-                      {account.name}
-                      <Badge variant={account.bank ? 'secondary' : 'outline'}>
-                        {account.bank ?? 'Banca da scegliere'}
-                      </Badge>
+                      {bankAccountLabel(account)}
+                      {account.bank ? null : (
+                        <Badge variant="outline">Banca da scegliere</Badge>
+                      )}
                     </span>
                     <span className="block text-muted-foreground">
                       {used} movimenti importati
@@ -429,7 +437,7 @@ export function BankAccountsSettings({
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label={`Modifica ${account.name}`}
+                    aria-label={`Modifica ${bankAccountLabel(account)}`}
                     disabled={readOnly}
                     onClick={() => setEditing({ account })}
                   >
@@ -438,7 +446,7 @@ export function BankAccountsSettings({
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label={`Elimina ${account.name}`}
+                    aria-label={`Elimina ${bankAccountLabel(account)}`}
                     disabled={readOnly}
                     onClick={() => {
                       const problem = bankAccountDeletionError(doc, account.id);
@@ -475,7 +483,7 @@ export function BankAccountsSettings({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Eliminare il conto {deleting?.name}?
+              Eliminare il conto {deleting && bankAccountLabel(deleting)}?
             </AlertDialogTitle>
             <AlertDialogDescription>
               Il conto non ha movimenti importati. Potrai crearlo di nuovo in
@@ -518,9 +526,8 @@ function BankAccountDialog({
   account?: BankAccount;
   onClose(): void;
 }) {
-  const [name, setName] = useState(account?.name ?? '');
   const [bank, setBank] = useState<BankName | undefined>(account?.bank);
-  const prepared = prepareBankAccount(doc, name, bank, account?.id);
+  const prepared = prepareBankAccount(doc, bank, account?.id);
   const save = () => {
     if (!prepared.ok) return;
     const saved = appState.mutate((document) => {
@@ -552,25 +559,10 @@ function BankAccountDialog({
               {account ? 'Modifica conto' : 'Nuovo conto'}
             </DialogTitle>
             <DialogDescription>
-              La banca decide quale file importare: Fineco XLSX o Revolut CSV.
+              Un conto per banca: Fineco importa file XLSX, Revolut file CSV.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
-              <label
-                htmlFor="bank-account-name"
-                className="text-sm font-medium"
-              >
-                Nome del conto
-              </label>
-              <Input
-                id="bank-account-name"
-                autoFocus
-                required
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </div>
             <div className="space-y-2">
               <label id="bank-account-bank" className="text-sm font-medium">
                 Banca
@@ -584,11 +576,18 @@ function BankAccountDialog({
                 }
                 options={[
                   { value: '', label: 'Scegli…', disabled: true },
-                  ...bankNames.map((name) => ({ value: name, label: name })),
+                  ...bankNames.map((name) => ({
+                    value: name,
+                    label: name,
+                    disabled: doc.bankAccounts.some(
+                      (entry) =>
+                        entry.id !== account?.id && entry.bank === name,
+                    ),
+                  })),
                 ]}
               />
             </div>
-            {!prepared.ok && name.trim() ? (
+            {!prepared.ok && bank ? (
               <p className="text-sm text-destructive">
                 {prepared.error.message}
               </p>

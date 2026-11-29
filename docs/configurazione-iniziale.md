@@ -57,7 +57,7 @@ Per calcolare una rotta tramite OpenRouteService servono coordinate valide per p
 
 ### Conti bancari
 
-In **Impostazioni → Conti bancari** crea un conto per ogni banca da cui importi i movimenti, con un nome riconoscibile e la banca: **Fineco** (estratto XLSX) o **Revolut** (estratto CSV). Sono gli unici formati supportati e non serve configurare colonne o tracciati. Un conto che arriva da una versione precedente senza banca mostra **Banca da scegliere**: sceglila prima di importare, i suoi movimenti restano invariati. L'importazione si fa da **Spese → Movimenti** ([Utilizzo → Importare i movimenti](utilizzo.md#importare-i-movimenti)).
+In **Impostazioni → Conti bancari** crea un conto per ogni banca da cui importi i movimenti, scegliendo solo la banca: **Fineco** (estratto XLSX) o **Revolut** (estratto CSV). Il conto prende il nome della banca, quindi c'è al massimo un conto per banca. Sono gli unici formati supportati e non serve configurare colonne o tracciati. Un conto che arriva da una versione precedente senza banca mostra il suo vecchio nome e **Banca da scegliere**: sceglila prima di importare, i suoi movimenti restano invariati e il conto prende il nome della banca. L'importazione si fa da **Spese → Movimenti** ([Utilizzo → Importare i movimenti](utilizzo.md#importare-i-movimenti)).
 
 ## 4. Pianificazione e carburante
 

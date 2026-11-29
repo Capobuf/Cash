@@ -8,6 +8,7 @@ import {
   filterBankExpenses,
   isBankExpenseExcluded,
 } from '../../domain/bank-expenses';
+import { bankAccountLabel } from '../../domain/bank-accounts';
 import { deleteBankExpenses } from '../../domain/bank-expense-editing';
 import { d, money } from '../../domain/decimal';
 import {
@@ -105,7 +106,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
     ],
   );
   const accountNames = new Map(
-    doc.bankAccounts.map((entry) => [entry.id, entry.name]),
+    doc.bankAccounts.map((entry) => [entry.id, bankAccountLabel(entry)]),
   );
   const summary = appState.bankExpenseImportSummary;
   const selectedSet = new Set(selected);
@@ -184,7 +185,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 { value: 'all', label: 'Tutti i conti' },
                 ...doc.bankAccounts.map((entry) => ({
                   value: entry.id,
-                  label: entry.name,
+                  label: bankAccountLabel(entry),
                 })),
                 ...(doc.bankExpenses.some((expense) => !expense.accountId)
                   ? [{ value: 'none', label: 'Senza conto' }]

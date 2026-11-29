@@ -18,6 +18,7 @@ import type { ArchiveSession } from '../shared/archive';
 import type { BackupState } from '../shared/backup';
 import {
   applyBankImport,
+  bankAccountLabel,
   bankPeriodProblem,
   planBankImport,
   type BankImportPlan,
@@ -386,7 +387,7 @@ export class AppState {
     const saved = this.isSaved();
     this.bankExpenseImportSummary = {
       status: saved ? 'saved' : 'unsaved',
-      accountName: account.name,
+      accountName: bankAccountLabel(account),
       ...result!,
       present: plan.present,
       skipped: statement.skipped,
@@ -399,11 +400,14 @@ export class AppState {
   cancelBankImport(): void {
     const preview = this.bankImportPreview;
     this.bankImportPreview = null;
-    const accountName = this.document?.bankAccounts.find(
-      (account) => account.id === preview?.accountId,
-    )?.name;
-    if (accountName)
-      this.bankExpenseImportSummary = { status: 'cancelled', accountName };
+    const account = this.document?.bankAccounts.find(
+      (entry) => entry.id === preview?.accountId,
+    );
+    if (account)
+      this.bankExpenseImportSummary = {
+        status: 'cancelled',
+        accountName: bankAccountLabel(account),
+      };
     this.emit();
   }
   private hasExternalConflict(): boolean {

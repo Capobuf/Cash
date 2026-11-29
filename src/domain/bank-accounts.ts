@@ -15,9 +15,13 @@ import {
 } from './model';
 import { dateRangeSchema } from './schema';
 
+/** An account is its bank; only legacy accounts without one keep showing their old name. */
+export const bankAccountLabel = (account: Pick<BankAccount, 'name' | 'bank'>) =>
+  account.bank ?? account.name;
+
+/** One account per bank, named after it: there are no custom names. */
 export function prepareBankAccount(
   document: Pick<CashDocument, 'bankAccounts' | 'bankExpenses'>,
-  nameInput: string,
   bank: BankName | undefined,
   id?: string,
 ): Result<BankAccount> {
@@ -30,21 +34,22 @@ export function prepareBankAccount(
       code: 'VALIDATION',
       message: 'Il conto non è più presente nell’archivio.',
     });
-  const name = nameInput.trim();
-  if (!name) return err({ code: 'VALIDATION', message: 'Inserisci un nome.' });
-  const key = name.toLocaleLowerCase('it');
+  if (!bank) return err({ code: 'VALIDATION', message: 'Scegli la banca.' });
+  // The stored name is the bank, so the archive's unique-name rule also means one account per bank.
+  const name: string = bank;
   if (
     accounts.some(
       (account) =>
         account.id !== id &&
-        account.name.trim().toLocaleLowerCase('it') === key,
+        (account.bank === bank ||
+          account.name.trim().toLocaleLowerCase('it') ===
+            name.toLocaleLowerCase('it')),
     )
   )
     return err({
       code: 'VALIDATION',
-      message: 'Esiste già un conto con questo nome.',
+      message: `Esiste già un conto ${bank}.`,
     });
-  if (!bank) return err({ code: 'VALIDATION', message: 'Scegli la banca.' });
   // The import identity depends on the bank's file: it cannot change under imported movements.
   if (
     existing?.bank &&
