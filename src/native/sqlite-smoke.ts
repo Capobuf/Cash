@@ -38,7 +38,7 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
       ...meta(),
       date: '2026-10-01',
       description: 'SQLite smoke',
-      amount: '12345678901234567890.01',
+      amount: '-12345678901234567890.01',
       categoryIds: [document.bankExpenseCategories[0]!.id],
       excludedFromCalculations: false,
     });
@@ -119,7 +119,7 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
       );
       assert.equal(
         db.prepare('SELECT amount FROM bank_expenses').get()!.amount,
-        '12345678901234567890.01',
+        '-12345678901234567890.01',
       );
       assert.equal(
         db.prepare('PRAGMA integrity_check').get()!.integrity_check,

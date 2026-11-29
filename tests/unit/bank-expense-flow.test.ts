@@ -18,7 +18,7 @@ function fixture() {
   ) => {
     doc.bankExpenses.push({
       ...meta(),
-      amount,
+      amount: `-${amount}`,
       categoryIds,
       description,
       date,

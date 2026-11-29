@@ -1,4 +1,4 @@
-import { bankExpenseIdentity, normalizeBankDescription } from './bank-expenses';
+import { isBankDebit, normalizeBankDescription } from './bank-expenses';
 import { d, money } from './decimal';
 import {
   err,
@@ -108,10 +108,13 @@ export function prepareBankExpense(
       message:
         'Inserisci un importo positivo con massimo due decimali, ad esempio 34,90.',
     });
+  // The form asks for the size; a new registration is an expense (debit) and
+  // an edited movement keeps its direction.
+  const credit = existing !== undefined && !isBankDebit(existing);
   const row = bankExpenseRowSchema.safeParse({
     date: draft.date,
     description: normalizeBankDescription(draft.description),
-    amount: money(d(input)),
+    amount: money(credit ? d(input) : d(input).neg()),
   });
   if (!row.success)
     return err({
@@ -131,18 +134,7 @@ export function prepareBankExpense(
       code: 'VALIDATION',
       message: 'Una delle categorie selezionate non è più disponibile.',
     });
-  const identity = bankExpenseIdentity(row.data);
-  if (
-    document.bankExpenses.some(
-      (expense) =>
-        expense.id !== id && bankExpenseIdentity(expense) === identity,
-    )
-  )
-    return err({
-      code: 'VALIDATION',
-      message:
-        'Esiste già una spesa con la stessa data, descrizione e importo.',
-    });
+  // Identical movements are legitimate, and the import source stays as it was.
   return ok({
     ...(existing ?? meta()),
     ...row.data,

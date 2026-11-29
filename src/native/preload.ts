@@ -23,10 +23,7 @@ const api: CashNativeApi = {
     },
   },
   bankExpenses: {
-    importFile: (config) => ipcRenderer.invoke(IPC.bankExpenseImport, config),
-    openSample: () => ipcRenderer.invoke(IPC.bankExpenseSample),
-    previewSample: (config) =>
-      ipcRenderer.invoke(IPC.bankExpensePreview, config),
+    importFile: (bank) => ipcRenderer.invoke(IPC.bankExpenseImport, bank),
   },
   archive: {
     create: (document) => ipcRenderer.invoke(IPC.archiveCreate, document),

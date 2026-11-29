@@ -5,6 +5,7 @@ import { FinancialOverviewDashboard } from '../../src/renderer/components/Financ
 import { FinancialCharts } from '../../src/renderer/components/FinancialDashboard';
 import { DataTable } from '../../src/renderer/components/ui/data-table';
 import { aggregateCollectionsByClient } from '../../src/domain/financial-analysis';
+import { buildBankExpenseFlow } from '../../src/domain/bank-expense-flow';
 import {
   buildFinancialOverviewFlow,
   calculateFinancialOverview,
@@ -53,7 +54,7 @@ function fixture(collected = '40000.00', spent = '10000.00') {
   doc.bankExpenses = [
     {
       ...meta(),
-      amount: spent,
+      amount: `-${spent}`,
       date: '2026-02-03',
       description: 'Spesa',
       categoryIds: [],
@@ -142,7 +143,7 @@ describe('panoramica finanziaria unificata', () => {
     doc.bankExpenses.push({
       ...meta(),
       date: '2026-06-30',
-      amount: '8433.33',
+      amount: '-8433.33',
       description: 'F24',
       categoryIds: [doc.bankExpenseCategories[0]!.id],
     });
@@ -217,7 +218,7 @@ describe('panoramica finanziaria unificata', () => {
 
   it('presenta anno, acconti ed eccedenza senza i controlli fiscali manuali', () => {
     const doc = fixture();
-    doc.bankExpenses[0]!.amount = '14000.00';
+    doc.bankExpenses[0]!.amount = '-14000.00';
     doc.bankExpenses[0]!.categoryIds = [doc.bankExpenseCategories[0]!.id];
     doc.fiscalPaymentOverrides = [{ year: 2026, total: '12000.00' }];
     const html = renderToStaticMarkup(
@@ -291,7 +292,7 @@ describe('panoramica finanziaria unificata', () => {
         ...meta(),
         date: '2026-06-01',
         description: 'F24',
-        amount: '7000.00',
+        amount: '-7000.00',
         categoryIds: mode === 'rule' ? [] : [category.id],
       });
       if (mode !== 'manual')
@@ -302,7 +303,7 @@ describe('panoramica finanziaria unificata', () => {
         ...meta(),
         date: '2025-06-01',
         description: 'F24 precedente',
-        amount: '900.00',
+        amount: '-900.00',
         categoryIds: [category.id],
       });
       const result = overview(doc);
@@ -352,7 +353,7 @@ describe('panoramica finanziaria unificata', () => {
 
   it('limita il residuo a zero con imposte superiori al totale annuale, senza riporti', () => {
     const doc = fixture();
-    doc.bankExpenses[0]!.amount = '14000.00';
+    doc.bankExpenses[0]!.amount = '-14000.00';
     doc.bankExpenses[0]!.categoryIds = [doc.bankExpenseCategories[0]!.id];
     doc.fiscalPaymentOverrides = [{ year: 2026, total: '12000.00' }];
     const result = overview(doc);
@@ -419,7 +420,7 @@ describe('panoramica finanziaria unificata', () => {
     doc.bankExpenses.push({
       ...meta(),
       date: '2026-06-30',
-      amount: '7000.03',
+      amount: '-7000.03',
       description: 'F24 saldo e acconti',
       categoryIds: [doc.bankExpenseCategories[0]!.id],
     });
@@ -755,6 +756,50 @@ describe('panoramica finanziaria unificata', () => {
     },
   );
 
+  it('non conta le entrate bancarie, nemmeno in Imposte P.IVA, in spese, Sankey, imposte pagate e margine', () => {
+    const doc = fixture();
+    const taxId = doc.bankExpenseCategories[0]!.id;
+    doc.fiscalPaymentOverrides = [{ year: 2026, total: '12000.00' }];
+    doc.bankExpenses.push({
+      ...meta(),
+      date: '2026-06-30',
+      description: 'F24',
+      amount: '-3000.00',
+      categoryIds: [taxId],
+    });
+    const before = overview(doc);
+    const beforeFlow = buildBankExpenseFlow(doc, 2026);
+    doc.bankExpenses.push(
+      {
+        ...meta(),
+        date: '2026-07-01',
+        description: 'Rimborso F24',
+        amount: '2500.00',
+        categoryIds: [taxId],
+      },
+      {
+        ...meta(),
+        date: '2026-07-02',
+        description: 'Bonifico ricevuto',
+        amount: '800.00',
+        categoryIds: [],
+      },
+    );
+    const after = overview(doc);
+    expect(after).toMatchObject({
+      collectedRevenue: '40000.00',
+      bankExpenses: '13000.00',
+      marginAfterOutflows: '27000.00',
+      fiscalSituation: { paid: '3000.00', remaining: '9000.00' },
+    });
+    expect(after.bankSummary).toEqual(before.bankSummary);
+    expect(after.monthly).toEqual(before.monthly);
+    expect(buildFinancialOverviewFlow(after)).toEqual(
+      buildFinancialOverviewFlow(before),
+    );
+    expect(buildBankExpenseFlow(doc, 2026)).toEqual(beforeFlow);
+  });
+
   it('conserva anche i centesimi in ogni partizione del Sankey', () => {
     const doc = fixture('40000.13', '10000.07');
     doc.fiscalPaymentOverrides = [{ year: 2026, total: '12000.11' }];
@@ -762,7 +807,7 @@ describe('panoramica finanziaria unificata', () => {
       ...meta(),
       date: '2026-06-01',
       description: 'F24',
-      amount: '7000.03',
+      amount: '-7000.03',
       categoryIds: [doc.bankExpenseCategories[0]!.id],
     });
     const result = overview(doc);

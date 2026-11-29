@@ -124,7 +124,7 @@ vi.mock('../../src/native/updates', () => ({
   installCashUpdate: vi.fn(),
 }));
 vi.mock('../../src/native/bank-expense-import', () => ({
-  readBankExpenseFile: vi.fn(),
+  readBankStatement: vi.fn(),
 }));
 vi.mock('../../src/native/preferences', () => ({
   readPreferences: native.readPreferences,

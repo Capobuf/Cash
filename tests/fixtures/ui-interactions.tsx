@@ -1113,7 +1113,7 @@ export async function runUiChecks() {
       ...meta(),
       date: '2026-01-01',
       description: 'Adobe',
-      amount: '10.00',
+      amount: '-10.00',
       categoryIds: [],
     });
     await render(
@@ -1279,121 +1279,170 @@ export async function runUiChecks() {
     await render(null);
     results.push('backup-controls');
 
-    doc.bankAccounts = [{ ...meta(), name: 'Fineco' }];
+    const fineco = { ...meta(), name: 'Fineco' };
+    doc.bankAccounts = [fineco];
+    const refund = {
+      ...meta(),
+      date: '2026-01-02',
+      description: 'Rimborso cliente',
+      amount: '25.00',
+      categoryIds: [],
+      accountId: fineco.id,
+    };
+    doc.bankExpenses.push(refund);
     appState.bankExpenseImporting = true;
     appState.bankExpenseImportSummary = {
-      imported: 1,
+      status: 'saved',
       accountName: 'Fineco',
-      duplicates: 2,
-      repeatedInFile: 0,
-      ignoredIncome: 3,
-      skippedPending: 0,
+      added: 1,
+      addedIds: [refund.id],
+      linked: 0,
+      present: 2,
+      unresolved: 0,
+      skipped: { Autorizzato: 3 },
+    };
+    await render(
+      <BankMovementsView doc={doc} appState={appState} year={2026} />,
+    );
+    const tableText = () => document.querySelector('tbody')!.innerText;
+    check(
+      document.querySelector('[data-slot=spinner]') &&
+        document.body.innerText.includes('Importazione in corso') &&
+        document.body.innerText.includes('Importazione completata') &&
+        document.body.innerText.includes('1 movimenti importati') &&
+        document.body.innerText.includes('3 Autorizzato') &&
+        document.body.innerText.includes('Nessun periodo segnato') &&
+        tableText().includes('Adobe') &&
+        !tableText().includes('Rimborso cliente') &&
+        document.body.innerText.includes('Importa dai conti'),
+      'Import feedback hid bank rows, original summary or showed credits by default',
+    );
+    await choose('[aria-labelledby="bank-direction-filter"]', 'Entrate');
+    check(
+      tableText().includes('Rimborso cliente') &&
+        tableText().includes('Fineco') &&
+        !tableText().includes('Adobe'),
+      'Credit filter or account column missing',
+    );
+    await choose('[aria-labelledby="bank-account-filter"]', 'Senza conto');
+    check(
+      !tableText().includes('Rimborso cliente'),
+      'Account filter kept movements of another account',
+    );
+    await choose('[aria-labelledby="bank-account-filter"]', 'Tutti i conti');
+    await choose('[aria-labelledby="bank-direction-filter"]', 'Uscite');
+    await click(button('Mostra solo i nuovi movimenti'));
+    check(
+      tableText().includes('Rimborso cliente') &&
+        !tableText().includes('Adobe'),
+      'Only-new filter did not show just the imported movements',
+    );
+    await click(button('Mostra tutti'));
+    check(tableText().includes('Adobe'), 'Only-new filter not removable');
+    doc.bankExpenses = doc.bankExpenses.filter((row) => row !== refund);
+    appState.bankExpenseImportSummary = {
+      status: 'cancelled',
+      accountName: 'Fineco',
     };
     await render(
       <BankMovementsView doc={doc} appState={appState} year={2026} />,
     );
     check(
-      document.querySelector('[data-slot=spinner]') &&
-        document.body.innerText.includes('Importazione in corso') &&
-        document.body.innerText.includes('1 movimenti importati') &&
-        document.body.innerText.includes('Adobe') &&
-        document.body.innerText.includes('Importa dai conti'),
-      'Import feedback hid bank rows or original summary',
+      document.body.innerText.includes('Importazione annullata') &&
+        !document.body.innerText.includes('Importazione completata'),
+      'Cancelled import shown as completed',
     );
     await render(<BankAccountsSettings doc={doc} appState={appState} />);
     check(
       document.body.innerText.includes('Conti bancari') &&
         document.body.innerText.includes('Fineco') &&
-        document.querySelector('[aria-label="Rinomina Fineco"]') &&
-        document.querySelector('[aria-label="Apri Fineco"]') &&
-        document.body.innerText.includes('Formato: da scegliere') &&
+        document.querySelector('[aria-label="Modifica Fineco"]') &&
+        document.body.innerText.includes('Banca da scegliere') &&
         !document.body.innerText.includes('Importa dai conti'),
       'Bank account settings missing account or management controls',
     );
-    const sampleRows = [
-      ['Export conto'],
-      [
-        'Data_Operazione',
-        'Data_Valuta',
-        'Entrate',
-        'Uscite',
-        'Descrizione',
-        'Descrizione_Completa',
-        'Stato',
-      ],
-      ['', '02/11/2026', '', '-3,50', 'POS', 'Bar Centrale', 'Contabilizzato'],
+    // The single import summary: counts, period, coverage holes, rows to verify.
+    doc.bankAccounts = [
+      {
+        ...fineco,
+        bank: 'Fineco',
+        coverage: [
+          { from: '2026-10-01', to: '2026-10-10' },
+          { from: '2026-10-15', to: '2026-10-31' },
+        ],
+      },
     ];
-    let previews = 0;
-    window.cash.bankExpenses = {
-      importFile: async () =>
-        ok({ rows: [], ignoredIncome: 0, skippedPending: 0 }),
-      openSample: async () => ok({ name: 'prova.xlsx', rows: sampleRows }),
-      previewSample: async () => {
-        previews++;
-        const expense = {
-          date: '2026-11-02',
-          description: 'Bar Centrale',
-          amount: '3.50',
-          time: '09:41',
-        };
-        return ok({
-          rows: [expense],
-          ignoredIncome: 0,
-          skippedPending: 0,
-          outcomes: [{ row: 3, kind: 'expense' as const, expense }],
-        });
+    const known = doc.bankExpenses[0]!;
+    const fresh = {
+      date: '2026-11-02',
+      description: 'Bar Centrale',
+      amount: '-3.50',
+    };
+    const similar = {
+      date: known.date,
+      description: 'POS',
+      amount: known.amount,
+    };
+    let confirmed: unknown;
+    appState.bankExpenseImporting = false;
+    appState.bankExpenseImportSummary = null;
+    appState.confirmBankImport = async (choices, covered) => {
+      confirmed = { choices, covered };
+      return true;
+    };
+    appState.bankImportPreview = {
+      accountId: fineco.id,
+      context: 0,
+      documentId: doc.documentId,
+      statement: {
+        bank: 'Fineco',
+        fileName: 'movimenti.xlsx',
+        rows: [fresh, similar],
+        period: { from: known.date, to: '2026-11-02' },
+        skipped: { Autorizzato: 1 },
+      },
+      plan: {
+        added: [fresh],
+        present: 4,
+        linked: [],
+        review: [{ row: similar, candidateIds: [known.id] }],
       },
     };
-    const settle = () =>
-      act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    await click(find('[aria-label="Apri Fineco"]'));
-    check(
-      document.body.innerText.includes('Carica file di prova') &&
-        document.body.innerText.includes('Carica un file di prova') &&
-        button('Salva formato').disabled,
-      'Bank account page missing sample loader or saves without a format',
+    await render(
+      <BankMovementsView doc={doc} appState={appState} year={2026} />,
     );
-    await choose('#bank-import-preset', 'Fineco');
     check(
-      document.body.innerText.includes('Data_Valuta') &&
-        document.body.innerText.includes('Contabilizzato') &&
-        !button('Salva formato').disabled,
-      'Fineco preset did not fill the import format',
+      document.body.innerText.includes('Importa in Fineco') &&
+        document.body.innerText.includes('1 nuovi') &&
+        document.body.innerText.includes('Nuove uscite: 1') &&
+        document.body.innerText.includes('nuove entrate: 0') &&
+        document.body.innerText.includes('4 già') &&
+        document.body.innerText.includes('Dichiarato nel file') &&
+        document.body.innerText.includes('1 Autorizzato') &&
+        document.body.innerText.includes('Da verificare') &&
+        document.body.innerText.includes('Mancano') &&
+        document.body.innerText.includes('Scarica il prossimo file dal'),
+      'Import summary missing counts, period, holes or rows to verify',
     );
-    await click(button('Carica file di prova'));
-    await settle();
+    await choose(
+      '[aria-label="Riga da verificare 1"]',
+      'È un movimento nuovo: importala',
+    );
+    const confirm = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button'),
+    ].find((entry) => entry.textContent?.trim() === 'Importa');
+    check(confirm && !confirm.disabled, 'Import summary cannot be confirmed');
+    await click(confirm!);
     check(
-      previews === 1 &&
-        document.body.innerText.includes('prova.xlsx') &&
-        document.body.innerText.includes('Bar Centrale') &&
-        document.body.innerText.includes('Uscite') &&
-        document.body.innerText.includes('1 spese nuove') &&
-        document.body.innerText.includes('Nuova') &&
-        document.body.innerText.includes('09:41') &&
-        document.body.innerText.includes('Importazione in Cash') &&
-        document.body.innerText.includes('Intestazione alla riga 2') &&
-        document.body.innerText.includes('-3,50'),
-      'Sample file or its result in Cash not shown',
+      JSON.stringify(confirmed) ===
+        JSON.stringify({
+          choices: ['add'],
+          covered: { from: known.date, to: '2026-11-02' },
+        }),
+      'Import summary confirmed other choices or period: ' +
+        JSON.stringify(confirmed),
     );
-    await click(find('[aria-label="Collega Uscite"]'));
-    const signed = [
-      ...document.querySelectorAll<HTMLElement>('[role=menuitemcheckbox]'),
-    ].find((entry) => entry.textContent?.includes('Importo con segno'));
-    check(signed, 'Header menu missing the Cash fields');
-    await click(signed!);
-    await settle();
-    check(
-      document.body.innerText.includes('Personalizzato') &&
-        document.body.innerText.includes('Importo con segno (+/−)'),
-      'Choosing a Cash field from the header did not change the mapping',
-    );
-    await click(button('Conti bancari'));
-    check(
-      document.querySelector('[aria-label="Apri Fineco"]'),
-      'Back button did not return to the account list',
-    );
+    appState.bankImportPreview = null;
     results.push('bank-import');
     await render(null);
 
@@ -1738,7 +1787,7 @@ export async function runFinancialFlowChecks() {
       ...meta(),
       date: '2026-01-01',
       description: 'Spese operative',
-      amount: '10000.00',
+      amount: '-10000.00',
       categoryIds: [],
     },
   ];
