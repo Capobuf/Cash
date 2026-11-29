@@ -45,7 +45,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { dateIt, eur, formatNumber, hours } from '@/lib/format';
+import { dateIt, eur, formatNumber, hours, workdays } from '@/lib/format';
 import type { AppState } from '../state';
 
 export function DashboardView({
@@ -83,6 +83,7 @@ export function DashboardView({
     ? calculateProfile(profile, doc.businessCosts)
     : undefined;
   const values = calculated?.ok ? calculated.value : undefined;
+  const dayMinutes = Math.round(Number(profile?.capacity.hoursPerDay) * 60);
   const recentQuotes = doc.quotes.slice(-6).reverse();
   const latestQuote = recentQuotes[0];
   const profileStatus = !profile
@@ -268,9 +269,15 @@ export function DashboardView({
           className="dashboard-enter"
           icon={Clock3}
           title="Capacità cliente"
-          value={values ? hours(values.availableClientMinutes) : undefined}
+          value={
+            values
+              ? workdays(values.availableClientMinutes, dayMinutes)
+              : undefined
+          }
           help={
-            values ? `${values.availableDays} giorni disponibili` : undefined
+            values
+              ? `Giornate da ${hours(dayMinutes)}: ${hours(values.availableClientMinutes)} per i clienti su ${values.availableDays} giorni disponibili`
+              : undefined
           }
         >
           {values ? (

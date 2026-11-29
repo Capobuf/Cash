@@ -10,7 +10,7 @@ import {
 } from '../../src/domain/model';
 import { DashboardView } from '../../src/renderer/views/DashboardView';
 import { AppState } from '../../src/renderer/state';
-import { eur, formatNumber, hours } from '../../src/renderer/lib/format';
+import { eur, formatNumber, workdays } from '../../src/renderer/lib/format';
 
 const fixture = () => {
   const doc = createEmptyDocument();
@@ -62,7 +62,12 @@ describe('Panoramica iniziale', () => {
     const html = render(doc);
     expect(html).toContain(formatNumber(result.value.hourlyTarget, 2));
     expect(html).toContain(eur(result.value.fiscalNet));
-    expect(html).toContain(hours(result.value.availableClientMinutes));
+    expect(html).toContain(
+      workdays(
+        result.value.availableClientMinutes,
+        Number(doc.profiles[0]!.capacity.hoursPerDay) * 60,
+      ),
+    );
     expect(html.match(/Valore orario obiettivo/g)).toHaveLength(1);
     expect(html.match(/Nuovo preventivo/g)).toHaveLength(1);
     expect(html).toContain('aria-label="Come interpretare il valore orario"');
