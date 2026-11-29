@@ -1,24 +1,37 @@
-import { DataTable } from '@/components/ui/data-table';
-import { useId } from 'react';
+import { useId, useMemo } from 'react';
 import { StatCard } from '@/components/StatCard';
 import {
   AlertTriangle,
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  ChevronRight,
+  CircleAlert,
   Clock3,
   FileText,
   FilePlus2,
   Info,
+  ReceiptText,
   Settings2,
   WalletCards,
 } from 'lucide-react';
 import { calculateProfile } from '../../domain/calculations';
+import { calculateFinancialOverview } from '../../domain/financial-overview';
 import { quoteTitle } from '../../domain/quotes';
 import { createManualProfile, type CashDocument } from '../../domain/model';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from '@/components/ui/item';
+import { Progress } from '@/components/ui/progress';
 import {
   Tooltip,
   TooltipContent,
@@ -26,6 +39,7 @@ import {
 } from '@/components/ui/tooltip';
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -41,6 +55,8 @@ export function DashboardView({
   onEditProfile,
   onOpenQuote,
   onNewQuote,
+  onOpenQuotes,
+  onOpenFinancial,
 }: {
   doc: CashDocument;
   year: number;
@@ -48,8 +64,20 @@ export function DashboardView({
   onEditProfile: (id: string) => void;
   onOpenQuote: (id: string) => void;
   onNewQuote: () => void;
+  onOpenQuotes?: () => void;
+  onOpenFinancial?: () => void;
 }) {
   const hourlyHelpId = useId();
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  // Same source as Panoramica finanziaria: progress needs a Fatture in Cloud snapshot.
+  const analysis = useMemo(
+    () =>
+      doc.financialSnapshot
+        ? calculateFinancialOverview(doc, year, today).analysis
+        : undefined,
+    [doc, year, today],
+  );
   const profile = doc.profiles.find((entry) => entry.year === year);
   const calculated = profile?.confirmed
     ? calculateProfile(profile, doc.businessCosts)
@@ -204,6 +232,20 @@ export function DashboardView({
           ) : !profile.confirmed ? (
             <p>Obiettivo del profilo da verificare</p>
           ) : null}
+          {analysis?.percentIssuedVsTarget !== undefined ? (
+            <TargetRow
+              label="Emesso"
+              amount={eur(analysis.issuedRevenue)}
+              percent={analysis.percentIssuedVsTarget}
+            />
+          ) : null}
+          {analysis?.percentCollectedVsTarget !== undefined ? (
+            <TargetRow
+              label="Incassato"
+              amount={eur(analysis.collectedRevenue)}
+              percent={analysis.percentCollectedVsTarget}
+            />
+          ) : null}
         </StatCard>
         <StatCard
           className="dashboard-enter"
@@ -230,78 +272,84 @@ export function DashboardView({
           help={
             values ? `${values.availableDays} giorni disponibili` : undefined
           }
-        />
+        >
+          {values ? (
+            <>
+              <Progress
+                aria-label="Giorni lavorativi disponibili"
+                value={
+                  values.theoreticalWorkdays
+                    ? (values.availableDays / values.theoreticalWorkdays) * 100
+                    : 0
+                }
+              />
+              <p>
+                {values.availableDays} di {values.theoreticalWorkdays} giorni
+                lavorativi disponibili
+              </p>
+            </>
+          ) : null}
+        </StatCard>
       </div>
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,.65fr)]">
         <Card className="min-w-0">
           <CardHeader>
-            <div>
-              <CardTitle>Preventivi recenti</CardTitle>
-            </div>
+            <CardTitle>Preventivi recenti</CardTitle>
+            <CardDescription>Gli ultimi sei preventivi creati.</CardDescription>
+            {onOpenQuotes && doc.quotes.length ? (
+              <CardAction>
+                <Button variant="ghost" size="sm" onClick={onOpenQuotes}>
+                  Tutti i preventivi
+                  <ArrowRight aria-hidden="true" />
+                </Button>
+              </CardAction>
+            ) : null}
           </CardHeader>
           <CardContent>
             {doc.quotes.length ? (
-              <DataTable
-                preferencesKey="recent-quotes"
-                data={recentQuotes}
-                getRowKey={(quote) => quote.id}
-                emptyMessage="Nessun risultato."
-                columns={[
-                  {
-                    id: 'title',
-                    header: 'Preventivo',
-                    value: (quote) => quoteTitle(quote),
-                    className:
-                      'max-w-64 min-w-40 font-medium whitespace-normal',
-                    cell: (quote) => quoteTitle(quote),
-                  },
-                  {
-                    id: 'client',
-                    header: 'Cliente',
-                    value: (quote) => quote.client?.displayName,
-                    className: 'max-w-48 text-foreground/75 whitespace-normal',
-                    cell: (quote) =>
-                      quote.client?.displayName ?? 'Nessun cliente',
-                  },
-                  {
-                    id: 'date',
-                    header: 'Data',
-                    value: (quote) => quote.date,
-                    className: 'text-xs tabular-nums',
-                    cell: (quote) => dateIt(quote.date),
-                  },
-                  {
-                    id: 'items',
-                    header: 'Voci',
-                    value: (quote) => quote.items.length,
-                    headClassName: 'text-right',
-                    className: 'text-right tabular-nums',
-                    cell: (quote) => quote.items.length,
-                  },
-                  {
-                    id: 'actions',
-                    header: 'Azioni',
-                    value: () => undefined,
-                    sortable: false,
-                    configurable: false,
-                    cell: (quote) => (
-                      <Button
-                        size="sm"
-                        variant="ghost"
+              <ItemGroup className="gap-1">
+                {recentQuotes.map((quote) => (
+                  <Item
+                    key={quote.id}
+                    size="sm"
+                    className="hover:bg-muted/50"
+                    render={
+                      <button
+                        type="button"
                         aria-label={`Apri ${quoteTitle(quote)} del ${dateIt(quote.date)}`}
                         onClick={() => onOpenQuote(quote.id)}
-                      >
-                        Apri{' '}
-                        <ArrowRight
-                          aria-hidden="true"
-                          className="transition-transform duration-200 motion-safe:group-hover/button:translate-x-0.5"
-                        />
-                      </Button>
-                    ),
-                  },
-                ]}
-              />
+                      />
+                    }
+                  >
+                    <ItemMedia
+                      variant="icon"
+                      className="size-9 rounded-lg bg-secondary text-secondary-foreground"
+                    >
+                      <FileText aria-hidden="true" />
+                    </ItemMedia>
+                    <ItemContent className="min-w-0 text-left">
+                      <ItemTitle className="line-clamp-1">
+                        {quoteTitle(quote)}
+                      </ItemTitle>
+                      <ItemDescription className="line-clamp-1">
+                        {quote.client?.displayName ?? 'Nessun cliente'} ·{' '}
+                        {dateIt(quote.date)}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      <Badge variant="outline" className="tabular-nums">
+                        {quote.items.length}{' '}
+                        {quote.items.length === 1 ? 'voce' : 'voci'}
+                      </Badge>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="size-4 text-muted-foreground"
+                      />
+                    </ItemActions>
+                  </Item>
+                ))}
+              </ItemGroup>
             ) : (
               <div className="grid min-h-44 place-items-center rounded-lg border border-dashed bg-muted/30 p-5 text-center">
                 <div className="max-w-sm">
@@ -319,6 +367,43 @@ export function DashboardView({
         </Card>
 
         <div className="space-y-4">
+          {analysis ? (
+            <StatCard
+              title="Da incassare"
+              icon={ReceiptText}
+              tone={
+                analysis.overdueInvoiceCount > 0 ? 'destructive' : 'default'
+              }
+              value={eur(analysis.outstandingRevenue)}
+              action={
+                onOpenFinancial ? (
+                  <Button variant="ghost" size="sm" onClick={onOpenFinancial}>
+                    Panoramica finanziaria
+                    <ArrowRight aria-hidden="true" />
+                  </Button>
+                ) : undefined
+              }
+            >
+              <p className="tabular-nums">
+                {analysis.outstandingInvoiceCount}{' '}
+                {analysis.outstandingInvoiceCount === 1
+                  ? 'fattura aperta'
+                  : 'fatture aperte'}
+              </p>
+              {analysis.overdueInvoiceCount > 0 ? (
+                <p className="flex items-center justify-between gap-3 border-t pt-2 text-destructive">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CircleAlert aria-hidden="true" className="size-3.5" />
+                    {analysis.overdueInvoiceCount}{' '}
+                    {analysis.overdueInvoiceCount === 1 ? 'scaduta' : 'scadute'}
+                  </span>
+                  <span className="font-semibold tabular-nums">
+                    {eur(analysis.overdueRevenue)}
+                  </span>
+                </p>
+              ) : null}
+            </StatCard>
+          ) : null}
           <Card>
             <CardHeader>
               <div>
@@ -395,6 +480,31 @@ function SmallMetric({ label, value }: { label: string; value: string }) {
     <div className="rounded-lg border bg-muted/30 p-3">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 font-semibold break-words tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+function TargetRow({
+  label,
+  amount,
+  percent,
+}: {
+  label: string;
+  amount: string;
+  percent: string;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <span>
+          {label} <span className="text-foreground tabular-nums">{amount}</span>
+        </span>
+        <span className="tabular-nums">{formatNumber(percent, 0)}%</span>
+      </div>
+      <Progress
+        aria-label={`${label} rispetto all’obiettivo`}
+        value={Math.min(100, Number(percent))}
+      />
     </div>
   );
 }

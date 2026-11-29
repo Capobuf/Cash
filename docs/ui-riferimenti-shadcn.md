@@ -89,5 +89,6 @@ Nota: `npx shadcn add` di un blocco crea file nuovi (es. `app-sidebar.tsx`, `sec
 | Panoramica finanziaria a schede (Flussi · Andamento e clienti · Fisco e fonti · Dettagli e documenti), barra schede fissa in alto: da ~7.700 px a ~2.000 px | `empty-state-07` (tab Overview/Details) | `components/FinancialOverviewDashboard.tsx` |
 | Barra "Come si ripartisce l'incassato" (uscite + ancora da versare + disponibilità), mostrata solo se tutte le parti sono note e non negative | `statistics-component-19` | `components/BreakdownBar.tsx` |
 | Importa dai conti: una scheda per conto con formato, movimenti importati, finestra "Scarica dal … a oggi" evidenziata e ultima spesa | `widget-component-24` | `components/BankAccounts.tsx` |
+| Panoramica: avanzamento reale verso l'obiettivo (emesso e incassato da Fatture in Cloud), capacità con barra dei giorni, preventivi recenti come elenco cliccabile, scheda "Da incassare" con le scadute | `statistics-component-15`, `dashboard-shell-01`, `widget-component-20` | `views/DashboardView.tsx` |
 
 Non fatto: trascinamento del file sull'import (`file-upload-03`). L'import passa dalla finestra di dialogo del processo principale; per accettare un file trascinato servirebbe un nuovo canale IPC nel preload.
