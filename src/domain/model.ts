@@ -495,16 +495,21 @@ export interface BankStatement {
   /** Rows not imported, counted by the state the bank gave them. */
   skipped: Record<string, number>;
 }
-export interface BankExpenseImportSummary {
-  accountName: string;
-  added: number;
-  linked: number;
-  present: number;
-  /** Rows left for a later import because the user did not resolve them. */
-  unresolved: number;
-  skipped: Record<string, number>;
-  covered?: DateRange;
-}
+/** How the last import ended: saved to disk, applied but not saved, or cancelled. */
+export type BankExpenseImportSummary =
+  | { status: 'cancelled'; accountName: string }
+  | {
+      status: 'saved' | 'unsaved';
+      accountName: string;
+      added: number;
+      addedIds: string[];
+      linked: number;
+      present: number;
+      /** Rows left for a later import because the user did not resolve them. */
+      unresolved: number;
+      skipped: Record<string, number>;
+      covered?: DateRange;
+    };
 
 export interface CashDocument {
   schemaVersion: number;

@@ -55,6 +55,10 @@ Nella scheda **Sedi**, registra i luoghi di partenza e le destinazioni ricorrent
 
 Per calcolare una rotta tramite OpenRouteService servono coordinate valide per partenza e destinazione. Se necessario, puoi comunque inserire manualmente distanza e durata della trasferta.
 
+### Conti bancari
+
+In **Impostazioni → Conti bancari** crea un conto per ogni banca da cui importi i movimenti, con un nome riconoscibile e la banca: **Fineco** (estratto XLSX) o **Revolut** (estratto CSV). Sono gli unici formati supportati e non serve configurare colonne o tracciati. Un conto che arriva da una versione precedente senza banca mostra **Banca da scegliere**: sceglila prima di importare, i suoi movimenti restano invariati. L'importazione si fa da **Spese → Movimenti** ([Utilizzo → Importare i movimenti](utilizzo.md#importare-i-movimenti)).
+
 ## 4. Pianificazione e carburante
 
 In **Impostazioni → Pianificazione** inserisci il territorio di riferimento MIMIT per il prezzo del carburante. Il tipo di carburante del veicolo determina la modalità prevista per il dato utilizzato.

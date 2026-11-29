@@ -290,21 +290,21 @@ export function applyBankImport(
     expense.accountId = accountId;
     touch(expense);
   }
-  document.bankExpenses.push(
-    ...added.map((row) => ({
-      ...meta(),
-      ...sourceOf(row),
-      categoryIds: [],
-      accountId,
-      source: sourceOf(row),
-    })),
-  );
+  const movements = added.map((row) => ({
+    ...meta(),
+    ...sourceOf(row),
+    categoryIds: [],
+    accountId,
+    source: sourceOf(row),
+  }));
+  document.bankExpenses.push(...movements);
   if (covered)
     account.coverage = mergeCoverage(account.coverage ?? [], covered);
   account.lastImport = { at: nowIso(), pending };
   touch(account);
   return {
     added: added.length,
+    addedIds: movements.map((movement) => movement.id),
     linked: links.length,
     unresolved: choices.filter((choice) => choice === 'skip').length,
   };

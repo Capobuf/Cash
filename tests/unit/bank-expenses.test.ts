@@ -165,6 +165,36 @@ describe('uscite dal conto', () => {
     ).toMatchObject({ count: 1, amount: '10.10', percentage: '100.0' });
   });
 
+  it('filtra per conto (o senza conto) e per uscite o entrate', () => {
+    const row = (amount: string, accountId?: string) => ({
+      ...meta(),
+      date: '2026-03-01',
+      description: 'Movimento',
+      amount,
+      categoryIds: [],
+      ...(accountId ? { accountId } : {}),
+    });
+    const debit = row('-5.00', 'a');
+    const credit = row('7.00', 'a');
+    const loose = row('-1.00');
+    const filter = (filters: Parameters<typeof filterBankExpenses>[7]) =>
+      filterBankExpenses(
+        [debit, credit, loose],
+        [],
+        2026,
+        '',
+        'all',
+        false,
+        [],
+        filters,
+      );
+    expect(filter({})).toHaveLength(3);
+    expect(filter({ account: 'a' })).toEqual([debit, credit]);
+    expect(filter({ account: 'none' })).toEqual([loose]);
+    expect(filter({ direction: 'debit' })).toEqual([debit, loose]);
+    expect(filter({ account: 'a', direction: 'credit' })).toEqual([credit]);
+  });
+
   it('usa categorie automatiche per filtri, appartenenza al padre e KPI senza categoria', () => {
     const { doc, software, hosting } = fixture();
     doc.bankExpenses.forEach((expense) => {

@@ -178,6 +178,11 @@ export function filterBankExpenses(
   category = 'all',
   uncategorizedOnly = false,
   rules: BankExpenseRule[] = [],
+  /** account: an account id, or 'none' for movements without one. */
+  {
+    account,
+    direction,
+  }: { account?: string; direction?: 'debit' | 'credit' } = {},
 ): BankExpense[] {
   const categoryIds = new Set([
     category,
@@ -190,6 +195,8 @@ export function filterBankExpenses(
     .filter((expense) => {
       if (
         expense.date.slice(0, 4) !== String(year) ||
+        (account && (expense.accountId ?? 'none') !== account) ||
+        (direction && isBankDebit(expense) !== (direction === 'debit')) ||
         (needle &&
           !bankExpenseSearchText(expense, categories, rules).includes(needle))
       )

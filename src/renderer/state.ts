@@ -311,8 +311,11 @@ export class AppState {
     }
   }
 
-  /** Applies the confirmed summary: movements and coverage in one mutation. */
-  confirmBankImport(choices: BankReviewChoice[], covered?: DateRange): boolean {
+  /** Applies the confirmed summary in one mutation; succeeds only once it is saved. */
+  async confirmBankImport(
+    choices: BankReviewChoice[],
+    covered?: DateRange,
+  ): Promise<boolean> {
     const preview = this.bankImportPreview;
     if (!preview || !this.document) return false;
     this.bankImportPreview = null;
@@ -376,7 +379,13 @@ export class AppState {
       });
       return false;
     }
+    await this.save();
+    // An archive opened meanwhile already cleared the summary: report nothing for it.
+    if (preview.context !== this.archiveContextVersion) return false;
+    // shortcut: an edit made while saving also reads as unsaved, until that edit is saved too.
+    const saved = this.isSaved();
     this.bankExpenseImportSummary = {
+      status: saved ? 'saved' : 'unsaved',
       accountName: account.name,
       ...result!,
       present: plan.present,
@@ -384,11 +393,17 @@ export class AppState {
       ...(covered ? { covered } : {}),
     };
     this.emit();
-    return true;
+    return saved;
   }
 
   cancelBankImport(): void {
+    const preview = this.bankImportPreview;
     this.bankImportPreview = null;
+    const accountName = this.document?.bankAccounts.find(
+      (account) => account.id === preview?.accountId,
+    )?.name;
+    if (accountName)
+      this.bankExpenseImportSummary = { status: 'cancelled', accountName };
     this.emit();
   }
   private hasExternalConflict(): boolean {

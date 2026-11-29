@@ -1281,10 +1281,21 @@ export async function runUiChecks() {
 
     const fineco = { ...meta(), name: 'Fineco' };
     doc.bankAccounts = [fineco];
+    const refund = {
+      ...meta(),
+      date: '2026-01-02',
+      description: 'Rimborso cliente',
+      amount: '25.00',
+      categoryIds: [],
+      accountId: fineco.id,
+    };
+    doc.bankExpenses.push(refund);
     appState.bankExpenseImporting = true;
     appState.bankExpenseImportSummary = {
+      status: 'saved',
       accountName: 'Fineco',
       added: 1,
+      addedIds: [refund.id],
       linked: 0,
       present: 2,
       unresolved: 0,
@@ -1293,15 +1304,53 @@ export async function runUiChecks() {
     await render(
       <BankMovementsView doc={doc} appState={appState} year={2026} />,
     );
+    const tableText = () => document.querySelector('tbody')!.innerText;
     check(
       document.querySelector('[data-slot=spinner]') &&
         document.body.innerText.includes('Importazione in corso') &&
+        document.body.innerText.includes('Importazione completata') &&
         document.body.innerText.includes('1 movimenti importati') &&
         document.body.innerText.includes('3 Autorizzato') &&
         document.body.innerText.includes('Nessun periodo segnato') &&
-        document.body.innerText.includes('Adobe') &&
+        tableText().includes('Adobe') &&
+        !tableText().includes('Rimborso cliente') &&
         document.body.innerText.includes('Importa dai conti'),
-      'Import feedback hid bank rows or original summary',
+      'Import feedback hid bank rows, original summary or showed credits by default',
+    );
+    await choose('[aria-labelledby="bank-direction-filter"]', 'Entrate');
+    check(
+      tableText().includes('Rimborso cliente') &&
+        tableText().includes('Fineco') &&
+        !tableText().includes('Adobe'),
+      'Credit filter or account column missing',
+    );
+    await choose('[aria-labelledby="bank-account-filter"]', 'Senza conto');
+    check(
+      !tableText().includes('Rimborso cliente'),
+      'Account filter kept movements of another account',
+    );
+    await choose('[aria-labelledby="bank-account-filter"]', 'Tutti i conti');
+    await choose('[aria-labelledby="bank-direction-filter"]', 'Uscite');
+    await click(button('Mostra solo i nuovi movimenti'));
+    check(
+      tableText().includes('Rimborso cliente') &&
+        !tableText().includes('Adobe'),
+      'Only-new filter did not show just the imported movements',
+    );
+    await click(button('Mostra tutti'));
+    check(tableText().includes('Adobe'), 'Only-new filter not removable');
+    doc.bankExpenses = doc.bankExpenses.filter((row) => row !== refund);
+    appState.bankExpenseImportSummary = {
+      status: 'cancelled',
+      accountName: 'Fineco',
+    };
+    await render(
+      <BankMovementsView doc={doc} appState={appState} year={2026} />,
+    );
+    check(
+      document.body.innerText.includes('Importazione annullata') &&
+        !document.body.innerText.includes('Importazione completata'),
+      'Cancelled import shown as completed',
     );
     await render(<BankAccountsSettings doc={doc} appState={appState} />);
     check(
@@ -1337,7 +1386,7 @@ export async function runUiChecks() {
     let confirmed: unknown;
     appState.bankExpenseImporting = false;
     appState.bankExpenseImportSummary = null;
-    appState.confirmBankImport = (choices, covered) => {
+    appState.confirmBankImport = async (choices, covered) => {
       confirmed = { choices, covered };
       return true;
     };
@@ -1365,6 +1414,8 @@ export async function runUiChecks() {
     check(
       document.body.innerText.includes('Importa in Fineco') &&
         document.body.innerText.includes('1 nuovi') &&
+        document.body.innerText.includes('Nuove uscite: 1') &&
+        document.body.innerText.includes('nuove entrate: 0') &&
         document.body.innerText.includes('4 già') &&
         document.body.innerText.includes('Dichiarato nel file') &&
         document.body.innerText.includes('1 Autorizzato') &&

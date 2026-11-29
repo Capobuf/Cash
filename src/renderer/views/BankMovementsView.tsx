@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/selection-field';
 import { dateIt, eur } from '@/lib/format';
 
 type BankMovementsProps = {
@@ -59,6 +60,11 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [uncategorized, setUncategorized] = useState(false);
+  const [account, setAccount] = useState('all');
+  const [direction, setDirection] = useState<'debit' | 'credit' | 'all'>(
+    'debit',
+  );
+  const [onlyNew, setOnlyNew] = useState<Set<string>>();
   const [editing, setEditing] = useState<BankExpense>();
   const [ruleExpense, setRuleExpense] = useState<BankExpense>();
   const [expenseEditor, setExpenseEditor] = useState<{
@@ -80,7 +86,11 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
         category,
         uncategorized,
         doc.bankExpenseRules,
-      ),
+        {
+          ...(account !== 'all' ? { account } : {}),
+          ...(direction !== 'all' ? { direction } : {}),
+        },
+      ).filter((expense) => !onlyNew || onlyNew.has(expense.id)),
     [
       doc.bankExpenses,
       doc.bankExpenseCategories,
@@ -89,7 +99,13 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
       query,
       category,
       uncategorized,
+      account,
+      direction,
+      onlyNew,
     ],
+  );
+  const accountNames = new Map(
+    doc.bankAccounts.map((entry) => [entry.id, entry.name]),
   );
   const summary = appState.bankExpenseImportSummary;
   const selectedSet = new Set(selected);
@@ -152,6 +168,49 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
             />
             Solo non categorizzati
           </label>
+          <div className="space-y-2">
+            <label id="bank-account-filter" className="text-sm font-medium">
+              Conto
+            </label>
+            <SelectField
+              aria-labelledby="bank-account-filter"
+              className="w-44"
+              value={account}
+              onValueChange={(value) => {
+                setAccount(value);
+                clearSelection();
+              }}
+              options={[
+                { value: 'all', label: 'Tutti i conti' },
+                ...doc.bankAccounts.map((entry) => ({
+                  value: entry.id,
+                  label: entry.name,
+                })),
+                ...(doc.bankExpenses.some((expense) => !expense.accountId)
+                  ? [{ value: 'none', label: 'Senza conto' }]
+                  : []),
+              ]}
+            />
+          </div>
+          <div className="space-y-2">
+            <label id="bank-direction-filter" className="text-sm font-medium">
+              Tipo
+            </label>
+            <SelectField
+              aria-labelledby="bank-direction-filter"
+              className="w-32"
+              value={direction}
+              onValueChange={(value) => {
+                setDirection(value as typeof direction);
+                clearSelection();
+              }}
+              options={[
+                { value: 'debit', label: 'Uscite' },
+                { value: 'credit', label: 'Entrate' },
+                { value: 'all', label: 'Tutti' },
+              ]}
+            />
+          </div>
           <Button disabled={readOnly} onClick={() => setExpenseEditor({})}>
             <Plus />
             Nuova spesa
@@ -163,12 +222,33 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
           <AlertDescription>{notice}</AlertDescription>
         </Alert>
       ) : null}
-      {summary ? (
+      {summary?.status === 'cancelled' ? (
         <Alert role="status">
           <AlertTitle>
-            Importazione completata · {summary.accountName}
+            Importazione annullata · {summary.accountName}
           </AlertTitle>
           <AlertDescription>
+            Nessun movimento importato, periodi importati invariati.
+          </AlertDescription>
+        </Alert>
+      ) : summary ? (
+        <Alert
+          role="status"
+          variant={summary.status === 'saved' ? 'default' : 'destructive'}
+        >
+          <AlertTitle>
+            {summary.status === 'saved'
+              ? 'Importazione completata'
+              : 'Importazione non salvata'}{' '}
+            · {summary.accountName}
+          </AlertTitle>
+          <AlertDescription>
+            {summary.status === 'unsaved' ? (
+              <span className="block">
+                I movimenti e il periodo sono tra le modifiche non salvate:
+                risolvi l’errore di salvataggio prima di chiudere l’archivio.
+              </span>
+            ) : null}
             {summary.added} movimenti importati · {summary.present} già presenti
             {summary.linked
               ? ` · ${summary.linked} associati a movimenti già registrati`
@@ -198,6 +278,20 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
               Il file viene importato per tutti gli anni. Qui sono visibili i
               movimenti del {year ?? 'periodo selezionato'}.
             </span>
+            {summary.addedIds.length ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={() => {
+                  setOnlyNew(new Set(summary.addedIds));
+                  setDirection('all');
+                  clearSelection();
+                }}
+              >
+                Mostra solo i nuovi movimenti
+              </Button>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -209,6 +303,21 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
             </h2>
             <Badge variant="secondary">{rows.length} movimenti</Badge>
           </div>
+          {onlyNew ? (
+            <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
+              <span>Solo i nuovi movimenti dell’ultimo import.</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setOnlyNew(undefined);
+                  clearSelection();
+                }}
+              >
+                Mostra tutti
+              </Button>
+            </div>
+          ) : null}
           <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
             <span role="status" className="text-sm">
               {selectedRows.length} spese selezionate · {eur(selectedTotal)}
@@ -329,6 +438,19 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 value: (expense) => expense.description,
                 className: 'min-w-56 max-w-xl whitespace-normal break-words',
                 cell: (expense) => expense.description,
+              },
+              {
+                id: 'account',
+                header: 'Conto',
+                value: (expense) =>
+                  (expense.accountId && accountNames.get(expense.accountId)) ??
+                  '',
+                className: 'whitespace-nowrap',
+                cell: (expense) =>
+                  (expense.accountId &&
+                    accountNames.get(expense.accountId)) ?? (
+                    <span className="text-muted-foreground">Senza conto</span>
+                  ),
               },
               {
                 id: 'amount',

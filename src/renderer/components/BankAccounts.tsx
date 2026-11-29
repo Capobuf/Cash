@@ -7,7 +7,9 @@ import {
   prepareBankAccount,
   type BankReviewChoice,
 } from '../../domain/bank-accounts';
+import { isBankDebit } from '../../domain/bank-expenses';
 import { localDate } from '../../domain/calendar';
+import { d, money } from '../../domain/decimal';
 import {
   bankNames,
   type BankAccount,
@@ -79,6 +81,9 @@ export function BankAccountsImportCard({
             {doc.bankAccounts.map((account) => {
               const { ranges, gaps, downloadFrom } =
                 bankCoverageStatus(account);
+              const hasMovements = doc.bankExpenses.some(
+                (expense) => expense.accountId === account.id,
+              );
               return (
                 <li
                   key={account.id}
@@ -94,7 +99,9 @@ export function BankAccountsImportCard({
                     <p className="text-muted-foreground">
                       {ranges.length
                         ? `Periodi importati: ${ranges.map(periodIt).join(', ')}.`
-                        : 'Nessun periodo importato.'}
+                        : hasMovements
+                          ? 'Periodo importato non ancora noto: i movimenti già presenti non dicono quale periodo copriva il file. Al prossimo import, indica il periodo esportato.'
+                          : 'Nessun periodo importato.'}
                     </p>
                     {gaps.length ? (
                       <p className="text-destructive">
@@ -104,8 +111,13 @@ export function BankAccountsImportCard({
                     {downloadFrom ? (
                       <p>
                         Scarica il prossimo file dal{' '}
-                        <strong>{dateIt(downloadFrom)}</strong>
-                        {gaps.length ? '.' : ' a oggi.'}
+                        <strong>{dateIt(downloadFrom)}</strong> a oggi.
+                      </p>
+                    ) : null}
+                    {account.lastImport ? (
+                      <p className="text-muted-foreground">
+                        Ultimo import riuscito:{' '}
+                        {dateIt(localDate(new Date(account.lastImport.at)))}.
                       </p>
                     ) : null}
                     {account.lastImport?.pending ? (
@@ -127,7 +139,7 @@ export function BankAccountsImportCard({
                     onClick={() => void appState.importBankExpenses(account.id)}
                   >
                     {importing ? <Spinner aria-hidden="true" /> : <Upload />}
-                    {importing ? 'Importazione in corso…' : 'Importa'}
+                    {importing ? 'Importazione in corso…' : 'Importa file'}
                   </Button>
                 </li>
               );
@@ -191,6 +203,10 @@ function BankImportDialog({
     ),
   );
   const pending = skippedIt(statement.skipped);
+  const total = (rows: BankStatementRow[]) =>
+    `${rows.length} · ${eur(money(rows.reduce((sum, row) => sum.plus(row.amount), d(0))))}`;
+  const newDebits = plan.added.filter(isBankDebit);
+  const newCredits = plan.added.filter((row) => !isBankDebit(row));
   return (
     <Dialog
       open
@@ -210,6 +226,12 @@ function BankImportDialog({
               <strong>{plan.added.length} nuovi</strong>, {plan.present} già
               presenti.
             </li>
+            {plan.added.length ? (
+              <li>
+                Nuove uscite: {total(newDebits)} · nuove entrate:{' '}
+                {total(newCredits)}.
+              </li>
+            ) : null}
             {plan.linked.length ? (
               <li>
                 {plan.linked.length} riconosciuti tra i movimenti importati in
@@ -336,7 +358,7 @@ function BankImportDialog({
           <Button
             disabled={Boolean(problem)}
             onClick={() =>
-              appState.confirmBankImport(
+              void appState.confirmBankImport(
                 choices,
                 complete ? (period as DateRange) : undefined,
               )
