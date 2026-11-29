@@ -53,6 +53,7 @@ import {
   getFicQuota,
   onFicQuota,
   getClientDetails,
+  getExportClient,
   listCompanies,
   listConsultingProducts,
   searchClients,
@@ -1056,6 +1057,12 @@ function registerHandlers(): void {
         if (!product.ok) return notSent(product.error);
         products.push(product.value);
       }
+      const entity = await getExportClient(
+        input.companyId,
+        input.clientId,
+        token.value,
+      );
+      if (!entity.ok) return notSent(entity.error);
       // Only dispatch after authoritative verification and a still-current saved attempt.
       if (current !== session || dirty || !activeFicCompany(input.companyId))
         return notSent({
@@ -1067,6 +1074,7 @@ function registerHandlers(): void {
         {
           ...input,
           clientName: quote.client.displayName,
+          entity: entity.value,
           product: products[0]!,
           products,
         },
