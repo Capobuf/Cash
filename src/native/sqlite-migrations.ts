@@ -14,7 +14,7 @@ export interface SchemaMigration {
 // Frozen copies of the import formats Cash offered as presets up to storage
 // v5, as stored (schema key order). Only an exact match names the bank: a
 // custom format leaves it to the user.
-const presetsV5 = {
+export const presetsV5 = {
   Fineco: JSON.stringify({
     headers: [
       'Data_Operazione',
@@ -144,6 +144,17 @@ const migrations: readonly SchemaMigration[] = [
         SELECT expenseId, categoryId, position FROM manual_categories_v5;
       DROP TABLE manual_categories_v5;
       UPDATE archive_metadata SET schemaVersion=13 WHERE singleton=1;
+    `,
+  },
+  {
+    // Native importers: the configurable import rules and the pending-since
+    // hint go; coverage starts empty, never inferred from older movements.
+    version: 7,
+    sql: `
+      ALTER TABLE bank_accounts DROP COLUMN pendingSince;
+      ALTER TABLE bank_accounts DROP COLUMN importConfig;
+      ALTER TABLE bank_accounts ADD COLUMN coverage TEXT;
+      ALTER TABLE bank_accounts ADD COLUMN lastImport TEXT;
     `,
   },
 ];

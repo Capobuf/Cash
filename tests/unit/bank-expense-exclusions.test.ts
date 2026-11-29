@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  deduplicateBankExpenses,
   filterBankExpenses,
   isBankExpenseExcluded,
   summarizeBankExpenses,
 } from '../../src/domain/bank-expenses';
 import { buildBankExpenseFlow } from '../../src/domain/bank-expense-flow';
+import { planBankImport } from '../../src/domain/bank-accounts';
 import {
   buildFinancialOverviewFlow,
   calculateFinancialOverview,
@@ -374,11 +374,9 @@ describe('esclusione dai conteggi bancari', () => {
     expect(financialYears(undefined, [], doc.bankExpenses)).toEqual([
       2024, 2023,
     ]);
-    expect(
-      deduplicateBankExpenses(doc.bankExpenses, 'conto', [row]),
-    ).toMatchObject({
+    expect(planBankImport(doc.bankExpenses, 'conto', [row])).toMatchObject({
       added: [],
-      duplicates: 1,
+      linked: [{ expenseId: row.id }],
     });
     expect(
       prepareBankExpense(doc, { ...row, amount: '15.00' }, row.id),

@@ -3,19 +3,19 @@ import {
   automaticCategoryIds,
   bankCategoryDeletionBlocker,
   bankRuleMatches,
-  deduplicateBankExpenses,
   effectiveCategoryIds,
   filterBankExpenses,
   normalizeBankRuleText,
   summarizeBankExpenses,
 } from '../../src/domain/bank-expenses';
+import { planBankImport } from '../../src/domain/bank-accounts';
 import {
   createEmptyDocument,
   createFiscalPreset2026,
   meta,
 } from '../../src/domain/model';
 import {
-  bankExpenseImportSchema,
+  bankStatementSchema,
   cashDocumentSchema,
 } from '../../src/domain/schema';
 import {
@@ -226,11 +226,10 @@ describe('uscite dal conto', () => {
         [],
       ).uncategorized.count,
     ).toBe(3);
-    const imported = deduplicateBankExpenses(doc.bankExpenses, 'conto', [
+    const [imported] = planBankImport(doc.bankExpenses, 'conto', [
       { date: '2027-01-01', description: 'HOSTING', amount: '-5.00' },
-    ]).added[0]!;
-    expect(imported.categoryIds).toEqual([]);
-    expect(effectiveCategoryIds(imported, rules)).toEqual([hosting.id]);
+    ]).added;
+    expect(automaticCategoryIds(imported!, rules)).toEqual([hosting.id]);
   });
 
   it('blocca categorie usate dalle regole e rifiuta regole vuote, orfane, ID duplicati e categorie manuali duplicate', () => {
@@ -286,57 +285,44 @@ describe('uscite dal conto', () => {
     ).toBeUndefined();
   });
 
-  it('deduplica intersezioni e righe ripetute, senza cambiare categorie o distinguere descrizioni per euristica', () => {
+  it('deduplica per conto come multiinsieme, senza cambiare il documento né distinguere descrizioni per euristica', () => {
     const { doc } = fixture();
     doc.bankExpenses[0]!.accountId = 'conto';
     const before = structuredClone(doc);
     const added = {
       date: '2027-01-01',
-      description: '  Nuova\n spesa  ',
+      description: 'Nuova spesa',
       amount: '-1.00',
     };
-    const result = deduplicateBankExpenses(doc.bankExpenses, 'conto', [
+    const other = { ...added, description: 'nuova spesa' };
+    const plan = planBankImport(doc.bankExpenses, 'conto', [
       doc.bankExpenses[0]!,
       added,
       added,
-      { ...added, description: 'nuova spesa' },
+      other,
     ]);
-    expect(result.duplicates).toBe(1);
-    expect(result.repeatedInFile).toBe(1);
-    expect(result.outcomes).toEqual(['present', 'new', 'repeated', 'new']);
-    expect(result.added).toHaveLength(2);
-    expect(result.added[0]).toMatchObject({
-      description: 'Nuova spesa',
-      categoryIds: [],
-      accountId: 'conto',
-      source: {
-        date: '2027-01-01',
-        description: 'Nuova spesa',
-        amount: '-1.00',
-      },
+    expect(plan).toMatchObject({
+      present: 0,
+      linked: [{ expenseId: doc.bankExpenses[0]!.id }],
+      review: [],
     });
+    expect(plan.added).toEqual([added, added, other]);
     expect(doc).toEqual(before);
-    expect(
-      deduplicateBankExpenses([...doc.bankExpenses, ...result.added], 'conto', [
-        added,
-      ]).added,
-    ).toHaveLength(0);
-    // Another account's identical movements are not duplicates.
-    expect(
-      deduplicateBankExpenses(doc.bankExpenses, 'altro', [
-        doc.bankExpenses[0]!,
-        added,
-      ]).added,
-    ).toHaveLength(2);
-    // A customized description leaves the import identity as it was.
-    const customized = result.added.map((expense) => ({
-      ...expense,
+    // Imported with their identity, even customized: never again in that account.
+    const imported = plan.added.map((row) => ({
+      ...meta(),
+      ...row,
       description: 'Descrizione personalizzata',
       date: '2027-01-02',
+      categoryIds: [],
+      accountId: 'conto',
+      source: row,
     }));
+    expect(planBankImport(imported, 'conto', [added, added]).present).toBe(2);
     expect(
-      deduplicateBankExpenses(customized, 'conto', [added]).duplicates,
-    ).toBe(1);
+      planBankImport(imported, 'conto', [added, added, added]).added,
+    ).toEqual([added]);
+    expect(planBankImport(imported, 'altro', [added]).added).toEqual([added]);
   });
 
   it('filtra anno, descrizione, padre e figlio; solo non categorizzati prevale sul filtro categoria', () => {
@@ -564,9 +550,11 @@ describe('uscite dal conto', () => {
       ),
     ).toEqual(before);
     expect(
-      bankExpenseImportSchema.safeParse({
+      bankStatementSchema.safeParse({
+        bank: 'Fineco',
+        fileName: 'x.xlsx',
         rows: [{ date: '2026-02-30', amount: '1.00', description: 'x' }],
-        ignoredIncome: 0,
+        skipped: {},
       }).success,
     ).toBe(false);
   });

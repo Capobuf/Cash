@@ -8,9 +8,9 @@ import {
 } from '../../src/domain/bank-expense-editing';
 import {
   automaticCategoryIds,
-  deduplicateBankExpenses,
   summarizeBankExpenses,
 } from '../../src/domain/bank-expenses';
+import { planBankImport } from '../../src/domain/bank-accounts';
 import { createEmptyDocument, meta } from '../../src/domain/model';
 import { cashDocumentSchema } from '../../src/domain/schema';
 
@@ -304,9 +304,8 @@ describe('creazione, modifica ed operazioni multiple sulle spese', () => {
     expect(doc.bankExpenseCategories).toEqual(before.bankExpenseCategories);
     expect(doc.bankExpenseRules).toEqual(before.bankExpenseRules);
     expect(
-      deduplicateBankExpenses(doc.bankExpenses, 'conto', [
-        before.bankExpenses[0]!,
-      ]).added,
+      planBankImport(doc.bankExpenses, 'conto', [before.bankExpenses[0]!])
+        .added,
     ).toHaveLength(1);
     expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
   });

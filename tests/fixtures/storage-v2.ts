@@ -1,5 +1,17 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+// Rebuilds a current archive as storage v6: configurable import rules and
+// pending-since columns, no coverage.
+export function downgradeToStorageV6(db: DatabaseSync): void {
+  db.exec(`
+    ALTER TABLE bank_accounts DROP COLUMN coverage;
+    ALTER TABLE bank_accounts DROP COLUMN lastImport;
+    ALTER TABLE bank_accounts ADD COLUMN pendingSince TEXT;
+    ALTER TABLE bank_accounts ADD COLUMN importConfig TEXT;
+    PRAGMA user_version=6;
+  `);
+}
+
 // Rebuilds a current archive as storage v5 / schema 12: positive expenses
 // under UNIQUE(date, description, amount), no import source, no bank.
 // Only debits existed then, so the fixture refuses credits.
@@ -8,6 +20,8 @@ export function downgradeToStorageV5(db: DatabaseSync): void {
     db.prepare("SELECT 1 FROM bank_expenses WHERE amount NOT GLOB '-*'").get()
   )
     throw new Error('Storage v5 has no credits.');
+  if (db.prepare('PRAGMA user_version').get()!.user_version === 7)
+    downgradeToStorageV6(db);
   db.exec(`
     PRAGMA foreign_keys=OFF;
     BEGIN IMMEDIATE;

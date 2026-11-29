@@ -169,22 +169,31 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
             Importazione completata · {summary.accountName}
           </AlertTitle>
           <AlertDescription>
-            {summary.imported} movimenti importati · {summary.duplicates}{' '}
-            duplicati già presenti · {summary.ignoredIncome} entrate ignorate.
-            {summary.skippedPending ? (
+            {summary.added} movimenti importati · {summary.present} già presenti
+            {summary.linked
+              ? ` · ${summary.linked} associati a movimenti già registrati`
+              : ''}
+            .
+            {summary.unresolved ? (
               <span className="block">
-                {summary.skippedPending} movimenti in attesa non importati:
-                entreranno con un import successivo, quando la banca li avrà
-                contabilizzati.
+                {summary.unresolved} righe da verificare non importate: le
+                ritroverai al prossimo import dello stesso periodo.
               </span>
             ) : null}
-            {summary.repeatedInFile ? (
+            {Object.keys(summary.skipped).length ? (
               <span className="block">
-                {summary.repeatedInFile} righe identiche nel file (stessa data,
-                descrizione e importo) sono state unite: se erano spese
-                distinte, aggiungile a mano.
+                Non definitivi, non importati:{' '}
+                {Object.entries(summary.skipped)
+                  .map(([state, count]) => `${count} ${state}`)
+                  .join(', ')}
+                .
               </span>
             ) : null}
+            <span className="block">
+              {summary.covered
+                ? `Periodo segnato come importato: ${dateIt(summary.covered.from)} – ${dateIt(summary.covered.to)}.`
+                : 'Nessun periodo segnato come importato.'}
+            </span>
             <span className="block">
               Il file viene importato per tutti gli anni. Qui sono visibili i
               movimenti del {year ?? 'periodo selezionato'}.

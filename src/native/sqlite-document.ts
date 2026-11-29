@@ -3,7 +3,7 @@ import { parseDocument, documentHeaderSchema } from '../domain/schema';
 import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
 
-export const STORAGE_VERSION = 6;
+export const STORAGE_VERSION = 7;
 export const APPLICATION_ID = 0x43415348;
 
 type Row = Record<string, SQLInputValue>;
@@ -90,10 +90,10 @@ const tables: Table[] = [
   },
   {
     name: 'bank_accounts',
-    // importConfig and bank are last: storage v4 and v6 added them with ALTER TABLE.
-    fields: `${meta}, name TEXT NOT NULL, pendingSince TEXT, importConfig TEXT, bank TEXT`,
+    // In the order ALTER TABLE left them: storage v6 added bank, v7 coverage and lastImport.
+    fields: `${meta}, name TEXT NOT NULL, bank TEXT, coverage TEXT, lastImport TEXT`,
     keys: ['id'],
-    json: ['importConfig'],
+    json: ['coverage', 'lastImport'],
   },
   {
     name: 'bank_expenses',

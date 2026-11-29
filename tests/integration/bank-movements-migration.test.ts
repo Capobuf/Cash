@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { bankImportPresets } from '../../src/domain/bank-accounts';
 import { buildBankExpenseFlow } from '../../src/domain/bank-expense-flow';
 import { calculateFinancialOverview } from '../../src/domain/financial-overview';
 import {
@@ -23,6 +22,7 @@ import {
 } from '../../src/native/persistence';
 import { comprehensiveDocument } from '../fixtures/sqlite-document';
 import { downgradeToStorageV5 } from '../fixtures/storage-v2';
+import { presetsV5 } from '../../src/native/sqlite-migrations';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -42,10 +42,26 @@ function unwrap<T>(result: Result<T>): T {
     );
   return result.value;
 }
+// Storage v5 kept each account's import rules and pending-since date.
+const v5Accounts: Record<string, [string, string?]> = {
+  'Conto Fineco': [presetsV5.Fineco],
+  Carta: [presetsV5.Revolut, '2026-03-30'],
+  'Altra banca': [
+    JSON.stringify({
+      ...JSON.parse(presetsV5.Fineco),
+      date: 'Data_Operazione',
+    }),
+  ],
+};
 function downgrade(path: string) {
   const db = new DatabaseSync(path);
   try {
     downgradeToStorageV5(db);
+    const update = db.prepare(
+      'UPDATE bank_accounts SET importConfig=?, pendingSince=? WHERE name=?',
+    );
+    for (const [name, [config, pending]] of Object.entries(v5Accounts))
+      update.run(config, pending ?? null, name);
   } finally {
     db.close();
   }
@@ -75,18 +91,9 @@ function mixedArchive(): CashDocument {
     (category) => category.systemRole === 'vat_taxes',
   )!;
   const accounts: BankAccount[] = [
-    { ...meta(), name: 'Conto Fineco', importConfig: bankImportPresets.Fineco },
-    {
-      ...meta(),
-      name: 'Carta',
-      importConfig: bankImportPresets.Revolut,
-      pendingSince: '2026-03-30',
-    },
-    {
-      ...meta(),
-      name: 'Altra banca',
-      importConfig: { ...bankImportPresets.Fineco, date: 'Data_Operazione' },
-    },
+    { ...meta(), name: 'Conto Fineco' },
+    { ...meta(), name: 'Carta' },
+    { ...meta(), name: 'Altra banca' },
     { ...meta(), name: 'Conto vecchio' },
   ];
   const expense = (
@@ -152,11 +159,12 @@ describe('registro unico dei movimenti (storage v6, schema 13)', () => {
     );
 
     const migrated = unwrap(await openArchive(path));
-    expect(migrated.storageVersion).toBe(6);
+    expect(migrated.storageVersion).toBe(7);
     const { bankAccounts, ...rest } = migrated.document!;
     const { bankAccounts: expected, ...original } = document;
     expect(rest).toEqual(original);
     // Only an exact preset names the bank; the rest is left to the user.
+    // Import rules and pending dates are gone, and no coverage is inferred.
     expect(bankAccounts).toEqual([
       { ...expected[0], bank: 'Fineco' },
       { ...expected[1], bank: 'Revolut' },

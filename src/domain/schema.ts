@@ -623,11 +623,18 @@ export const bankExpenseRowSchema = z.object({
     .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
     .optional(),
 });
-export const bankExpenseImportSchema = z.object({
-  rows: z.array(bankExpenseRowSchema),
-  ignoredIncome: z.number().int().nonnegative(),
-  skippedPending: z.number().int().nonnegative(),
-  pendingFrom: z.string().date().optional(),
+export const dateRangeSchema = z
+  .object({ from: z.string().date(), to: z.string().date() })
+  .strict()
+  .refine((range) => range.from <= range.to, 'periodo non valido');
+export const bankStatementSchema = z.object({
+  bank: z.enum(bankNames),
+  fileName: z.string(),
+  rows: z.array(
+    bankExpenseRowSchema.extend({ legacyDate: z.string().date().optional() }),
+  ),
+  period: dateRangeSchema.optional(),
+  skipped: z.record(z.string(), z.number().int().positive()),
 });
 export const bankExpenseRuleSchema = z.object({
   ...entity,
@@ -668,67 +675,22 @@ const bankExpenseSchema = z.preprocess(
     source: bankExpenseRowSchema.strict().optional(),
   }),
 );
-const label = z.string().trim().min(1);
-export const bankImportConfigSchema = z
-  .object({
-    headers: z.array(label).min(1),
-    date: label,
-    dateFallback: label.optional(),
-    time: label.optional(),
-    description: label,
-    descriptionFallback: label.optional(),
-    amount: z.discriminatedUnion('kind', [
-      z.object({
-        kind: z.literal('debit'),
-        debit: label,
-        credit: label.optional(),
-      }),
-      z.object({
-        kind: z.literal('signed'),
-        amount: label,
-        fee: label.optional(),
-      }),
-    ]),
-    decimal: z.enum([',', '.']),
-    status: z
-      .object({ column: label, booked: z.array(label).min(1) })
-      .optional(),
-    currency: z.object({ column: label, value: label }).optional(),
-  })
-  .strict()
-  .superRefine((config, ctx) => {
-    if (new Set(config.headers).size !== config.headers.length)
-      ctx.addIssue({
-        code: 'custom',
-        path: ['headers'],
-        message: 'Intestazioni ripetute',
-      });
-    const used = [
-      config.date,
-      config.dateFallback,
-      config.time,
-      config.description,
-      config.descriptionFallback,
-      ...(config.amount.kind === 'debit'
-        ? [config.amount.debit, config.amount.credit]
-        : [config.amount.amount, config.amount.fee]),
-      config.status?.column,
-      config.currency?.column,
-    ];
-    for (const column of used)
-      if (column !== undefined && !config.headers.includes(column))
-        ctx.addIssue({
-          code: 'custom',
-          path: ['headers'],
-          message: `Colonna ${column} assente dall’intestazione`,
-        });
-  });
 export const bankAccountSchema = z.object({
   ...entity,
   name: z.string().trim().min(1),
   bank: z.enum(bankNames).optional(),
-  pendingSince: z.string().date().optional(),
-  importConfig: bankImportConfigSchema.optional(),
+  coverage: z
+    .array(dateRangeSchema)
+    .refine(
+      (ranges) =>
+        ranges.every((range, i) => !i || ranges[i - 1]!.to < range.from),
+      'periodi importati non ordinati o sovrapposti',
+    )
+    .optional(),
+  lastImport: z
+    .object({ at: iso, pending: z.number().int().nonnegative() })
+    .strict()
+    .optional(),
 });
 
 export const cashDocumentSchema: z.ZodType<CashDocument> = z

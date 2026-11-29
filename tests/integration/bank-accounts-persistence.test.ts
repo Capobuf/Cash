@@ -14,8 +14,8 @@ import {
 import {
   downgradeToStorageV2,
   downgradeToStorageV5,
+  downgradeToStorageV6,
 } from '../fixtures/storage-v2';
-import { bankImportPresets } from '../../src/domain/bank-accounts';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -47,10 +47,19 @@ function documentWithExpense() {
 }
 
 describe('conti bancari nell’archivio SQLite', () => {
-  it('salva e rilegge conti, conto della spesa e movimenti in attesa', async () => {
+  it('salva e rilegge conti, banca, copertura, ultimo import e conto della spesa', async () => {
     const path = await archivePath();
     const document = documentWithExpense();
-    const account = { ...meta(), name: 'Fineco', pendingSince: '2026-11-20' };
+    const account = {
+      ...meta(),
+      name: 'Fineco',
+      bank: 'Fineco' as const,
+      coverage: [
+        { from: '2026-10-01', to: '2026-10-10' },
+        { from: '2026-10-15', to: '2026-11-21' },
+      ],
+      lastImport: { at: new Date().toISOString(), pending: 3 },
+    };
     document.bankAccounts = [account];
     document.bankExpenses[0]!.accountId = account.id;
     unwrap(await createArchive(path, document));
@@ -71,7 +80,7 @@ describe('conti bancari nell’archivio SQLite', () => {
       db.close();
     }
     const migrated = unwrap(await openArchive(path));
-    expect(migrated.storageVersion).toBe(6);
+    expect(migrated.storageVersion).toBe(7);
     expect(migrated.document!.bankAccounts).toEqual([]);
     expect(migrated.document!.bankExpenses).toEqual(
       created.document!.bankExpenses,
@@ -87,7 +96,29 @@ describe('conti bancari nell’archivio SQLite', () => {
     expect(reopened.bankExpenses[0]!.accountId).toBe(account.id);
   });
 
-  it('migra la v3 senza formato di import né ora e poi li salva', async () => {
+  it('migra la v6 togliendo regole di import e data dei movimenti in attesa, senza inventare copertura', async () => {
+    const path = await archivePath();
+    const document = documentWithExpense();
+    const account = { ...meta(), name: 'Fineco', bank: 'Fineco' as const };
+    document.bankAccounts = [account];
+    unwrap(await createArchive(path, document));
+    closeArchive(path);
+    const db = new DatabaseSync(path);
+    try {
+      downgradeToStorageV6(db);
+      db.exec(
+        `UPDATE bank_accounts SET importConfig='{"headers":["x"]}', pendingSince='2026-11-01'`,
+      );
+    } finally {
+      db.close();
+    }
+    const migrated = unwrap(await openArchive(path));
+    expect(migrated.storageVersion).toBe(7);
+    expect(migrated.document!.bankAccounts).toEqual([account]);
+    expect(migrated.document!.bankExpenses).toEqual(document.bankExpenses);
+  });
+
+  it('migra la v3 senza formato di import né ora e poi salva banca, ora e copertura', async () => {
     const path = await archivePath();
     const document = documentWithExpense();
     const account = { ...meta(), name: 'Fineco' };
@@ -104,17 +135,19 @@ describe('conti bancari nell’archivio SQLite', () => {
       db.close();
     }
     const migrated = unwrap(await openArchive(path));
-    expect(migrated.storageVersion).toBe(6);
+    expect(migrated.storageVersion).toBe(7);
     expect(migrated.document!.bankAccounts).toEqual([account]);
     const next = structuredClone(migrated.document!);
-    next.bankAccounts[0]!.importConfig = bankImportPresets.Revolut;
+    next.bankAccounts[0]!.bank = 'Revolut';
+    next.bankAccounts[0]!.coverage = [{ from: '2026-11-01', to: '2026-11-21' }];
     next.bankExpenses[0]!.time = '13:27';
     unwrap(await saveArchive(path, next, migrated.token));
     closeArchive(path);
     const reopened = unwrap(await openArchive(path)).document!;
-    expect(reopened.bankAccounts[0]!.importConfig).toEqual(
-      bankImportPresets.Revolut,
-    );
+    expect(reopened.bankAccounts[0]).toMatchObject({
+      bank: 'Revolut',
+      coverage: [{ from: '2026-11-01', to: '2026-11-21' }],
+    });
     expect(reopened.bankExpenses[0]!.time).toBe('13:27');
   });
 });

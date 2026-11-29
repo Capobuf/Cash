@@ -1,9 +1,7 @@
 import { d, money } from './decimal';
 import {
-  meta,
   type BankExpense,
   type BankExpenseCategory,
-  type BankExpenseRow,
   type BankExpenseRule,
 } from './model';
 
@@ -124,81 +122,6 @@ export function bankCategoryLabel(
     ? `${label} (sistema · Imposte P.IVA)`
     : label;
 }
-// A tuple avoids collisions when bank descriptions contain separators.
-export const bankImportIdentity = (row: BankExpenseRow): string =>
-  JSON.stringify([
-    row.date,
-    row.time ?? null,
-    normalizeBankDescription(row.description),
-    row.amount,
-  ]);
-// Movements imported before the source existed: their visible fields, as the
-// old import compared them (without the time).
-const legacyIdentity = (row: BankExpenseRow): string =>
-  JSON.stringify([
-    row.date,
-    normalizeBankDescription(row.description),
-    row.amount,
-  ]);
-
-/** Compares a file only with the movements already imported into the same account. */
-export function deduplicateBankExpenses(
-  existing: BankExpense[],
-  accountId: string,
-  rows: BankExpenseRow[],
-) {
-  const account = existing.filter((expense) => expense.accountId === accountId);
-  const present = new Set(
-    account.flatMap((expense) =>
-      expense.source ? [bankImportIdentity(expense.source)] : [],
-    ),
-  );
-  const legacy = new Set(
-    account.flatMap((expense) =>
-      expense.source ? [] : [legacyIdentity(expense)],
-    ),
-  );
-  const seen = new Set<string>();
-  const added: BankExpense[] = [];
-  /** What happens to each row, in file order. */
-  const outcomes: ('new' | 'present' | 'repeated')[] = [];
-  // shortcut: identical rows in one file are merged; the multiplicity check belongs to the native importers.
-  for (const row of rows) {
-    const source: BankExpenseRow = {
-      date: row.date,
-      description: normalizeBankDescription(row.description),
-      amount: row.amount,
-      ...(row.time ? { time: row.time } : {}),
-    };
-    const key = bankImportIdentity(source);
-    if (present.has(key) || legacy.has(legacyIdentity(source))) {
-      outcomes.push('present');
-      continue;
-    }
-    if (seen.has(key)) {
-      outcomes.push('repeated');
-      continue;
-    }
-    seen.add(key);
-    outcomes.push('new');
-    added.push({
-      ...meta(),
-      ...source,
-      categoryIds: [],
-      accountId,
-      source: { ...source },
-    });
-  }
-  const count = (kind: (typeof outcomes)[number]) =>
-    outcomes.filter((outcome) => outcome === kind).length;
-  return {
-    added,
-    duplicates: count('present'),
-    repeatedInFile: count('repeated'),
-    outcomes,
-  };
-}
-
 export function bankCategoryTree(categories: BankExpenseCategory[]) {
   const sorted = [...categories].sort((a, b) =>
     a.name.localeCompare(b.name, 'it'),
