@@ -97,6 +97,17 @@ vi.mock('electron', () => ({
     }
   },
 }));
+// The real module requires electron itself, outside the mock above.
+vi.mock('electron-window-state', () => ({
+  default: () => ({
+    x: 0,
+    y: 0,
+    width: 1360,
+    height: 900,
+    isMaximized: false,
+    manage: vi.fn(),
+  }),
+}));
 vi.mock('../../src/native/persistence', () => ({
   archiveStorage: {
     open: native.openArchive,
