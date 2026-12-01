@@ -1,5 +1,5 @@
 import { useId, useMemo } from 'react';
-import { StatCard } from '@/components/StatCard';
+import { StatCard, StatGroup } from '@/components/StatCard';
 import {
   AlertTriangle,
   ArrowRight,
@@ -220,9 +220,8 @@ export function DashboardView({
         </CardContent>
       </Card>
 
-      <div className="dashboard-metrics grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <StatGroup className="dashboard-enter dashboard-metrics">
         <StatCard
-          className="dashboard-enter"
           icon={WalletCards}
           title="Fatturato obiettivo"
           value={profile ? eur(profile.revenueTarget) : undefined}
@@ -249,7 +248,6 @@ export function DashboardView({
           ) : null}
         </StatCard>
         <StatCard
-          className="dashboard-enter"
           icon={CheckCircle2}
           title="Netto fiscale stimato"
           value={
@@ -266,7 +264,6 @@ export function DashboardView({
           ) : null}
         </StatCard>
         <StatCard
-          className="dashboard-enter"
           icon={Clock3}
           title="Capacità cliente"
           value={
@@ -297,7 +294,42 @@ export function DashboardView({
             </>
           ) : null}
         </StatCard>
-      </div>
+        {analysis ? (
+          <StatCard
+            title="Da incassare"
+            icon={ReceiptText}
+            tone={analysis.overdueInvoiceCount > 0 ? 'destructive' : 'default'}
+            value={eur(analysis.outstandingRevenue)}
+            action={
+              onOpenFinancial ? (
+                <Button variant="ghost" size="sm" onClick={onOpenFinancial}>
+                  Panoramica finanziaria
+                  <ArrowRight aria-hidden="true" />
+                </Button>
+              ) : undefined
+            }
+          >
+            <p className="tabular-nums">
+              {analysis.outstandingInvoiceCount}{' '}
+              {analysis.outstandingInvoiceCount === 1
+                ? 'fattura aperta'
+                : 'fatture aperte'}
+            </p>
+            {analysis.overdueInvoiceCount > 0 ? (
+              <p className="flex items-center justify-between gap-3 border-t pt-2 text-destructive">
+                <span className="inline-flex items-center gap-1.5">
+                  <CircleAlert aria-hidden="true" className="size-3.5" />
+                  {analysis.overdueInvoiceCount}{' '}
+                  {analysis.overdueInvoiceCount === 1 ? 'scaduta' : 'scadute'}
+                </span>
+                <span className="font-semibold tabular-nums">
+                  {eur(analysis.overdueRevenue)}
+                </span>
+              </p>
+            ) : null}
+          </StatCard>
+        ) : null}
+      </StatGroup>
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,.65fr)]">
         <Card className="min-w-0">
@@ -374,43 +406,6 @@ export function DashboardView({
         </Card>
 
         <div className="space-y-4">
-          {analysis ? (
-            <StatCard
-              title="Da incassare"
-              icon={ReceiptText}
-              tone={
-                analysis.overdueInvoiceCount > 0 ? 'destructive' : 'default'
-              }
-              value={eur(analysis.outstandingRevenue)}
-              action={
-                onOpenFinancial ? (
-                  <Button variant="ghost" size="sm" onClick={onOpenFinancial}>
-                    Panoramica finanziaria
-                    <ArrowRight aria-hidden="true" />
-                  </Button>
-                ) : undefined
-              }
-            >
-              <p className="tabular-nums">
-                {analysis.outstandingInvoiceCount}{' '}
-                {analysis.outstandingInvoiceCount === 1
-                  ? 'fattura aperta'
-                  : 'fatture aperte'}
-              </p>
-              {analysis.overdueInvoiceCount > 0 ? (
-                <p className="flex items-center justify-between gap-3 border-t pt-2 text-destructive">
-                  <span className="inline-flex items-center gap-1.5">
-                    <CircleAlert aria-hidden="true" className="size-3.5" />
-                    {analysis.overdueInvoiceCount}{' '}
-                    {analysis.overdueInvoiceCount === 1 ? 'scaduta' : 'scadute'}
-                  </span>
-                  <span className="font-semibold tabular-nums">
-                    {eur(analysis.overdueRevenue)}
-                  </span>
-                </p>
-              ) : null}
-            </StatCard>
-          ) : null}
           <Card>
             <CardHeader>
               <div>

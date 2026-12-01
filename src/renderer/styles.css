@@ -311,14 +311,8 @@
   .dashboard-value {
     animation-delay: 140ms;
   }
-  .dashboard-metrics > :nth-child(1) {
+  .dashboard-metrics {
     animation-delay: 180ms;
-  }
-  .dashboard-metrics > :nth-child(2) {
-    animation-delay: 240ms;
-  }
-  .dashboard-metrics > :nth-child(3) {
-    animation-delay: 300ms;
   }
 }
 
@@ -442,13 +436,11 @@
   [data-slot='sidebar-menu-sub-button'],
   [data-slot='tabs-trigger'],
   [data-slot='input-group'],
-  [data-slot='select-trigger'],
-  .dashboard-metrics > [data-slot='card'] {
+  [data-slot='select-trigger'] {
     transition: none;
   }
 
-  [data-slot='button'],
-  .dashboard-metrics > [data-slot='card'] {
+  [data-slot='button'] {
     transform: none;
   }
 }
