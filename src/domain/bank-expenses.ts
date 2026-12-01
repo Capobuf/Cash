@@ -19,19 +19,25 @@ export function bankRuleMatches(
   return key.length > 0 && normalizeBankRuleText(description).includes(key);
 }
 
+/** Every rule whose text appears in the description: rules are additive. */
+export function matchingBankRules(
+  expense: Pick<BankExpense, 'description'>,
+  rules: BankExpenseRule[],
+): BankExpenseRule[] {
+  const description = normalizeBankRuleText(expense.description);
+  return rules.filter((rule) => {
+    const key = normalizeBankRuleText(rule.matchText);
+    return key.length > 0 && description.includes(key);
+  });
+}
+
 export function automaticCategoryIds(
   expense: Pick<BankExpense, 'description'>,
   rules: BankExpenseRule[],
 ): string[] {
-  const description = normalizeBankRuleText(expense.description);
   return [
     ...new Set(
-      rules
-        .filter((rule) => {
-          const key = normalizeBankRuleText(rule.matchText);
-          return key.length > 0 && description.includes(key);
-        })
-        .map((rule) => rule.categoryId),
+      matchingBankRules(expense, rules).map((rule) => rule.categoryId),
     ),
   ];
 }

@@ -1,5 +1,5 @@
 import { DataTable } from '@/components/ui/data-table';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   MoreHorizontal,
   Pencil,
@@ -10,12 +10,13 @@ import {
   WandSparkles,
   X,
 } from 'lucide-react';
+import { cn } from 'cn';
 import {
-  automaticCategoryIds,
   bankCategoryLabel,
   effectiveCategoryIds,
   filterBankExpenses,
   isBankExpenseExcluded,
+  matchingBankRules,
 } from '../../domain/bank-expenses';
 import { bankAccountLabel } from '../../domain/bank-accounts';
 import { deleteBankExpenses } from '../../domain/bank-expense-editing';
@@ -23,6 +24,7 @@ import { d, money } from '../../domain/decimal';
 import {
   nowIso,
   type BankExpense,
+  type BankExpenseRule,
   type CashDocument,
 } from '../../domain/model';
 import type { AppState } from '../state';
@@ -43,7 +45,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
+import { Badge, badgeVariants } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -56,10 +58,17 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   InputGroup,
   InputGroupAddon,
@@ -94,7 +103,10 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
   );
   const [onlyNew, setOnlyNew] = useState<Set<string>>();
   const [editing, setEditing] = useState<BankExpense>();
-  const [ruleExpense, setRuleExpense] = useState<BankExpense>();
+  const [ruleEditor, setRuleEditor] = useState<{
+    rule?: BankExpenseRule;
+    description: string;
+  }>();
   const [expenseEditor, setExpenseEditor] = useState<{
     expense?: BankExpense;
   }>();
@@ -388,13 +400,13 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 expense,
                 doc.bankExpenseRules,
               );
-              const auto = automaticCategoryIds(expense, doc.bankExpenseRules);
+              const rules = matchingBankRules(expense, doc.bankExpenseRules);
               const excluded = isBankExpenseExcluded(
                 expense,
                 doc.bankExpenseCategories,
                 doc.bankExpenseRules,
               );
-              return { ...expense, effective, auto, excluded };
+              return { ...expense, effective, rules, excluded };
             })}
             getRowKey={(expense) => expense.id}
             emptyMessage={
@@ -507,24 +519,24 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                   <div className="flex items-start gap-1">
                     <div className="flex flex-1 flex-wrap gap-1">
                       {expense.effective.map((id) => (
-                        <Badge
+                        <CategorySource
                           key={id}
-                          variant={
-                            expense.categoryIds.includes(id)
-                              ? 'secondary'
-                              : 'outline'
+                          label={bankCategoryLabel(
+                            doc.bankExpenseCategories,
+                            id,
+                          )}
+                          manual={expense.categoryIds.includes(id)}
+                          rules={expense.rules.filter(
+                            (rule) => rule.categoryId === id,
+                          )}
+                          onManual={() => setEditing(expense)}
+                          onRule={(rule) =>
+                            setRuleEditor({
+                              rule,
+                              description: expense.description,
+                            })
                           }
-                          className="h-auto min-h-5 whitespace-normal"
-                        >
-                          {bankCategoryLabel(doc.bankExpenseCategories, id)}
-                          <span className="text-muted-foreground">
-                            {expense.auto.includes(id)
-                              ? expense.categoryIds.includes(id)
-                                ? 'Manuale · Auto'
-                                : 'Auto'
-                              : 'Manuale'}
-                          </span>
-                        </Badge>
+                        />
                       ))}
                       {!expense.effective.length ? (
                         <Badge
@@ -620,7 +632,11 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                         <Tags />
                         Modifica categorie
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => setRuleExpense(expense)}>
+                      <DropdownMenuItem
+                        onClick={() =>
+                          setRuleEditor({ description: expense.description })
+                        }
+                      >
                         <WandSparkles />
                         Crea regola
                       </DropdownMenuItem>
@@ -648,12 +664,13 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
           onClose={() => setEditing(undefined)}
         />
       ) : null}
-      {ruleExpense ? (
+      {ruleEditor ? (
         <BankRuleDialog
           doc={doc}
           appState={appState}
-          description={ruleExpense.description}
-          onClose={() => setRuleExpense(undefined)}
+          rule={ruleEditor.rule}
+          description={ruleEditor.description}
+          onClose={() => setRuleEditor(undefined)}
         />
       ) : null}
       {expenseEditor ? (
@@ -742,5 +759,86 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/** A movement's category: shows in a tooltip who assigned it and opens it. */
+function CategorySource({
+  label,
+  manual,
+  rules,
+  onManual,
+  onRule,
+}: {
+  label: string;
+  manual: boolean;
+  /** The rules that assign this category to the movement. */
+  rules: BankExpenseRule[];
+  onManual(): void;
+  onRule(rule: BankExpenseRule): void;
+}) {
+  const hintId = useId();
+  const [single] = rules;
+  const source = [
+    manual ? 'a mano' : '',
+    rules.length > 1
+      ? `da ${rules.length} regole`
+      : single
+        ? `dalla regola «${single.matchText}»`
+        : '',
+  ]
+    .filter(Boolean)
+    .join(' e ');
+  const hint = `Assegnata ${source}: ${
+    rules.length > 1
+      ? 'scegli quale modificare'
+      : single
+        ? 'modifica regola'
+        : 'modifica categorie'
+  }`;
+  const button = (
+    <button
+      type="button"
+      className={cn(
+        badgeVariants({ variant: manual ? 'secondary' : 'outline' }),
+        'h-auto min-h-5 whitespace-normal text-left hover:bg-muted',
+      )}
+      onClick={
+        rules.length > 1
+          ? undefined
+          : () => (single ? onRule(single) : onManual())
+      }
+    />
+  );
+  const trigger = (
+    <Tooltip>
+      <TooltipTrigger
+        aria-describedby={hintId}
+        render={
+          rules.length > 1 ? <DropdownMenuTrigger render={button} /> : button
+        }
+      >
+        {label}
+      </TooltipTrigger>
+      <TooltipContent id={hintId} role="tooltip">
+        {hint}
+      </TooltipContent>
+    </Tooltip>
+  );
+  if (rules.length < 2) return trigger;
+  return (
+    <DropdownMenu>
+      {trigger}
+      <DropdownMenuContent align="start">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Modifica regola</DropdownMenuLabel>
+          {rules.map((rule) => (
+            <DropdownMenuItem key={rule.id} onClick={() => onRule(rule)}>
+              <WandSparkles />«{rule.matchText}»
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

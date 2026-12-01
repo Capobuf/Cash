@@ -1446,6 +1446,130 @@ export async function runUiChecks() {
     results.push('bank-import');
     await render(null);
 
+    // A movement's category opens what assigned it; saves go through AppState.
+    const ruleDoc = createEmptyDocument();
+    const software = { ...meta(), name: 'Software' };
+    const travel = { ...meta(), name: 'Trasferte' };
+    const personal = { ...meta(), name: 'Personali' };
+    ruleDoc.bankExpenseCategories.push(software, travel, personal);
+    ruleDoc.bankExpenseRules.push(
+      { ...meta(), matchText: 'adobe', categoryId: software.id },
+      { ...meta(), matchText: 'paypal', categoryId: travel.id },
+      { ...meta(), matchText: 'paypal adobe', categoryId: travel.id },
+    );
+    ruleDoc.bankExpenses.push({
+      ...meta(),
+      date: '2026-03-01',
+      description: 'PAYPAL *ADOBE',
+      amount: '-12.00',
+      categoryIds: [personal.id, software.id],
+      excludedFromCalculations: true,
+    });
+    const ruleState = new AppState();
+    ruleState.acceptNativeSession(session(ruleDoc));
+    const movementsView = () => (
+      <TooltipProvider>
+        <BankMovementsView
+          doc={ruleState.document!}
+          appState={ruleState}
+          year={2026}
+        />
+      </TooltipProvider>
+    );
+    const unsubscribeRules = ruleState.subscribe(() => {
+      root.render(
+        <CSPProvider disableStyleElements>{movementsView()}</CSPProvider>,
+      );
+    });
+    try {
+      await render(movementsView());
+      check(
+        !/\b(Auto|Manuale)\b/.test(document.querySelector('tbody')!.innerText),
+        'Category source still shown as visible text',
+      );
+      for (const [label, source] of [
+        [
+          'Software',
+          'Assegnata a mano e dalla regola «adobe»: modifica regola',
+        ],
+        ['Trasferte', 'Assegnata da 2 regole: scegli quale modificare'],
+        ['Personali', 'Assegnata a mano: modifica categorie'],
+      ] as const) {
+        const trigger = button(label);
+        await act(async () => trigger.focus());
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        });
+        const tooltip = document.getElementById(
+          trigger.getAttribute('aria-describedby') ?? '',
+        );
+        check(
+          tooltip?.getAttribute('role') === 'tooltip' &&
+            tooltip.textContent?.includes(source),
+          'Category source tooltip missing: ' + label,
+        );
+        await key(trigger, 'Escape');
+        await act(async () => trigger.blur());
+      }
+      const movementState = () => {
+        const [row] = ruleState.document!.bankExpenses;
+        return JSON.stringify([
+          row!.categoryIds,
+          row!.excludedFromCalculations,
+          row!.updatedAt,
+        ]);
+      };
+      const movementBefore = movementState();
+      await click(button('Software'));
+      check(
+        (find('#bank-rule-text') as HTMLInputElement).value === 'adobe' &&
+          document.body.innerText.includes('Modifica regola') &&
+          document.body.innerText.includes('PAYPAL *ADOBE'),
+        'Category did not open the rule that assigned it',
+      );
+      await fill('#bank-rule-text', 'adobe systems');
+      await click(button('Conferma modifiche'));
+      check(
+        !document.querySelector('#bank-rule-text') &&
+          ruleState.document!.bankExpenseRules.length === 3 &&
+          ruleState.document!.bankExpenseRules[0]!.matchText ===
+            'adobe systems',
+        'Rule edit from the movements was not saved: ' +
+          JSON.stringify(ruleState.error),
+      );
+      check(
+        movementState() === movementBefore,
+        'Rule edit changed manual categories or exclusion of the movement',
+      );
+      await click(button('Trasferte'));
+      const choices = [
+        ...document.querySelectorAll<HTMLElement>('[role=menuitem]'),
+      ];
+      check(
+        choices.map((item) => item.textContent?.trim()).join('|') ===
+          '«paypal»|«paypal adobe»',
+        'Rule choice menu missing the matching rules',
+      );
+      await click(choices[1]!);
+      check(
+        (find('#bank-rule-text') as HTMLInputElement).value === 'paypal adobe',
+        'Chosen rule did not open',
+      );
+      await click(button('Annulla'));
+      await click(button('Personali'));
+      check(
+        document.body.innerText.includes('Categorie manuali') &&
+          !document.querySelector('#bank-rule-text') &&
+          !/\bAuto\b/.test(document.body.innerText),
+        'Manual category did not open the manual categories',
+      );
+      await click(button('Annulla'));
+    } finally {
+      unsubscribeRules();
+    }
+    results.push('bank-category-source');
+    await render(null);
+
     // Keep the view subscribed to the real AppState: mutations replace the document.
     const siteDoc = createEmptyDocument();
     const siteQuote = addQuote(siteDoc);

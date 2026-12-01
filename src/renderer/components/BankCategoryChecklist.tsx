@@ -4,7 +4,6 @@ import {
   bankCategoryTree,
 } from '../../domain/bank-expenses';
 import type { BankExpenseCategory } from '../../domain/model';
-import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 
@@ -14,13 +13,11 @@ const normalizeSearch = (value: string) =>
 export function BankCategoryChecklist({
   categories,
   selected,
-  automatic = [],
   disabled,
   onChange,
 }: {
   categories: BankExpenseCategory[];
   selected: string[];
-  automatic?: string[];
   disabled?: boolean;
   onChange(ids: string[]): void;
 }) {
@@ -76,9 +73,6 @@ export function BankCategoryChecklist({
               }
             />
             {category.label}
-            {automatic.includes(category.id) ? (
-              <Badge variant="outline">Auto</Badge>
-            ) : null}
           </label>
         ))}
         {!options.length ? (

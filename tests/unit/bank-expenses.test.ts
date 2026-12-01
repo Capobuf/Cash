@@ -5,6 +5,7 @@ import {
   bankRuleMatches,
   effectiveCategoryIds,
   filterBankExpenses,
+  matchingBankRules,
   normalizeBankRuleText,
   summarizeBankExpenses,
 } from '../../src/domain/bank-expenses';
@@ -103,6 +104,12 @@ describe('uscite dal conto', () => {
       hosting.id,
       software.id,
     ]);
+    // Both "adobe" rules stand behind the hosting category of this movement.
+    expect(
+      matchingBankRules(expense, doc.bankExpenseRules)
+        .filter((rule) => rule.categoryId === hosting.id)
+        .map((rule) => rule.id),
+    ).toEqual([doc.bankExpenseRules[1]!.id, doc.bankExpenseRules[3]!.id]);
     expect(
       new Set(effectiveCategoryIds(expense, doc.bankExpenseRules)),
     ).toEqual(new Set([software.id, travel.id, hosting.id]));
