@@ -630,9 +630,7 @@ export const dateRangeSchema = z
 export const bankStatementSchema = z.object({
   bank: z.enum(bankNames),
   fileName: z.string(),
-  rows: z.array(
-    bankExpenseRowSchema.extend({ legacyDate: z.string().date().optional() }),
-  ),
+  rows: z.array(bankExpenseRowSchema),
   period: dateRangeSchema.optional(),
   skipped: z.record(z.string(), z.number().int().positive()),
 });

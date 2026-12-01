@@ -338,12 +338,9 @@ describe('uscite dal conto', () => {
       added,
       other,
     ]);
-    expect(plan).toMatchObject({
-      present: 0,
-      linked: [{ expenseId: doc.bankExpenses[0]!.id }],
-      review: [],
-    });
-    expect(plan.added).toEqual([added, added, other]);
+    // A movement without import identity is never compared: its row is new.
+    expect(plan.present).toBe(0);
+    expect(plan.added).toEqual([doc.bankExpenses[0]!, added, added, other]);
     expect(doc).toEqual(before);
     // Imported with their identity, even customized: never again in that account.
     const imported = plan.added.map((row) => ({

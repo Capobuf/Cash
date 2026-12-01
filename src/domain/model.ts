@@ -480,10 +480,8 @@ export type BankExpenseRow = Pick<
   BankExpense,
   'date' | 'description' | 'amount' | 'time'
 >;
-/** A statement row; Fineco rows also carry Data_Valuta, the date the old import used. */
-export interface BankStatementRow extends BankExpenseRow {
-  legacyDate?: string;
-}
+/** A booked row of a bank statement. */
+export type BankStatementRow = BankExpenseRow;
 /** What a native importer read from one bank file. */
 export interface BankStatement {
   bank: BankName;
@@ -503,10 +501,7 @@ export type BankExpenseImportSummary =
       accountName: string;
       added: number;
       addedIds: string[];
-      linked: number;
       present: number;
-      /** Rows left for a later import because the user did not resolve them. */
-      unresolved: number;
       skipped: Record<string, number>;
       covered?: DateRange;
     };

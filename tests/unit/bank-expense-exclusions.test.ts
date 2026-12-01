@@ -366,6 +366,11 @@ describe('esclusione dai conteggi bancari', () => {
       date: '2024-01-01',
       excludedFromCalculations: true,
       accountId: 'conto',
+      source: {
+        date: '2024-01-01',
+        description: 'Pagamento',
+        amount: '-10.00',
+      },
     });
     doc.bankExpenses = [
       row,
@@ -376,7 +381,7 @@ describe('esclusione dai conteggi bancari', () => {
     ]);
     expect(planBankImport(doc.bankExpenses, 'conto', [row])).toMatchObject({
       added: [],
-      linked: [{ expenseId: row.id }],
+      present: 1,
     });
     expect(
       prepareBankExpense(doc, { ...row, amount: '15.00' }, row.id),

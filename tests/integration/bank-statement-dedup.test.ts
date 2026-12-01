@@ -4,7 +4,6 @@ import {
   bankCoverageStatus,
   bankPeriodProblem,
   planBankImport,
-  type BankReviewChoice,
 } from '../../src/domain/bank-accounts';
 import {
   createEmptyDocument,
@@ -66,22 +65,14 @@ function run(
   statement: BankStatement,
   options: {
     account?: string;
-    choices?: BankReviewChoice[];
     covered?: DateRange;
   } = {},
 ) {
-  const { account = document.bankAccounts[0]!.id, choices } = options;
+  const { account = document.bankAccounts[0]!.id } = options;
   const covered = 'covered' in options ? options.covered : statement.period;
   const plan = planBankImport(document.bankExpenses, account, statement.rows);
   const pending = Object.values(statement.skipped).reduce((a, b) => a + b, 0);
-  const result = applyBankImport(
-    document,
-    account,
-    plan,
-    choices ?? plan.review.map(() => 'skip'),
-    pending,
-    covered,
-  );
+  const result = applyBankImport(document, account, plan, pending, covered);
   const valid = cashDocumentSchema.safeParse(document);
   if (!valid.success) throw valid.error;
   return { plan, result };
@@ -100,7 +91,7 @@ describe('deduplicazione per conto e multiplicità', () => {
       const first = run(document, await a());
       expect(first.result.added).toBe(bank === 'Fineco' ? 5 : 4);
       const second = run(document, await a());
-      expect(second.result).toMatchObject({ added: 0, linked: 0 });
+      expect(second.result.added).toBe(0);
       expect(second.plan.present).toBe(bank === 'Fineco' ? 5 : 4);
     },
   );
@@ -272,189 +263,28 @@ describe('copertura temporale', () => {
   });
 });
 
-describe('compatibilità con movimenti storici', () => {
-  // As the old Fineco import stored them: Data_Valuta, debits only, no source.
-  const legacyFineco = (accountId?: string): BankExpense[] =>
-    [
-      ['2025-02-08', 'NEGOZIO DEMO A', '-18.20'],
-      ['2025-02-08', 'TRASFERIMENTO DEMO', '-250.00'],
-      ['2025-01-31', 'NEGOZIO DEMO B', '-42.70'],
-    ].map(([date, description, amount]) => ({
+describe('movimenti senza riferimento al file', () => {
+  it('non sono mai confrontati: il file aggiunge tutte le sue righe e non li tocca', () => {
+    const document = archive('Fineco');
+    const accountId = document.bankAccounts[0]!.id;
+    // As the old Fineco import or a manual entry stored them: no source.
+    const older: BankExpense[] = [
+      ['2025-02-08', 'NEGOZIO DEMO A', '-18.20', accountId],
+      ['2025-02-08', 'TRASFERIMENTO DEMO', '-250.00', undefined],
+    ].map(([date, description, amount, account]) => ({
       ...meta(),
       date: date!,
       description: description!,
       amount: amount!,
       categoryIds: [],
-      ...(accountId ? { accountId } : {}),
+      ...(account ? { accountId: account } : {}),
     }));
-
-  it('Fineco: associa con certezza per data valuta senza cambiare data né classificazioni', () => {
-    const document = archive('Fineco');
-    const accountId = document.bankAccounts[0]!.id;
-    const legacy = legacyFineco(accountId).slice(1);
-    const category = { ...meta(), name: 'Banca' };
-    document.bankExpenseCategories.push(category);
-    legacy[0]!.categoryIds = [category.id];
-    document.bankExpenses.push(...legacy);
+    document.bankExpenses.push(...older);
+    const before = structuredClone(older);
     const { plan, result } = run(document, fineco.a());
-    expect(result).toMatchObject({ added: 3, linked: 2 });
-    expect(plan.review).toEqual([]);
-    const transfer = document.bankExpenses.find(
-      (expense) => expense.id === legacy[0]!.id,
-    )!;
-    expect(transfer).toMatchObject({
-      date: '2025-02-08',
-      categoryIds: [category.id],
-      source: { date: '2025-02-08', amount: '-250.00' },
-    });
-    expect(
-      document.bankExpenses.find((expense) => expense.id === legacy[1]!.id),
-    ).toMatchObject({
-      date: '2025-01-31',
-      source: { date: '2025-02-02', description: 'NEGOZIO DEMO B' },
-    });
-    // Coverage never goes back to the legacy movements' dates.
-    expect(document.bankAccounts[0]!.coverage).toEqual([
-      { from: '2025-02-01', to: '2025-02-10' },
-    ]);
-    expect(run(document, fineco.a()).result.added).toBe(0);
-  });
-
-  it('Fineco: una spesa storica per due righe identiche va verificata, poi si risolve puntualmente', () => {
-    const document = archive('Fineco');
-    const accountId = document.bankAccounts[0]!.id;
-    const [shop] = legacyFineco(accountId);
-    document.bankExpenses.push(shop!);
-    const { plan } = run(document, fineco.a(), {
-      choices: [{ link: shop!.id }, 'add'],
-    });
-    expect(plan.review).toEqual([
-      expect.objectContaining({ candidateIds: [shop!.id] }),
-      expect.objectContaining({ candidateIds: [shop!.id] }),
-    ]);
-    expect(
-      document.bankExpenses.filter(
-        (e) => e.source?.description === 'NEGOZIO DEMO A',
-      ),
-    ).toHaveLength(2);
-    expect(run(document, fineco.a()).result.added).toBe(0);
-  });
-
-  it('Revolut: associa per data di completamento, descrizione, importo e ora', async () => {
-    const document = archive('Revolut');
-    const accountId = document.bankAccounts[0]!.id;
-    const legacy: BankExpense = {
-      ...meta(),
-      date: '2025-02-09',
-      time: '08:35',
-      description: 'NEGOZIO DEMO, CAFFE',
-      amount: '-15.75',
-      categoryIds: [],
-      accountId,
-    };
-    const otherTime = {
-      ...legacy,
-      ...meta(),
-      date: '2025-02-10',
-      time: '12:00',
-      description: 'NEGOZIO DEMO B',
-      amount: '-10.00',
-    };
-    document.bankExpenses.push(legacy, otherTime);
-    const { plan, result } = run(document, await revolut.a());
-    expect(result.linked).toBe(1);
-    // Same day and amount at another time: never certain.
-    expect(plan.review).toEqual([
-      expect.objectContaining({ candidateIds: [otherTime.id] }),
-    ]);
-  });
-
-  it('candidati multipli o descrizione modificata vanno verificati; “più tardi” li ripropone', () => {
-    const document = archive('Fineco');
-    const accountId = document.bankAccounts[0]!.id;
-    const [, transfer, shopB] = legacyFineco(accountId);
-    const twin = { ...transfer!, ...meta() };
-    shopB!.description = 'Spesa rinominata';
-    document.bankExpenses.push(transfer!, twin, shopB!);
-    const { plan } = run(document, fineco.a());
-    expect(plan.review.map((item) => item.candidateIds)).toEqual([
-      [transfer!.id, twin.id],
-      [shopB!.id],
-    ]);
-    expect(run(document, fineco.a()).plan.review).toHaveLength(2);
-  });
-
-  it('archivio senza conti: i movimenti senza conto non sono mai associati da soli né duplicati', () => {
-    const document = archive();
-    document.bankExpenses.push(...legacyFineco());
-    document.bankAccounts.push({ ...meta(), name: 'Fineco', bank: 'Fineco' });
-    const { plan, result } = run(document, fineco.a());
-    expect(result).toMatchObject({ added: 1, linked: 0, unresolved: 4 });
-    expect(plan.review).toHaveLength(4);
-    expect(document.bankExpenses).toHaveLength(4);
-    // An explicit choice moves the movement into the account.
-    const transfer = document.bankExpenses[1]!;
-    const again = planBankImport(
-      document.bankExpenses,
-      document.bankAccounts[0]!.id,
-      fineco.a().rows,
-    );
-    const choices = again.review.map((item): BankReviewChoice =>
-      item.row.description === 'TRASFERIMENTO DEMO'
-        ? { link: transfer.id }
-        : 'skip',
-    );
-    run(document, fineco.a(), { choices });
-    expect(transfer).toMatchObject({ accountId: document.bankAccounts[0]!.id });
-  });
-
-  it('rifiuta scelte che associano lo stesso movimento due volte o un movimento non proposto', () => {
-    const document = archive('Fineco');
-    const accountId = document.bankAccounts[0]!.id;
-    const [shop] = legacyFineco(accountId);
-    document.bankExpenses.push(shop!);
-    const before = structuredClone(document);
-    expect(() =>
-      run(document, fineco.a(), {
-        choices: [{ link: shop!.id }, { link: shop!.id }],
-      }),
-    ).toThrow('stesso movimento');
-    expect(() =>
-      run(document, fineco.a(), { choices: [{ link: meta().id }, 'skip'] }),
-    ).toThrow('non tra quelli proposti');
-    expect(document.bankExpenses).toEqual(before.bankExpenses);
-  });
-
-  it('un movimento a mano simile a due righe è proposto per entrambe, mai aggiunto in silenzio', async () => {
-    const document = archive('Revolut');
-    const manual: BankExpense = {
-      ...meta(),
-      date: '2025-02-10',
-      description: 'Pranzo',
-      amount: '-10.00',
-      categoryIds: [],
-    };
-    document.bankExpenses.push(manual);
-    const statement = unwrap(
-      await parseRevolutCsv(
-        `${revolutA}Pagamento,Attuale,2025-02-10 13:00:00,2025-02-10 13:00:01,NEGOZIO DEMO E,-10.00,0,EUR,COMPLETATO,1.00\n`,
-        revolutAName,
-      ),
-    );
-    const { plan } = run(document, statement);
-    expect(plan.review.map((item) => item.candidateIds)).toEqual([
-      [manual.id],
-      [manual.id],
-    ]);
-    expect(plan.added).toHaveLength(3);
-  });
-
-  it('i movimenti di un altro conto non sono mai candidati', () => {
-    const document = archive('Fineco', 'Fineco');
-    document.bankExpenses.push(...legacyFineco(document.bankAccounts[1]!.id));
-    const { plan } = run(document, fineco.a());
-    expect(plan.review).toEqual([]);
-    expect(plan.added).toHaveLength(5);
+    expect(plan.present).toBe(0);
+    expect(result.added).toBe(5);
+    expect(document.bankExpenses.slice(0, 2)).toEqual(before);
   });
 
   it('un file con sole intestazioni conta come periodo coperto senza movimenti', () => {

@@ -195,16 +195,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
               </span>
             ) : null}
             {summary.added} movimenti importati · {summary.present} già presenti
-            {summary.linked
-              ? ` · ${summary.linked} associati a movimenti già registrati`
-              : ''}
             .
-            {summary.unresolved ? (
-              <span className="block">
-                {summary.unresolved} righe da verificare non importate: le
-                ritroverai al prossimo import dello stesso periodo.
-              </span>
-            ) : null}
             {Object.keys(summary.skipped).length ? (
               <span className="block">
                 Non definitivi, non importati:{' '}

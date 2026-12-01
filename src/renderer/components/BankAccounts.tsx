@@ -14,7 +14,6 @@ import {
   bankPeriodProblem,
   bankAccountLabel,
   prepareBankAccount,
-  type BankReviewChoice,
 } from '../../domain/bank-accounts';
 import { isBankDebit } from '../../domain/bank-expenses';
 import { localDate } from '../../domain/calendar';
@@ -69,14 +68,18 @@ import {
 import { Input } from '@/components/ui/input';
 import { SelectField } from '@/components/ui/selection-field';
 import { Spinner } from '@/components/ui/spinner';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { dateIt, eur } from '@/lib/format';
 
 const periodIt = (range: DateRange) =>
   `${dateIt(range.from)} – ${dateIt(range.to)}`;
-const skippedIt = (skipped: Record<string, number>) =>
-  Object.entries(skipped)
-    .map(([state, count]) => `${count} ${state}`)
-    .join(', ');
 const fileFormat: Record<BankName, string> = {
   Fineco: 'File XLSX',
   Revolut: 'File CSV',
@@ -233,14 +236,7 @@ export function BankAccountsImportCard({
   );
 }
 
-const rowIt = (
-  row: Pick<BankStatementRow, 'date' | 'time' | 'description' | 'amount'>,
-) =>
-  `${dateIt(row.date)}${row.time ? ` ${row.time}` : ''} · ${row.description} · ${eur(row.amount)}`;
-const choiceValue = (choice: BankReviewChoice) =>
-  typeof choice === 'string' ? choice : `link:${choice.link}`;
-
-// The single import summary: counts, the period to declare covered, and the rows to verify.
+// The single import summary: counts and the period to declare covered.
 function BankImportDialog({
   doc,
   appState,
@@ -258,20 +254,12 @@ function BankImportDialog({
     statement.period ?? {},
   );
   const [complete, setComplete] = useState(Boolean(statement.period));
-  const [choices, setChoices] = useState<BankReviewChoice[]>(() =>
-    plan.review.map(() => 'skip'),
-  );
   const problem = complete
     ? bankPeriodProblem(statement.rows, period, localDate())
     : undefined;
-  const linked = new Set(
-    choices.flatMap((choice) =>
-      typeof choice === 'object' ? [choice.link] : [],
-    ),
-  );
-  const pending = skippedIt(statement.skipped);
-  const total = (rows: BankStatementRow[]) =>
-    `${rows.length} · ${eur(money(rows.reduce((sum, row) => sum.plus(row.amount), d(0))))}`;
+  const pending = Object.values(statement.skipped).reduce((a, b) => a + b, 0);
+  const sum = (rows: BankStatementRow[]) =>
+    eur(money(rows.reduce((total, row) => total.plus(row.amount), d(0))));
   const newDebits = plan.added.filter(isBankDebit);
   const newCredits = plan.added.filter((row) => !isBankDebit(row));
   return (
@@ -281,7 +269,7 @@ function BankImportDialog({
         if (!open) appState.cancelBankImport();
       }}
     >
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
             Importa in {account && bankAccountLabel(account)}
@@ -289,34 +277,65 @@ function BankImportDialog({
           <DialogDescription>{statement.fileName}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[60vh] space-y-5 overflow-y-auto text-sm">
-          <ul className="space-y-1 rounded-lg border bg-muted/20 p-3">
-            <li>
-              {statement.rows.length} movimenti contabilizzati nel file:{' '}
-              <strong>{plan.added.length} nuovi</strong>, {plan.present} già
-              presenti.
-            </li>
-            {plan.added.length ? (
-              <li className="tabular-nums">
-                Nuove uscite: {total(newDebits)} · nuove entrate:{' '}
-                {total(newCredits)}.
-              </li>
-            ) : null}
-            {plan.linked.length ? (
-              <li>
-                {plan.linked.length} riconosciuti tra i movimenti importati in
-                passato: restano come sono, con categorie e descrizioni.
-              </li>
-            ) : null}
-            {plan.review.length ? (
-              <li>{plan.review.length} da verificare (sotto).</li>
-            ) : null}
-            {pending ? (
-              <li className="text-muted-foreground">
-                Non importati perché non definitivi: {pending}. Entreranno con
-                un import successivo, quando la banca li avrà contabilizzati.
-              </li>
-            ) : null}
-          </ul>
+          <div className="rounded-lg border">
+            <Table className="tabular-nums">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Movimenti</TableHead>
+                  <TableHead className="text-right">Numero</TableHead>
+                  <TableHead className="text-right">Importo</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow>
+                  <TableCell>Nel file</TableCell>
+                  <TableCell className="text-right">
+                    {statement.rows.length}
+                  </TableCell>
+                  <TableCell />
+                </TableRow>
+                <TableRow>
+                  <TableCell>Già presenti</TableCell>
+                  <TableCell className="text-right">{plan.present}</TableCell>
+                  <TableCell />
+                </TableRow>
+                <TableRow className="font-medium">
+                  <TableCell>Nuovi da importare</TableCell>
+                  <TableCell className="text-right">
+                    {plan.added.length}
+                  </TableCell>
+                  <TableCell />
+                </TableRow>
+                <TableRow>
+                  <TableCell className="pl-6">Uscite</TableCell>
+                  <TableCell className="text-right">
+                    {newDebits.length}
+                  </TableCell>
+                  <TableCell className="text-right">{sum(newDebits)}</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="pl-6">Entrate</TableCell>
+                  <TableCell className="text-right">
+                    {newCredits.length}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {sum(newCredits)}
+                  </TableCell>
+                </TableRow>
+                {pending ? (
+                  <TableRow className="text-muted-foreground">
+                    <TableCell>
+                      Non definitivi (
+                      {Object.keys(statement.skipped).join(', ')}
+                      ), esclusi
+                    </TableCell>
+                    <TableCell className="text-right">{pending}</TableCell>
+                    <TableCell />
+                  </TableRow>
+                ) : null}
+              </TableBody>
+            </Table>
+          </div>
           <FieldSet className="gap-3">
             <FieldLegend variant="label">Periodo esportato</FieldLegend>
             <FieldDescription>
@@ -366,66 +385,6 @@ function BankImportDialog({
             </Field>
             {problem ? <FieldError>{problem}</FieldError> : null}
           </FieldSet>
-          {plan.review.length ? (
-            <FieldSet className="gap-3">
-              <FieldLegend variant="label">Da verificare</FieldLegend>
-              <FieldDescription>
-                Queste righe somigliano a movimenti già registrati senza
-                riferimento al file (importati prima o inseriti a mano). Scegli
-                tu: Cash non li unisce né li duplica da solo.
-              </FieldDescription>
-              {plan.review.map(({ row, candidateIds }, index) => (
-                <div
-                  key={index}
-                  className="space-y-2 rounded-lg border p-3 tabular-nums"
-                >
-                  <p className="font-medium">{rowIt(row)}</p>
-                  <SelectField
-                    aria-label={`Riga da verificare ${index + 1}`}
-                    className="w-full"
-                    value={choiceValue(choices[index]!)}
-                    onValueChange={(value) =>
-                      setChoices(
-                        choices.map((choice, i) =>
-                          i !== index
-                            ? choice
-                            : value === 'skip' || value === 'add'
-                              ? value
-                              : { link: value.slice(5) },
-                        ),
-                      )
-                    }
-                    options={[
-                      {
-                        value: 'skip',
-                        label: 'Decidi più tardi: non importarla ora',
-                      },
-                      {
-                        value: 'add',
-                        label: 'È un movimento nuovo: importala',
-                      },
-                      ...candidateIds.flatMap((id) => {
-                        const expense = doc.bankExpenses.find(
-                          (item) => item.id === id,
-                        );
-                        return expense
-                          ? [
-                              {
-                                value: `link:${id}`,
-                                label: `È già registrato: ${rowIt(expense)}${expense.accountId ? '' : ' (senza conto)'}`,
-                                disabled:
-                                  linked.has(id) &&
-                                  choiceValue(choices[index]!) !== `link:${id}`,
-                              },
-                            ]
-                          : [];
-                      }),
-                    ]}
-                  />
-                </div>
-              ))}
-            </FieldSet>
-          ) : null}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => appState.cancelBankImport()}>
@@ -435,7 +394,6 @@ function BankImportDialog({
             disabled={Boolean(problem)}
             onClick={() =>
               void appState.confirmBankImport(
-                choices,
                 complete ? (period as DateRange) : undefined,
               )
             }
