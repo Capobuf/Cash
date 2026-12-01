@@ -35,7 +35,6 @@ const statement: BankStatement = {
   rows: [
     {
       date: '2026-09-30',
-      legacyDate: '2026-09-29',
       description: 'Servizio',
       amount: '-10.00',
     },
@@ -69,10 +68,7 @@ function setup() {
   state.acceptNativeSession(session(withAccount()));
   const importAndConfirm = async (covered = period) => {
     await state.importBankExpenses(account.id);
-    return state.confirmBankImport(
-      state.bankImportPreview?.plan.review.map(() => 'skip') ?? [],
-      covered,
-    );
+    return state.confirmBankImport(covered);
   };
   return { state, importFile, save, importAndConfirm };
 }
@@ -158,7 +154,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     expect(importFile).toHaveBeenCalledWith('Fineco');
     expect(mutate).not.toHaveBeenCalled();
     expect(state.bankImportPreview?.plan.added).toHaveLength(1);
-    expect(await state.confirmBankImport([], period)).toBe(true);
+    expect(await state.confirmBankImport(period)).toBe(true);
     expect(mutate).toHaveBeenCalledTimes(1);
     expect(state.bankImportPreview).toBeNull();
     expect(state.bankExpenseImportSummary).toEqual({
@@ -166,9 +162,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
       accountName: 'Fineco',
       added: 1,
       addedIds: [state.document!.bankExpenses[0]!.id],
-      linked: 0,
       present: 0,
-      unresolved: 0,
       skipped: { Autorizzato: 2 },
       covered: period,
     });
@@ -222,7 +216,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
       status: 'cancelled',
       accountName: 'Fineco',
     });
-    expect(await state.confirmBankImport([], period)).toBe(false);
+    expect(await state.confirmBankImport(period)).toBe(false);
     await vi.runAllTimersAsync();
     expect(state.document).toEqual(before);
     expect(save).not.toHaveBeenCalled();
@@ -268,7 +262,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     const before = structuredClone(state.document);
     await state.importBankExpenses(account.id);
     expect(
-      await state.confirmBankImport([], {
+      await state.confirmBankImport({
         from: '2026-09-30',
         to: '2026-09-01',
       }),
@@ -299,7 +293,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     expect(state.bankImportPreview).toBeNull();
     // Even a stale summary kept by the UI cannot write into another archive.
     state.bankImportPreview = preview;
-    expect(await state.confirmBankImport([], period)).toBe(false);
+    expect(await state.confirmBankImport(period)).toBe(false);
     expect(state.error?.code).toBe('CONFLICT');
     expect(state.document).toEqual(other);
     await vi.runAllTimersAsync();
@@ -309,18 +303,22 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
   it('se i movimenti cambiano durante il riepilogo, il piano è invalidato', async () => {
     const { state } = setup();
     await state.importBankExpenses(account.id);
+    const row = {
+      date: '2026-09-30',
+      description: 'Servizio',
+      amount: '-10.00',
+    };
     state.mutate((document) => {
       document.bankExpenses.push({
         ...meta(),
-        date: '2026-09-29',
-        description: 'Servizio',
-        amount: '-10.00',
+        ...row,
         categoryIds: [],
         accountId: account.id,
+        source: row,
       });
     });
     const before = structuredClone(state.document);
-    expect(await state.confirmBankImport([], period)).toBe(false);
+    expect(await state.confirmBankImport(period)).toBe(false);
     expect(state.error?.code).toBe('CONFLICT');
     expect(state.document).toEqual(before);
   });
@@ -333,7 +331,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     const add = vi.spyOn(toast, 'add');
     await state.importBankExpenses(account.id);
     // No success is reported for an import that never reached the disk.
-    expect(await state.confirmBankImport([], period)).toBe(false);
+    expect(await state.confirmBankImport(period)).toBe(false);
     expect(state.bankExpenseImportSummary?.status).toBe('unsaved');
     expect(add).toHaveBeenCalledExactlyOnceWith({
       type: 'error',
@@ -365,7 +363,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
         }),
     );
     await state.importBankExpenses(account.id);
-    const confirming = state.confirmBankImport([], period);
+    const confirming = state.confirmBankImport(period);
     await vi.waitFor(() => expect(save).toHaveBeenCalled());
     state.acceptNativeSession(session(withAccount(), 'C:\\altro.sqlite'));
     const add = vi.spyOn(toast, 'add');
@@ -414,7 +412,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     await vi.runAllTimersAsync();
     complete();
     await pending;
-    expect(await state.confirmBankImport([], period)).toBe(true);
+    expect(await state.confirmBankImport(period)).toBe(true);
     expect(
       state.document?.bankExpenseCategories.some(
         (category) => category.name === 'Durante import',

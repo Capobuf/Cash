@@ -50,32 +50,26 @@ describe('importatore Fineco XLSX', () => {
         rows: [
           {
             date: '2025-02-10',
-            legacyDate: '2025-02-08',
             description: 'NEGOZIO DEMO A',
             amount: '-18.20',
           },
           {
             date: '2025-02-10',
-            legacyDate: '2025-02-08',
             description: 'NEGOZIO DEMO A',
             amount: '-18.20',
           },
           {
             date: '2025-02-08',
-            legacyDate: '2025-02-08',
             description: 'TRASFERIMENTO DEMO',
             amount: '-250.00',
           },
           {
             date: '2025-02-05',
-            legacyDate: '2025-02-05',
             description: 'CLIENTE DEMO',
             amount: '1200.00',
           },
-          // The operation date stays in the period although its value date is earlier.
           {
             date: '2025-02-02',
-            legacyDate: '2025-01-31',
             description: 'NEGOZIO DEMO B',
             amount: '-42.70',
           },
@@ -163,7 +157,6 @@ describe('importatore Fineco XLSX', () => {
   it.each([
     ['data operazione "-" su un contabilizzato', 'A15', '-'],
     ['data inesistente', 'A15', '31/02/2025'],
-    ['data valuta assente', 'B15', null],
     ['entrata negativa', 'C15', -5],
     ['entrata e uscita insieme', 'C15', 5],
     ['uscita positiva', 'D15', 3],

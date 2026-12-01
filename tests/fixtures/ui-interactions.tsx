@@ -1297,9 +1297,7 @@ export async function runUiChecks() {
       accountName: 'Fineco',
       added: 1,
       addedIds: [refund.id],
-      linked: 0,
       present: 2,
-      unresolved: 0,
       skipped: { Autorizzato: 3 },
     };
     await render(
@@ -1357,16 +1355,11 @@ export async function runUiChecks() {
       description: 'Bar Centrale',
       amount: '-3.50',
     };
-    const similar = {
-      date: known.date,
-      description: 'POS',
-      amount: known.amount,
-    };
     let confirmed: unknown;
     appState.bankExpenseImporting = false;
     appState.bankExpenseImportSummary = null;
-    appState.confirmBankImport = async (choices, covered) => {
-      confirmed = { choices, covered };
+    appState.confirmBankImport = async (covered) => {
+      confirmed = { covered };
       return true;
     };
     appState.bankImportPreview = {
@@ -1376,36 +1369,39 @@ export async function runUiChecks() {
       statement: {
         bank: 'Fineco',
         fileName: 'movimenti.xlsx',
-        rows: [fresh, similar],
+        rows: [fresh],
         period: { from: known.date, to: '2026-11-02' },
         skipped: { Autorizzato: 1 },
       },
       plan: {
         added: [fresh],
         present: 4,
-        linked: [],
-        review: [{ row: similar, candidateIds: [known.id] }],
       },
     };
     await render(
       <BankMovementsView doc={doc} appState={appState} year={2026} />,
     );
+    const summaryRows = [
+      ...document.querySelectorAll<HTMLTableRowElement>(
+        '[role=dialog] tbody tr',
+      ),
+    ].map((row) =>
+      [...row.cells].map((cell) => cell.textContent?.trim()).join('|'),
+    );
     check(
       document.body.innerText.includes('Importa in Fineco') &&
-        document.body.innerText.includes('1 nuovi') &&
-        document.body.innerText.includes('Nuove uscite: 1') &&
-        document.body.innerText.includes('nuove entrate: 0') &&
-        document.body.innerText.includes('4 già') &&
+        summaryRows[0] === 'Nel file|1|' &&
+        summaryRows[1] === 'Già presenti|4|' &&
+        summaryRows[2] === 'Nuovi da importare|1|' &&
+        summaryRows[3]?.startsWith('Uscite|1|') &&
+        summaryRows[4]?.startsWith('Entrate|0|') &&
+        summaryRows[5] === 'Non definitivi (Autorizzato), esclusi|1|' &&
         document.body.innerText.includes('Dichiarato nel file') &&
-        document.body.innerText.includes('1 Autorizzato') &&
-        document.body.innerText.includes('Da verificare') &&
+        !document.body.innerText.includes('Da verificare') &&
         document.body.innerText.includes('Mancano') &&
         document.body.innerText.includes('Scarica il prossimo file dal'),
-      'Import summary missing counts, period, holes or rows to verify',
-    );
-    await choose(
-      '[aria-label="Riga da verificare 1"]',
-      'È un movimento nuovo: importala',
+      'Import summary missing counts, period or holes: ' +
+        JSON.stringify(summaryRows),
     );
     const confirm = [
       ...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button'),
@@ -1415,11 +1411,9 @@ export async function runUiChecks() {
     check(
       JSON.stringify(confirmed) ===
         JSON.stringify({
-          choices: ['add'],
           covered: { from: known.date, to: '2026-11-02' },
         }),
-      'Import summary confirmed other choices or period: ' +
-        JSON.stringify(confirmed),
+      'Import summary confirmed another period: ' + JSON.stringify(confirmed),
     );
     appState.bankImportPreview = null;
     results.push('bank-import');

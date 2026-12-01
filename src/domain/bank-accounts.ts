@@ -143,18 +143,15 @@ const sourceOf = (row: BankStatementRow): BankExpenseRow => ({
 });
 
 export interface BankImportPlan {
-  /** Rows with no counterpart: they become new movements. */
+  /** Rows not yet imported into this account: they become new movements. */
   added: BankStatementRow[];
   /** Rows already imported into this account. */
   present: number;
-  /** Rows that certainly are one older movement of this account without import identity. */
-  linked: { expenseId: string; row: BankStatementRow }[];
-  /** Rows that may be an older or manual movement: the user decides. */
-  review: { row: BankStatementRow; candidateIds: string[] }[];
 }
 
 /**
- * Compares a complete statement with the movements of one account only.
+ * Compares a complete statement with the rows already imported into the same
+ * account only; manual movements and other accounts are never compared.
  * Identical rows are a multiset: n in the file and m already imported add
  * max(0, n − m), and fewer rows in the file never remove any.
  */
@@ -170,132 +167,31 @@ export function planBankImport(
       imported.set(key, (imported.get(key) ?? 0) + 1);
     }
   const seen = new Map<string, number>();
-  const plan: BankImportPlan = {
-    added: [],
-    present: 0,
-    linked: [],
-    review: [],
-  };
-  // Rows not yet imported, grouped as the old importers compared them:
-  // Fineco by Data_Valuta, Revolut with the time when the movement has one.
-  const groups = new Map<string, BankStatementRow[]>();
+  const plan: BankImportPlan = { added: [], present: 0 };
   for (const row of rows) {
     const key = identity(row);
     const occurrence = (seen.get(key) ?? 0) + 1;
     seen.set(key, occurrence);
-    if (occurrence <= (imported.get(key) ?? 0)) {
-      plan.present++;
-      continue;
-    }
-    const legacy = JSON.stringify([row.legacyDate ?? row.date, key]);
-    groups.set(legacy, [...(groups.get(legacy) ?? []), row]);
-  }
-  // Older and manual movements have no import identity. Those of another
-  // account are never candidates; those without an account are never certain.
-  const older = expenses.filter(
-    (expense) =>
-      !expense.source &&
-      (expense.accountId === accountId || !expense.accountId),
-  );
-  const claimed = new Set<string>();
-  const unclaimed = (match: (expense: BankExpense) => boolean) =>
-    older.filter((expense) => !claimed.has(expense.id) && match(expense));
-  const decide = (group: BankStatementRow[], candidates: BankExpense[]) => {
-    candidates.forEach((expense) => claimed.add(expense.id));
-    if (
-      group.length === 1 &&
-      candidates.length === 1 &&
-      candidates[0]!.accountId === accountId
-    )
-      plan.linked.push({ expenseId: candidates[0]!.id, row: group[0]! });
-    else
-      for (const row of group)
-        plan.review.push({
-          row,
-          candidateIds: candidates.map((expense) => expense.id),
-        });
-  };
-  const unmatched: BankStatementRow[][] = [];
-  // Exact matches first, so a weaker match never takes another row's movement.
-  for (const group of groups.values()) {
-    const row = group[0]!;
-    const date = row.legacyDate ?? row.date;
-    const exact = unclaimed(
-      (expense) =>
-        expense.date === date &&
-        expense.description === row.description &&
-        expense.amount === row.amount &&
-        (!expense.time || !row.time || expense.time === row.time),
-    );
-    if (exact.length) decide(group, exact);
-    else unmatched.push(group);
-  }
-  for (const group of unmatched) {
-    const row = group[0]!;
-    // Same day and amount but another description: possibly edited, never certain.
-    // Not claimed: several rows may show the same candidate, the user picks one.
-    const similar = unclaimed(
-      (expense) =>
-        (expense.date === row.date || expense.date === row.legacyDate) &&
-        expense.amount === row.amount,
-    );
-    if (similar.length)
-      for (const item of group)
-        plan.review.push({
-          row: item,
-          candidateIds: similar.map((expense) => expense.id),
-        });
-    else plan.added.push(...group);
+    if (occurrence <= (imported.get(key) ?? 0)) plan.present++;
+    else plan.added.push(row);
   }
   return plan;
 }
 
-/** For a row to review: leave it for later, add it, or say which movement it is. */
-export type BankReviewChoice = 'skip' | 'add' | { link: string };
-
 /**
- * Adds the new movements, gives older ones their import identity (their date
- * and description stay as they are), and records coverage and the import,
- * all in the one mutation the caller persists.
+ * Adds the new movements and records coverage and the import, all in the one
+ * mutation the caller persists.
  */
 export function applyBankImport(
   document: CashDocument,
   accountId: string,
   plan: BankImportPlan,
-  choices: BankReviewChoice[],
   pending: number,
   covered?: DateRange,
 ) {
   const account = document.bankAccounts.find((entry) => entry.id === accountId);
   if (!account) throw new Error('Il conto non è più presente nell’archivio.');
-  if (choices.length !== plan.review.length)
-    throw new Error('Scelte di verifica incomplete.');
-  const added = [...plan.added];
-  const links = [...plan.linked];
-  plan.review.forEach(({ row, candidateIds }, index) => {
-    const choice = choices[index]!;
-    if (choice === 'add') added.push(row);
-    else if (choice !== 'skip') {
-      if (!candidateIds.includes(choice.link))
-        throw new Error('Movimento scelto non tra quelli proposti.');
-      links.push({ expenseId: choice.link, row });
-    }
-  });
-  if (new Set(links.map((link) => link.expenseId)).size !== links.length)
-    throw new Error('Lo stesso movimento è stato scelto per più righe.');
-  for (const { expenseId, row } of links) {
-    const expense = document.bankExpenses.find((item) => item.id === expenseId);
-    if (
-      !expense ||
-      expense.source ||
-      (expense.accountId && expense.accountId !== accountId)
-    )
-      throw new Error('Un movimento da associare è cambiato. Ripeti l’import.');
-    expense.source = sourceOf(row);
-    expense.accountId = accountId;
-    touch(expense);
-  }
-  const movements = added.map((row) => ({
+  const movements = plan.added.map((row) => ({
     ...meta(),
     ...sourceOf(row),
     categoryIds: [],
@@ -308,9 +204,7 @@ export function applyBankImport(
   account.lastImport = { at: nowIso(), pending };
   touch(account);
   return {
-    added: added.length,
+    added: movements.length,
     addedIds: movements.map((movement) => movement.id),
-    linked: links.length,
-    unresolved: choices.filter((choice) => choice === 'skip').length,
   };
 }

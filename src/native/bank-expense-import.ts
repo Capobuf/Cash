@@ -118,7 +118,6 @@ function statementRow(fields: {
   time?: string;
   description: unknown;
   amount: Decimal;
-  legacyDate?: string;
 }): BankStatementRow {
   if (typeof fields.description !== 'string' || blank(fields.description))
     throw new Error('Descrizione assente.');
@@ -135,9 +134,7 @@ function statementRow(fields: {
         .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
         .join('; '),
     );
-  return fields.legacyDate
-    ? { ...parsed.data, legacyDate: fields.legacyDate }
-    : parsed.data;
+  return parsed.data;
 }
 
 const invalid = (message: string, details?: string[]) =>
@@ -247,7 +244,6 @@ export function parseFinecoWorkbook(
       statement.rows.push(
         statementRow({
           date: excelDay(value('Data_Operazione'), date1904, 'Data_Operazione'),
-          legacyDate: excelDay(value('Data_Valuta'), date1904, 'Data_Valuta'),
           description: blank(full) ? value('Descrizione') : full,
           amount,
         }),
