@@ -6,6 +6,7 @@ import {
   powerMonitor,
   shell,
 } from 'electron';
+import windowStateKeeper from 'electron-window-state';
 import { BackupManager } from './backups';
 import { readBankStatement } from './bank-expense-import';
 import { existsSync } from 'node:fs';
@@ -1127,9 +1128,17 @@ async function detectExternalChange(): Promise<void> {
 }
 
 async function createWindow(): Promise<void> {
+  // maximize: false — we maximize ourselves on reveal, so the hidden window isn't shown before it loads.
+  const windowState = windowStateKeeper({
+    defaultWidth: 1360,
+    defaultHeight: 900,
+    maximize: false,
+  });
   const createdWindow = (window = new BrowserWindow({
-    width: 1360,
-    height: 900,
+    x: windowState.x,
+    y: windowState.y,
+    width: windowState.width,
+    height: windowState.height,
     minWidth: 1024,
     minHeight: 700,
     show: false,
@@ -1144,12 +1153,16 @@ async function createWindow(): Promise<void> {
     },
   }));
   createdWindow.removeMenu();
-  createdWindow.once('ready-to-show', () => {
-    if (!createdWindow.isDestroyed()) createdWindow.show();
-  });
-  await createdWindow.loadFile(join(__dirname, '../renderer/index.html'));
-  if (!createdWindow.isDestroyed() && !createdWindow.isVisible())
+  windowState.manage(createdWindow);
+  const reveal = () => {
+    if (createdWindow.isDestroyed() || createdWindow.isVisible()) return;
+    // First launch has no saved state (undefined): open maximized.
+    if (windowState.isMaximized !== false) createdWindow.maximize();
     createdWindow.show();
+  };
+  createdWindow.once('ready-to-show', reveal);
+  await createdWindow.loadFile(join(__dirname, '../renderer/index.html'));
+  reveal();
   createdWindow.on('focus', () => void detectExternalChange());
   createdWindow.on('close', (event) => {
     if (restoreFileActive) {
