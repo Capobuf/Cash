@@ -133,6 +133,8 @@ describe('importazione JSON read-only', () => {
         saved.document,
       );
     },
+    // The Windows CI runner is several times slower on SQLite file I/O.
+    10000,
   );
 
   it('verifica il round-trip integrale di optional, decimali, snapshot, varianti, esportazioni e relazioni', async () => {
