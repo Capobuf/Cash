@@ -135,6 +135,7 @@ export function BankSummaryView({
     }
   };
   const flowHeight = fullscreen ? fullscreenHeight : 720;
+  const flowLayoutHeight = Math.max(flowHeight, leafCount * 64 + 48);
   return (
     <div className="space-y-5">
       <StatGroup>
@@ -202,7 +203,9 @@ export function BankSummaryView({
               <TooltipContent id={flowHelpId} role="tooltip">
                 Ogni spesa è conteggiata una sola volta. Le spese assegnate a
                 più categorie confluiscono nel ramo “Più categorie”. Sono
-                incluse le categorie automatiche.
+                incluse le categorie automatiche. Le altezze sono compresse
+                perché le voci piccole restino leggibili: fanno fede gli
+                importi.
               </TooltipContent>
             </Tooltip>
             <Button
@@ -239,10 +242,12 @@ export function BankSummaryView({
           {flow.links.length ? (
             <MoneyFlowChart
               flow={flow}
-              height={flowHeight}
-              layoutHeight={Math.max(flowHeight, leafCount * 64 + 48)}
+              // Outside fullscreen the card grows with the branches instead of scrolling inside.
+              height={fullscreen ? flowHeight : flowLayoutHeight}
+              layoutHeight={flowLayoutHeight}
               minWidth={720}
               nodePadding={32}
+              compress
               label="Ripartizione delle spese annuali per categoria e sottocategoria, senza duplicazioni"
             />
           ) : (
