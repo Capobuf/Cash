@@ -32,6 +32,42 @@ const clientSchema = z.object({
   vat_number: z.string().nullish(),
 });
 const clientDetailsSchema = clientSchema.loose();
+// FIC does not autocomplete an issued document's entity from its id: every
+// detail shown on the document must be sent. Copy only document-facing fields,
+// never client defaults or internal notes.
+const exportEntitySchema = z.object({
+  id: z
+    .union([z.string(), z.number()])
+    .refine((id) => Number.isSafeInteger(Number(id)) && Number(id) > 0)
+    .transform(Number),
+  name: z.string().trim().min(1),
+  code: z.string().nullish(),
+  vat_number: z.string().nullish(),
+  tax_code: z.string().nullish(),
+  address_street: z.string().nullish(),
+  address_postal_code: z.string().nullish(),
+  address_city: z.string().nullish(),
+  address_province: z.string().nullish(),
+  address_extra: z.string().nullish(),
+  country: z.string().nullish(),
+  country_iso: z.string().nullish(),
+  email: z.string().nullish(),
+  certified_email: z.string().nullish(),
+  phone: z.string().nullish(),
+  fax: z.string().nullish(),
+  contact_person: z.string().nullish(),
+});
+export type FicExportEntity = z.output<typeof exportEntitySchema>;
+/** Drops empty optional fields so the payload carries only real client data. */
+const compactEntity = (entity: FicExportEntity): FicExportEntity =>
+  Object.fromEntries(
+    Object.entries(entity).filter(
+      ([, value]) =>
+        value !== null &&
+        value !== undefined &&
+        (typeof value !== 'string' || value.trim() !== ''),
+    ),
+  ) as FicExportEntity;
 const clientPageSchema = z.object({
   data: z.array(clientSchema),
   current_page: z.number().int().positive(),
@@ -958,6 +994,36 @@ export async function getClientDetails(
   }
 }
 
+/** Reads the client's current billing details to copy into an issued document. */
+export async function getExportClient(
+  companyId: string,
+  clientId: string,
+  token: string,
+  fetcher: typeof fetch = fetch,
+): Promise<Result<FicExportEntity>> {
+  const response = await ficFetch(
+    `/c/${encodeURIComponent(companyId)}/entities/clients/${encodeURIComponent(clientId)}?fieldset=detailed`,
+    token,
+    {},
+    fetcher,
+  );
+  if (!response.ok) return response;
+  try {
+    const json = (await response.value.json()) as { data?: unknown };
+    const entity = exportEntitySchema.parse(json.data);
+    if (String(entity.id) !== clientId) throw new Error('Cliente inatteso.');
+    return ok(compactEntity(entity));
+  } catch {
+    return err({
+      code: 'SOURCE_INVALID',
+      source: 'FattureInCloud',
+      message: 'Anagrafica cliente non valida per l’esportazione.',
+      action:
+        'Verifica il nome del cliente in Fatture in Cloud e selezionalo nuovamente.',
+    });
+  }
+}
+
 export async function verifyProduct(
   companyId: string,
   productId: string,
@@ -1355,6 +1421,8 @@ export async function exportQuote(
     companyId: string;
     clientId: string;
     clientName: string;
+    /** Current FIC billing details; without them the document shows only the name. */
+    entity?: z.input<typeof exportEntitySchema>;
     productId: string;
     product: VerifiedProduct;
     products?: VerifiedProduct[];
@@ -1364,6 +1432,29 @@ export async function exportQuote(
   token: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Result<FicExportResult>> {
+  const entity =
+    input.entity === undefined
+      ? undefined
+      : exportEntitySchema.safeParse(input.entity);
+  if (
+    entity &&
+    (!entity.success || String(entity.data.id) !== input.clientId)
+  ) {
+    const error: CashError = {
+      code: 'VALIDATION',
+      source: 'FattureInCloud',
+      field: 'entity',
+      message:
+        'Anagrafica cliente mancante o non coerente con il cliente selezionato.',
+      action: 'Seleziona nuovamente il cliente prima di inviare.',
+    };
+    return ok({
+      outcome: 'rejected',
+      requestSent: false,
+      error,
+      diagnostic: `Non inviato: ${error.message}`,
+    });
+  }
   if (!input.clientName.trim()) {
     const error: CashError = {
       code: 'MISSING_DATA',
@@ -1399,7 +1490,9 @@ export async function exportQuote(
   const payload = {
     data: {
       type: 'quote',
-      entity: { id: Number(input.clientId), name: input.clientName.trim() },
+      entity: entity?.success
+        ? compactEntity(entity.data)
+        : { id: Number(input.clientId), name: input.clientName.trim() },
       items_list: input.lines.map((line) => {
         const product = products.get(line.product?.id ?? input.productId)!;
         return {

@@ -915,17 +915,37 @@ async function prepareFicExport() {
   return { input, document };
 }
 
+const remoteClient = (url: string) =>
+  url.includes('/entities/clients/3?')
+    ? new Response(
+        JSON.stringify({
+          data: {
+            id: 3,
+            name: 'Cliente Srl',
+            vat_number: '01234567890',
+            address_city: 'Roma',
+            notes: 'nota interna',
+          },
+        }),
+      )
+    : undefined;
+
 it('esporta con una sola verifica prodotto e una POST, con IVA corrente', async () => {
   const { input } = await prepareFicExport();
-  const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
     if (init?.method === 'POST') {
+      // FIC does not fill the entity from its id: the current details are sent.
       expect(JSON.parse(String(init.body)).data.entity).toEqual({
         id: 3,
-        name: 'Cliente',
+        name: 'Cliente Srl',
+        vat_number: '01234567890',
+        address_city: 'Roma',
       });
       expect(JSON.parse(String(init.body)).data.items_list[0].vat.id).toBe(8);
       return new Response(JSON.stringify({ data: { id: 90 } }));
     }
+    const client = remoteClient(String(url));
+    if (client) return client;
     return new Response(
       JSON.stringify({
         data: { id: 2, name: 'Consulenza', default_vat: { id: 8 } },
@@ -937,7 +957,28 @@ it('esporta con una sola verifica prodotto e una POST, con IVA corrente', async 
     ok: true,
     value: { outcome: 'success', remoteDocumentId: '90' },
   });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('non crea il documento se l’anagrafica cliente non è leggibile', async () => {
+  const { input } = await prepareFicExport();
+  const fetcher = vi.fn<typeof fetch>(async (url) =>
+    String(url).includes('/entities/clients/')
+      ? new Response('', { status: 404 })
+      : new Response(
+          JSON.stringify({
+            data: { id: 2, name: 'Consulenza', default_vat: { id: 8 } },
+          }),
+        ),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  expect(await native.handlers.get(IPC.ficExport)!({}, input)).toMatchObject({
+    ok: true,
+    value: { outcome: 'rejected', requestSent: false },
+  });
+  expect(
+    fetcher.mock.calls.filter(([, init]) => init?.method === 'POST'),
+  ).toHaveLength(0);
 });
 
 it('verifica ciascun prodotto distinto e invia le righe con nome e IVA correnti', async () => {
@@ -979,6 +1020,8 @@ it('verifica ciascun prodotto distinto e invia le righe con nome e IVA correnti'
       ]);
       return new Response(JSON.stringify({ data: { id: 91 } }));
     }
+    const client = remoteClient(String(url));
+    if (client) return client;
     const second = String(url).includes('/products/11?');
     return new Response(
       JSON.stringify({
@@ -995,7 +1038,7 @@ it('verifica ciascun prodotto distinto e invia le righe con nome e IVA correnti'
     ok: true,
     value: { outcome: 'success' },
   });
-  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher).toHaveBeenCalledTimes(4);
 });
 
 it('non invia nessuna riga se un prodotto del gruppo non è più disponibile', async () => {

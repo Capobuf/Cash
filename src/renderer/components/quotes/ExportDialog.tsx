@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import { ExportComposer, type ExportRow } from './ExportComposer';
 import { buildExportLines, needsRepeatWarning } from '../../../domain/export';
@@ -72,8 +72,13 @@ export function ExportDialog({
     currentRemote,
   );
   const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [localError, setLocalError] = useState<CashError | null>(null);
   const [rows, setRows] = useState<ExportRow[]>([]);
   const [busy, setBusy] = useState(false);
+  // State updates are async: a ref stops a second click before `busy` renders.
+  const sending = useRef(false);
+  const displayedError = localError ?? error;
   const groups: ExportGroup[] = rows.map((row) => ({
     product: row.product,
     itemIds: row.itemIds,
@@ -96,13 +101,43 @@ export function ExportDialog({
     : undefined;
   // The send itself stores a pending attempt first; it is not a previous export.
   const repeat = !busy && needsRepeatWarning(quote);
-  const send = () => {
-    if (!client) return;
+  const search = async (query?: string) => {
+    if (searching) return;
+    setSearching(true);
+    setLocalError(null);
+    try {
+      if (query === undefined) await onLoadMore?.();
+      else await onSearch(query);
+      setSearched(true);
+    } catch {
+      setLocalError({
+        code: 'SOURCE_UNAVAILABLE',
+        source: 'FattureInCloud',
+        message: 'Ricerca clienti non riuscita. Ripeti la ricerca.',
+      });
+    } finally {
+      setSearching(false);
+    }
+  };
+  const send = async () => {
+    if (!client || !preview?.ok || sending.current) return;
+    sending.current = true;
     setBusy(true);
-    void onExport(client, groups).then((ok) => {
+    setLocalError(null);
+    try {
+      if (await onExport(client, groups)) onClose();
+    } catch {
+      // Without this the dialog stays busy and cannot be closed.
+      setLocalError({
+        code: 'EXPORT_UNCERTAIN',
+        source: 'FattureInCloud',
+        message: 'Esito dell’invio non disponibile.',
+        action: 'Controlla Fatture in Cloud prima di inviare nuovamente.',
+      });
+    } finally {
+      sending.current = false;
       setBusy(false);
-      if (ok) onClose();
-    });
+    }
   };
   return (
     <Dialog
@@ -126,13 +161,15 @@ export function ExportDialog({
                 : 'Anteprima finale'}
           </DialogDescription>
         </DialogHeader>
-        {error ? (
+        {displayedError ? (
           <Alert variant="destructive" role="alert">
-            <AlertTitle>{error.message}</AlertTitle>
+            <AlertTitle>{displayedError.message}</AlertTitle>
             <AlertDescription>
-              {error.action ? <p>{error.action}</p> : null}
-              {error.details?.map((detail, index) => (
-                <p key={index}>{detail}</p>
+              {displayedError.action ? <p>{displayedError.action}</p> : null}
+              {displayedError.details?.map((detail, index) => (
+                <p key={index} className="break-all">
+                  {detail}
+                </p>
               ))}
             </AlertDescription>
           </Alert>
@@ -149,10 +186,7 @@ export function ExportDialog({
               className="flex gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                setSearching(true);
-                void onSearch(
-                  formReader(event.currentTarget).get('query'),
-                ).finally(() => setSearching(false));
+                void search(formReader(event.currentTarget).get('query'));
               }}
             >
               <InputGroup>
@@ -161,16 +195,32 @@ export function ExportDialog({
                 </InputGroupAddon>
                 <InputGroupInput
                   name="query"
+                  aria-label="Cerca cliente Fatture in Cloud"
                   defaultValue={quote.client?.displayName ?? ''}
                   placeholder="Cerca cliente Fatture in Cloud"
                 />
               </InputGroup>
-              <Button disabled={searching}>
+              <Button type="submit" disabled={searching}>
                 {searching ? 'Ricerca…' : 'Cerca'}
               </Button>
             </form>
-            <ScrollArea className="h-64 rounded-lg border">
+            <ScrollArea
+              className="h-64 rounded-lg border"
+              aria-busy={searching}
+            >
               <div className="p-2">
+                {results.length === 0 ? (
+                  <p
+                    role="status"
+                    className="p-4 text-sm text-muted-foreground"
+                  >
+                    {searching
+                      ? 'Caricamento clienti…'
+                      : searched
+                        ? 'Nessun cliente trovato. Prova un’altra ricerca.'
+                        : 'Cerca un cliente per selezionare il destinatario.'}
+                  </p>
+                ) : null}
                 {results.map((entry) => (
                   <ChoiceButton
                     key={entry.clientId}
@@ -186,10 +236,7 @@ export function ExportDialog({
               <Button
                 variant="outline"
                 disabled={searching}
-                onClick={() => {
-                  setSearching(true);
-                  void onLoadMore?.().finally(() => setSearching(false));
-                }}
+                onClick={() => void search()}
               >
                 {searching ? 'Caricamento…' : 'Carica altri'}
               </Button>
@@ -295,7 +342,7 @@ export function ExportDialog({
               Continua
             </Button>
           ) : (
-            <Button disabled={busy || !preview?.ok} onClick={send}>
+            <Button disabled={busy || !preview?.ok} onClick={() => void send()}>
               {busy
                 ? 'Invio…'
                 : repeat
