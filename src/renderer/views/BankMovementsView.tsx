@@ -34,7 +34,7 @@ import { BankRuleDialog } from '@/components/BankRuleDialog';
 import { BankExpenseDialog } from '@/components/BankExpenseDialog';
 import { BankAccountsImportCard } from '@/components/BankAccounts';
 import { BankBulkCategoriesDialog } from '@/components/BankBulkCategoriesDialog';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { toast } from '@/components/ui/toast';
 import {
   AlertDialog,
   AlertDialogContent,
@@ -101,7 +101,6 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
   const [direction, setDirection] = useState<'debit' | 'credit' | 'all'>(
     'debit',
   );
-  const [onlyNew, setOnlyNew] = useState<Set<string>>();
   const [editing, setEditing] = useState<BankExpense>();
   const [ruleEditor, setRuleEditor] = useState<{
     rule?: BankExpenseRule;
@@ -113,7 +112,6 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkCategories, setBulkCategories] = useState<string[]>();
   const [deleting, setDeleting] = useState<BankExpense[]>();
-  const [notice, setNotice] = useState<string>();
   const readOnly =
     appState.session?.readOnly || appState.status === 'Conflitto esterno';
   const rows = useMemo(
@@ -130,7 +128,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
           ...(account !== 'all' ? { account } : {}),
           ...(direction !== 'all' ? { direction } : {}),
         },
-      ).filter((expense) => !onlyNew || onlyNew.has(expense.id)),
+      ),
     [
       doc.bankExpenses,
       doc.bankExpenseCategories,
@@ -141,13 +139,11 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
       uncategorized,
       account,
       direction,
-      onlyNew,
     ],
   );
   const accountNames = new Map(
     doc.bankAccounts.map((entry) => [entry.id, bankAccountLabel(entry)]),
   );
-  const summary = appState.bankExpenseImportSummary;
   const selectedSet = new Set(selected);
   const selectedRows = rows.filter((row) => selectedSet.has(row.id));
   const selectedIds = selectedRows.map((row) => row.id);
@@ -162,91 +158,10 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
         appState={appState}
         readOnly={readOnly}
       />
-      {notice ? (
-        <Alert role="status">
-          <AlertDescription>{notice}</AlertDescription>
-        </Alert>
-      ) : null}
-      {summary?.status === 'cancelled' ? (
-        <Alert role="status">
-          <AlertTitle>
-            Importazione annullata · {summary.accountName}
-          </AlertTitle>
-          <AlertDescription>
-            Nessun movimento importato, periodi importati invariati.
-          </AlertDescription>
-        </Alert>
-      ) : summary ? (
-        <Alert
-          role="status"
-          variant={summary.status === 'saved' ? 'default' : 'destructive'}
-        >
-          <AlertTitle>
-            {summary.status === 'saved'
-              ? 'Importazione completata'
-              : 'Importazione non salvata'}{' '}
-            · {summary.accountName}
-          </AlertTitle>
-          <AlertDescription>
-            {summary.status === 'unsaved' ? (
-              <span className="block">
-                I movimenti e il periodo sono tra le modifiche non salvate:
-                risolvi l’errore di salvataggio prima di chiudere l’archivio.
-              </span>
-            ) : null}
-            {summary.added} movimenti importati · {summary.present} già presenti
-            {summary.linked
-              ? ` · ${summary.linked} associati a movimenti già registrati`
-              : ''}
-            .
-            {summary.unresolved ? (
-              <span className="block">
-                {summary.unresolved} righe da verificare non importate: le
-                ritroverai al prossimo import dello stesso periodo.
-              </span>
-            ) : null}
-            {Object.keys(summary.skipped).length ? (
-              <span className="block">
-                Non definitivi, non importati:{' '}
-                {Object.entries(summary.skipped)
-                  .map(([state, count]) => `${count} ${state}`)
-                  .join(', ')}
-                .
-              </span>
-            ) : null}
-            <span className="block">
-              {summary.covered
-                ? `Periodo segnato come importato: ${dateIt(summary.covered.from)} – ${dateIt(summary.covered.to)}.`
-                : 'Nessun periodo segnato come importato.'}
-            </span>
-            <span className="block">
-              Il file viene importato per tutti gli anni. Qui sono visibili i
-              movimenti del {year ?? 'periodo selezionato'}.
-            </span>
-            {summary.addedIds.length ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                onClick={() => {
-                  setOnlyNew(new Set(summary.addedIds));
-                  setDirection('all');
-                  clearSelection();
-                }}
-              >
-                Mostra solo i nuovi movimenti
-              </Button>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
       <Card>
         <CardHeader>
           <CardTitle>Movimenti · {year ?? 'nessun anno disponibile'}</CardTitle>
-          <CardDescription>
-            {rows.length} movimenti
-            {onlyNew ? ' · solo i nuovi dell’ultimo import' : ''}
-          </CardDescription>
+          <CardDescription>{rows.length} movimenti</CardDescription>
           <CardAction>
             <Button disabled={readOnly} onClick={() => setExpenseEditor({})}>
               <Plus />
@@ -339,19 +254,6 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 { value: 'all', label: 'Tutti' },
               ]}
             />
-            {onlyNew ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setOnlyNew(undefined);
-                  clearSelection();
-                }}
-              >
-                Mostra tutti
-                <X />
-              </Button>
-            ) : null}
           </div>
           {selectedRows.length ? (
             <div className="sticky top-18 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-card/95 p-2 pl-3 shadow-sm backdrop-blur">
@@ -683,9 +585,14 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
           onSaved={(expense) => {
             setExpenseEditor(undefined);
             clearSelection();
-            setNotice(
-              `Spesa salvata (${expense.date.slice(0, 4)}). ${Number(expense.date.slice(0, 4)) !== year ? 'Seleziona l’anno della spesa per visualizzarla.' : 'Se non compare nella lista, controlla i filtri attivi.'}`,
-            );
+            toast.add({
+              type: 'success',
+              title: `Spesa salvata (${expense.date.slice(0, 4)})`,
+              description:
+                Number(expense.date.slice(0, 4)) !== year
+                  ? 'Seleziona l’anno della spesa per visualizzarla.'
+                  : 'Se non compare nella lista, controlla i filtri attivi.',
+            });
           }}
         />
       ) : null}
@@ -696,9 +603,10 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
           appState={appState}
           onClose={() => setBulkCategories(undefined)}
           onSaved={() => {
-            setNotice(
-              `Categorie manuali aggiornate per ${bulkCategories.length} spese.`,
-            );
+            toast.add({
+              type: 'success',
+              title: `Categorie manuali aggiornate per ${bulkCategories.length} spese`,
+            });
             setBulkCategories(undefined);
             clearSelection();
           }}
@@ -745,9 +653,10 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                   ),
                 );
                 if (saved) {
-                  setNotice(
-                    `${deleting.length} ${deleting.length === 1 ? 'spesa eliminata' : 'spese eliminate'}.`,
-                  );
+                  toast.add({
+                    type: 'success',
+                    title: `${deleting.length} ${deleting.length === 1 ? 'spesa eliminata' : 'spese eliminate'}`,
+                  });
                   clearSelection();
                   setDeleting(undefined);
                 }

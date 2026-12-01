@@ -393,6 +393,12 @@ export class AppState {
       skipped: statement.skipped,
       ...(covered ? { covered } : {}),
     };
+    const pendingText = pending ? ` · ${pending} non definitivi` : '';
+    toast.add({
+      type: saved ? 'success' : 'error',
+      title: `${saved ? 'Importazione completata' : 'Importazione non salvata'} · ${bankAccountLabel(account)}`,
+      description: `${result!.added} movimenti importati · ${plan.present} già presenti${pendingText}.${saved ? '' : ' Risolvi l’errore di salvataggio prima di chiudere l’archivio.'}`,
+    });
     this.emit();
     return saved;
   }
@@ -403,11 +409,17 @@ export class AppState {
     const account = this.document?.bankAccounts.find(
       (entry) => entry.id === preview?.accountId,
     );
-    if (account)
+    if (account) {
       this.bankExpenseImportSummary = {
         status: 'cancelled',
         accountName: bankAccountLabel(account),
       };
+      toast.add({
+        type: 'info',
+        title: `Importazione annullata · ${bankAccountLabel(account)}`,
+        description: 'Nessun movimento importato.',
+      });
+    }
     this.emit();
   }
   private hasExternalConflict(): boolean {
