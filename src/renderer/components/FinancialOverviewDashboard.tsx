@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { BreakdownBar } from '@/components/BreakdownBar';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { StatCard } from '@/components/StatCard';
+import { StatCard, StatGroup } from '@/components/StatCard';
 import {
   Bar,
   CartesianGrid,
@@ -136,8 +136,8 @@ function OverviewKpis({
     (o.overdueRevenue !== undefined && d(o.overdueRevenue).gt(0)) ||
     (a !== undefined && a.overdueInvoiceCount > 0);
   return (
-    <section aria-label="Indicatori principali">
-      <div className="grid min-w-0 auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <section aria-label="Indicatori principali" className="grid min-w-0 gap-4">
+      <StatGroup title="Conto e incassi">
         <StatCard
           emptyValue="Non disponibile"
           title="Disponibilità stimata"
@@ -148,7 +148,7 @@ function OverviewKpis({
               ? undefined
               : eur(o.estimatedAvailability)
           }
-          className="bg-primary/5 ring-primary/25"
+          className="bg-primary/5"
         >
           {availabilityDeficit ? (
             <Badge variant="destructive">Disavanzo</Badge>
@@ -198,6 +198,8 @@ function OverviewKpis({
             <Badge variant="destructive">Uscite superiori agli incassi</Badge>
           ) : null}
         </StatCard>
+      </StatGroup>
+      <StatGroup title="Fatture e imposte">
         <StatCard
           emptyValue="Non disponibile"
           title="Fatturato emesso"
@@ -293,7 +295,7 @@ function OverviewKpis({
             <p>Pagato oltre il totale previsto: {eur(fiscalExcess)}</p>
           ) : null}
         </StatCard>
-      </div>
+      </StatGroup>
     </section>
   );
 }

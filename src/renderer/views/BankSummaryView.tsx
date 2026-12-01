@@ -8,7 +8,7 @@ import {
   Tags,
   WalletCards,
 } from 'lucide-react';
-import { StatCard } from '@/components/StatCard';
+import { StatCard, StatGroup } from '@/components/StatCard';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { buildBankExpenseFlow } from '../../domain/bank-expense-flow';
 import { MoneyFlowChart } from '@/components/MoneyFlowChart';
@@ -137,7 +137,7 @@ export function BankSummaryView({
   const flowHeight = fullscreen ? fullscreenHeight : 720;
   return (
     <div className="space-y-5">
-      <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <StatGroup>
         <StatCard
           title="Totale spese"
           icon={WalletCards}
@@ -172,7 +172,7 @@ export function BankSummaryView({
             classificare
           </p>
         </StatCard>
-      </div>
+      </StatGroup>
       {!summary.count ? (
         <p className="text-sm text-muted-foreground">
           Nessuna spesa inclusa nei conteggi nell’anno selezionato. Puoi gestire
