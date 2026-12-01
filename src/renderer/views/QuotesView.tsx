@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
+import { cn } from 'cn';
 import { calculateQuote } from '../../domain/calculations';
 import { quoteTitle } from '../../domain/quotes';
 import { defaultTravelName } from '../../domain/locations';
@@ -87,6 +88,11 @@ import {
 } from '@/lib/quote-analysis-navigation';
 import type { AppState } from '../state';
 import type { DeleteTarget } from '../types';
+
+const propertyLabel = 'text-xs font-normal text-muted-foreground';
+// Borderless until hover/focus; -ml aligns the value with its label.
+const propertyControl =
+  '-ml-2.5 border-transparent bg-transparent shadow-none hover:bg-muted dark:border-transparent dark:bg-transparent dark:hover:bg-muted/50';
 
 type Overlay =
   | { kind: 'customer' }
@@ -552,166 +558,178 @@ export function QuotesView({
         </div>
       </div>
 
-      <Card>
-        <CardContent className="grid gap-3 py-4 md:grid-cols-2 xl:grid-cols-[150px_170px_minmax(180px,1fr)_minmax(180px,1fr)_180px]">
-          <Field>
-            <FieldLabel htmlFor="quote-date">Data</FieldLabel>
-            <Input
-              id="quote-date"
-              type="date"
-              value={quote.date}
-              onChange={(event) => setQuoteValue({ date: event.target.value })}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="quote-profile">Profilo</FieldLabel>
-            <SelectField
-              id="quote-profile"
-              className={
-                missingProfile ? 'ring-2 ring-primary ring-offset-2' : undefined
-              }
-              aria-describedby={
-                missingProfile ? 'quote-profile-missing' : undefined
-              }
-              value={quote.profileId ?? ''}
-              onValueChange={(value) => setQuoteValue({ profileId: value })}
-              options={[
-                { value: '', label: 'Incompleto' },
-                ...doc.profiles.map((profile) => ({
-                  value: profile.id,
-                  label: profile.year,
-                })),
-              ]}
-            />
-            {missingProfile ? (
-              <p id="quote-profile-missing" className="text-xs text-primary">
-                {missingProfile.message}
-              </p>
-            ) : null}
-          </Field>
-          <Field className="min-w-0">
-            <FieldLabel htmlFor="quote-client">Cliente</FieldLabel>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    id="quote-client"
-                    className="min-w-0 w-full justify-start"
-                    variant="outline"
-                    onClick={() => {
-                      setOverlay({ kind: 'customer' });
-                      if (ficReady) void controller.searchRemoteClients('');
-                    }}
-                  />
-                }
-              >
-                <UserRound />
-                <span className="min-w-0 flex-1 truncate text-left">
-                  {quote.client?.displayName ?? 'Scegli cliente'}
-                </span>
-                {quote.client ? (
-                  <Badge className="ml-auto" variant="secondary">
-                    FIC
-                  </Badge>
-                ) : null}
-              </TooltipTrigger>
-              {quote.client ? (
-                <TooltipContent className="wrap-anywhere">
-                  {quote.client.displayName}
-                </TooltipContent>
-              ) : null}
-            </Tooltip>
-          </Field>
-          <Field className="min-w-0">
-            <FieldLabel htmlFor="quote-site">Sede principale</FieldLabel>
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <SearchableSelect
-                  id="quote-site"
-                  disabled={readOnly}
-                  onEditOption={(option) =>
-                    setOverlay({
-                      kind: 'site',
-                      context: siteContext,
-                      siteId: option.value,
-                    })
-                  }
-                  value={quote.mainSite?.sourceId ?? ''}
-                  onValueChange={(value) =>
-                    setQuoteValue({ mainSiteId: value })
-                  }
-                  options={[
-                    { value: '', label: 'Nessuna' },
-                    ...siteOptions(doc.sites, quote.client),
-                  ]}
+      {/* Property grid (shadcnblocks issue-detail2): borderless controls under muted labels. */}
+      <div
+        data-quote-properties
+        className="grid gap-x-6 gap-y-3 border-y py-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[150px_150px_minmax(180px,1fr)_minmax(180px,1fr)_160px]"
+      >
+        <Field className="gap-1">
+          <FieldLabel htmlFor="quote-date" className={propertyLabel}>
+            Data
+          </FieldLabel>
+          <Input
+            id="quote-date"
+            type="date"
+            className={propertyControl}
+            value={quote.date}
+            onChange={(event) => setQuoteValue({ date: event.target.value })}
+          />
+        </Field>
+        <Field className="gap-1">
+          <FieldLabel htmlFor="quote-profile" className={propertyLabel}>
+            Profilo
+          </FieldLabel>
+          <SelectField
+            id="quote-profile"
+            className={cn(
+              propertyControl,
+              missingProfile && 'ring-2 ring-primary ring-offset-2',
+            )}
+            aria-describedby={
+              missingProfile ? 'quote-profile-missing' : undefined
+            }
+            value={quote.profileId ?? ''}
+            onValueChange={(value) => setQuoteValue({ profileId: value })}
+            options={[
+              { value: '', label: 'Incompleto' },
+              ...doc.profiles.map((profile) => ({
+                value: profile.id,
+                label: profile.year,
+              })),
+            ]}
+          />
+          {missingProfile ? (
+            <p id="quote-profile-missing" className="text-xs text-primary">
+              {missingProfile.message}
+            </p>
+          ) : null}
+        </Field>
+        <Field className="min-w-0 gap-1">
+          <FieldLabel htmlFor="quote-client" className={propertyLabel}>
+            Cliente
+          </FieldLabel>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  id="quote-client"
+                  className="-ml-2.5 min-w-0 w-full justify-start"
+                  variant="ghost"
+                  onClick={() => {
+                    setOverlay({ kind: 'customer' });
+                    if (ficReady) void controller.searchRemoteClients('');
+                  }}
                 />
-              </div>
-              <Tooltip>
-                <TooltipTrigger render={<span />}>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    aria-label="Aggiungi sede"
-                    disabled={!canAddSite}
-                    onClick={() =>
-                      setOverlay({ kind: 'site', context: siteContext })
-                    }
-                  >
-                    <Plus />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {quote.client
-                    ? 'Aggiungi sede'
-                    : 'Scegli prima un cliente per aggiungere una sede.'}
-                </TooltipContent>
-              </Tooltip>
-            </div>
-            {!quote.client ? (
-              <p className="text-xs text-muted-foreground">
-                Scegli prima un cliente per aggiungere una sede.
-              </p>
+              }
+            >
+              <UserRound />
+              <span className="min-w-0 flex-1 truncate text-left">
+                {quote.client?.displayName ?? 'Scegli cliente'}
+              </span>
+              {quote.client ? (
+                <Badge className="ml-auto" variant="secondary">
+                  FIC
+                </Badge>
+              ) : null}
+            </TooltipTrigger>
+            {quote.client ? (
+              <TooltipContent className="wrap-anywhere">
+                {quote.client.displayName}
+              </TooltipContent>
             ) : null}
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="quote-commission">
-              Provvigione esterna
-            </FieldLabel>
-            <InputGroup>
-              <InputGroupAddon>
-                <InputGroupText>€</InputGroupText>
-              </InputGroupAddon>
-              <InputGroupInput
-                id="quote-commission"
-                defaultValue={moneyInputValue(quote.commission ?? '')}
-                inputMode="decimal"
-                onBlur={(event) =>
-                  setQuoteValue({
-                    commission: decimalInputValue(event.target.value),
+          </Tooltip>
+        </Field>
+        <Field className="min-w-0 gap-1">
+          <FieldLabel htmlFor="quote-site" className={propertyLabel}>
+            Sede principale
+          </FieldLabel>
+          <div className="flex min-w-0 items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <SearchableSelect
+                id="quote-site"
+                className={propertyControl}
+                disabled={readOnly}
+                onEditOption={(option) =>
+                  setOverlay({
+                    kind: 'site',
+                    context: siteContext,
+                    siteId: option.value,
                   })
                 }
+                value={quote.mainSite?.sourceId ?? ''}
+                onValueChange={(value) => setQuoteValue({ mainSiteId: value })}
+                options={[
+                  { value: '', label: 'Nessuna' },
+                  ...siteOptions(doc.sites, quote.client),
+                ]}
               />
-            </InputGroup>
-          </Field>
-          <div className="col-span-full">
-            {overlay?.kind === 'site' &&
-            overlay.context === siteContext &&
-            (quote.client || overlay.siteId) ? (
-              <SiteDialog
-                inline={!overlay.siteId}
-                open
-                appState={appState}
-                doc={doc}
-                site={doc.sites.find((site) => site.id === overlay.siteId)}
-                fixedClient={overlay.siteId ? undefined : quote.client}
-                onOpenChange={(open) => {
-                  if (!open) setOverlay(undefined);
-                }}
-              />
-            ) : null}
+            </div>
+            <Tooltip>
+              <TooltipTrigger render={<span />}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Aggiungi sede"
+                  disabled={!canAddSite}
+                  onClick={() =>
+                    setOverlay({ kind: 'site', context: siteContext })
+                  }
+                >
+                  <Plus />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {quote.client
+                  ? 'Aggiungi sede'
+                  : 'Scegli prima un cliente per aggiungere una sede.'}
+              </TooltipContent>
+            </Tooltip>
           </div>
-        </CardContent>
-      </Card>
+          {!quote.client ? (
+            <p className="text-xs text-muted-foreground">
+              Scegli prima un cliente per aggiungere una sede.
+            </p>
+          ) : null}
+        </Field>
+        <Field className="gap-1">
+          <FieldLabel htmlFor="quote-commission" className={propertyLabel}>
+            Provvigione esterna
+          </FieldLabel>
+          <InputGroup className={propertyControl}>
+            <InputGroupAddon>
+              <InputGroupText>€</InputGroupText>
+            </InputGroupAddon>
+            <InputGroupInput
+              id="quote-commission"
+              placeholder="0,00"
+              defaultValue={moneyInputValue(quote.commission ?? '')}
+              inputMode="decimal"
+              onBlur={(event) =>
+                setQuoteValue({
+                  commission: decimalInputValue(event.target.value),
+                })
+              }
+            />
+          </InputGroup>
+        </Field>
+        <div className="col-span-full empty:hidden">
+          {overlay?.kind === 'site' &&
+          overlay.context === siteContext &&
+          (quote.client || overlay.siteId) ? (
+            <SiteDialog
+              inline={!overlay.siteId}
+              open
+              appState={appState}
+              doc={doc}
+              site={doc.sites.find((site) => site.id === overlay.siteId)}
+              fixedClient={overlay.siteId ? undefined : quote.client}
+              onOpenChange={(open) => {
+                if (!open) setOverlay(undefined);
+              }}
+            />
+          ) : null}
+        </div>
+      </div>
       <div className="min-w-0 space-y-3">
         <QuoteLayoutEditor
           key={`${doc.documentId}:${appState.archiveContext}:${quote.id}`}

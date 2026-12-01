@@ -31,6 +31,15 @@ export const hours = (minutes?: number): string =>
         ? `${minutes / 60}h`
         : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 
+// Minutes as full workdays of `dayMinutes` plus the remainder, e.g. "137g 2h 24m".
+export const workdays = (minutes: number, dayMinutes: number): string => {
+  const days = Math.floor(minutes / dayMinutes);
+  const rest = minutes % dayMinutes;
+  return [days ? `${days}g` : '', rest || !days ? hours(rest) : '']
+    .filter(Boolean)
+    .join(' ');
+};
+
 export const moneyInputValue = (value: unknown): string => {
   if (String(value ?? '').trim() === '') return '';
   const parsed = Number(value);

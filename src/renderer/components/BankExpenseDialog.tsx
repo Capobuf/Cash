@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   automaticCategoryIds,
   bankCategoryLabel,
+  isBankDebit,
 } from '../../domain/bank-expenses';
 import { prepareBankExpense } from '../../domain/bank-expense-editing';
 import type { BankExpense, CashDocument } from '../../domain/model';
@@ -44,7 +45,11 @@ export function BankExpenseDialog({
       : `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   });
   const [description, setDescription] = useState(expense?.description ?? '');
-  const [amount, setAmount] = useState(expense?.amount.replace('.', ',') ?? '');
+  // The size only: the direction stays as it is (a new movement is an expense).
+  const [amount, setAmount] = useState(
+    expense?.amount.replace('-', '').replace('.', ',') ?? '',
+  );
+  const credit = expense !== undefined && !isBankDebit(expense);
   const [categoryIds, setCategoryIds] = useState(expense?.categoryIds ?? []);
   const [error, setError] = useState<string>();
   const readOnly =
@@ -92,7 +97,11 @@ export function BankExpenseDialog({
         >
           <DialogHeader>
             <DialogTitle>
-              {expense ? 'Modifica spesa' : 'Nuova spesa'}
+              {credit
+                ? 'Modifica entrata'
+                : expense
+                  ? 'Modifica spesa'
+                  : 'Nuova spesa'}
             </DialogTitle>
             <DialogDescription>
               Inserisci data, descrizione e importo positivo. Le categorie

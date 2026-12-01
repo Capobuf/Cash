@@ -1,5 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Info, Maximize2, Minimize2 } from 'lucide-react';
+import {
+  CircleHelp,
+  Info,
+  ListChecks,
+  Maximize2,
+  Minimize2,
+  Tags,
+  WalletCards,
+} from 'lucide-react';
+import { StatCard } from '@/components/StatCard';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { buildBankExpenseFlow } from '../../domain/bank-expense-flow';
 import { MoneyFlowChart } from '@/components/MoneyFlowChart';
@@ -128,59 +137,41 @@ export function BankSummaryView({
   const flowHeight = fullscreen ? fullscreenHeight : 720;
   return (
     <div className="space-y-5">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card>
-          <CardHeader>
-            <CardDescription>Totale spese</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {eur(summary.total)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-muted-foreground">
-            Uscite dal conto · {year ?? 'nessun anno'}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Movimenti</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {summary.count}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-muted-foreground">
-            Inclusi nei conteggi
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Categorizzato</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {eur(summary.categorized.amount)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <p className="text-sm text-muted-foreground">
-              {formatNumber(summary.categorized.percentage, 1)}% del totale
-            </p>
-            <Progress
-              aria-label="Percentuale spese categorizzate"
-              value={Number(summary.categorized.percentage)}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Senza categoria</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {eur(summary.uncategorized.amount)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-muted-foreground">
+      <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          title="Totale spese"
+          icon={WalletCards}
+          tone="primary"
+          value={eur(summary.total)}
+        >
+          <p>Uscite dal conto · {year ?? 'nessun anno'}</p>
+        </StatCard>
+        <StatCard title="Movimenti" icon={ListChecks} value={summary.count}>
+          <p>Inclusi nei conteggi</p>
+        </StatCard>
+        <StatCard
+          title="Categorizzato"
+          icon={Tags}
+          value={eur(summary.categorized.amount)}
+        >
+          <Progress
+            aria-label="Percentuale spese categorizzate"
+            value={Number(summary.categorized.percentage)}
+          />
+          <p>{formatNumber(summary.categorized.percentage, 1)}% del totale</p>
+        </StatCard>
+        <StatCard
+          title="Senza categoria"
+          icon={CircleHelp}
+          tone={summary.uncategorized.count ? 'destructive' : 'default'}
+          value={eur(summary.uncategorized.amount)}
+        >
+          <p>
             {summary.uncategorized.count}{' '}
             {summary.uncategorized.count === 1 ? 'movimento' : 'movimenti'} da
             classificare
-          </CardContent>
-        </Card>
+          </p>
+        </StatCard>
       </div>
       {!summary.count ? (
         <p className="text-sm text-muted-foreground">

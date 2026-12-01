@@ -1,26 +1,23 @@
-import {
-  Children,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   BadgeCheck,
   CircleAlert,
   Clock3,
+  ChartColumn,
   Landmark,
   Maximize2,
   Minimize2,
   ReceiptText,
   Scale,
+  TableProperties,
   WalletCards,
-  type LucideIcon,
+  Workflow,
 } from 'lucide-react';
+import { BreakdownBar } from '@/components/BreakdownBar';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { StatCard } from '@/components/StatCard';
 import {
   Bar,
   CartesianGrid,
@@ -47,11 +44,6 @@ import {
 } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import {
   ChartContainer,
   ChartLegend,
@@ -115,66 +107,6 @@ const monthlyConfig = {
   margin: { label: 'Margine dopo le uscite', color: 'var(--foreground)' },
 } satisfies ChartConfig;
 
-function Kpi({
-  title,
-  icon: Icon,
-  help,
-  value,
-  action,
-  className,
-  children,
-}: {
-  title: string;
-  icon: LucideIcon;
-  help?: string;
-  value?: string;
-  action?: ReactNode;
-  className?: string;
-  children?: ReactNode;
-}) {
-  const helpId = useId();
-  const content = Children.toArray(children);
-  return (
-    <Card className={`h-full min-w-0 gap-3 ${className ?? ''}`}>
-      <CardHeader className="gap-2">
-        <div className="flex min-h-10 items-center justify-between gap-3">
-          <CardDescription className="text-sm leading-5 font-medium text-foreground">
-            {help ? (
-              <Tooltip>
-                <TooltipTrigger
-                  aria-describedby={helpId}
-                  className="cursor-help rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-                >
-                  {title}
-                </TooltipTrigger>
-                <TooltipContent id={helpId} role="tooltip">
-                  {help}
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              title
-            )}
-          </CardDescription>
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary text-secondary-foreground">
-            <Icon className="size-4" aria-hidden="true" />
-          </span>
-        </div>
-        <CardTitle
-          className={`${value === undefined ? 'text-base' : 'text-2xl 2xl:text-3xl'} leading-tight font-semibold tracking-tight wrap-anywhere tabular-nums`}
-        >
-          {amount(value)}
-        </CardTitle>
-      </CardHeader>
-      {content.length || action ? (
-        <CardContent className="mt-auto space-y-2 text-xs text-muted-foreground">
-          {content}
-          {action ? <div className="flex justify-end">{action}</div> : null}
-        </CardContent>
-      ) : null}
-    </Card>
-  );
-}
-
 function TargetProgress({ value, label }: { value?: string; label: string }) {
   return value === undefined ? (
     <p>Confronto obiettivo non disponibile</p>
@@ -206,10 +138,16 @@ function OverviewKpis({
   return (
     <section aria-label="Indicatori principali">
       <div className="grid min-w-0 auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi
+        <StatCard
+          emptyValue="Non disponibile"
           title="Disponibilità stimata"
           icon={WalletCards}
-          value={o.estimatedAvailability}
+          tone={availabilityDeficit ? 'destructive' : 'primary'}
+          value={
+            o.estimatedAvailability === undefined
+              ? undefined
+              : eur(o.estimatedAvailability)
+          }
           className="bg-primary/5 ring-primary/25"
         >
           {availabilityDeficit ? (
@@ -221,45 +159,69 @@ function OverviewKpis({
                 'Mancano i dati necessari per determinare la disponibilità.'}
             </p>
           ) : null}
-        </Kpi>
-        <Kpi
+        </StatCard>
+        <StatCard
+          emptyValue="Non disponibile"
           title="Incassato"
           icon={ArrowDownLeft}
-          value={o.collectedRevenue}
+          value={
+            o.collectedRevenue === undefined
+              ? undefined
+              : eur(o.collectedRevenue)
+          }
           help={`Obiettivo ${o.year}: ${amount(a?.revenueTarget)}`}
         >
           <TargetProgress
             value={a?.percentCollectedVsTarget}
             label="Incassato rispetto all’obiettivo"
           />
-        </Kpi>
-        <Kpi
+        </StatCard>
+        <StatCard
+          emptyValue="Non disponibile"
           title="Uscite dal conto"
           icon={ArrowUpRight}
-          value={o.bankExpenses}
+          value={o.bankExpenses === undefined ? undefined : eur(o.bankExpenses)}
           help={`${o.bankSummary.count} uscite incluse nei conteggi${o.bankExpenseShareOfCollections !== undefined ? `. Uscite / Incassato: ${percentage(o.bankExpenseShareOfCollections)}` : ''}`}
         />
-        <Kpi
+        <StatCard
+          emptyValue="Non disponibile"
           title="Margine dopo le uscite"
           icon={Scale}
-          value={o.marginAfterOutflows}
+          tone={marginDeficit ? 'destructive' : 'default'}
+          value={
+            o.marginAfterOutflows === undefined
+              ? undefined
+              : eur(o.marginAfterOutflows)
+          }
         >
           {marginDeficit ? (
             <Badge variant="destructive">Uscite superiori agli incassi</Badge>
           ) : null}
-        </Kpi>
-        <Kpi
+        </StatCard>
+        <StatCard
+          emptyValue="Non disponibile"
           title="Fatturato emesso"
           icon={ReceiptText}
-          value={o.issuedRevenue}
+          value={
+            o.issuedRevenue === undefined ? undefined : eur(o.issuedRevenue)
+          }
           help={`Obiettivo ${o.year}: ${amount(a?.revenueTarget)}`}
         >
           <TargetProgress
             value={a?.percentIssuedVsTarget}
             label="Fatturato emesso rispetto all’obiettivo"
           />
-        </Kpi>
-        <Kpi title="Da incassare" icon={Clock3} value={o.outstandingRevenue}>
+        </StatCard>
+        <StatCard
+          emptyValue="Non disponibile"
+          title="Da incassare"
+          icon={Clock3}
+          value={
+            o.outstandingRevenue === undefined
+              ? undefined
+              : eur(o.outstandingRevenue)
+          }
+        >
           {a ? (
             <p className="wrap-anywhere tabular-nums">
               {a.outstandingInvoiceCount}{' '}
@@ -290,16 +252,24 @@ function OverviewKpis({
           ) : a ? (
             <p className="border-t pt-2">Nessuna fattura scaduta</p>
           ) : null}
-        </Kpi>
-        <Kpi
+        </StatCard>
+        <StatCard
+          emptyValue="Non disponibile"
           title="Imposte P.IVA già pagate"
           icon={BadgeCheck}
-          value={o.fiscalSituation.paid}
+          value={
+            o.fiscalSituation.paid === undefined
+              ? undefined
+              : eur(o.fiscalSituation.paid)
+          }
         />
-        <Kpi
+        <StatCard
+          emptyValue="Non disponibile"
           title="Ancora da versare"
           icon={Landmark}
-          value={o.fiscalReserve}
+          value={
+            o.fiscalReserve === undefined ? undefined : eur(o.fiscalReserve)
+          }
           help={
             o.fiscalSituation.total !== undefined
               ? `Totale commercialista: ${amount(o.fiscalSituation.total)}`
@@ -322,7 +292,7 @@ function OverviewKpis({
           {fiscalExcess ? (
             <p>Pagato oltre il totale previsto: {eur(fiscalExcess)}</p>
           ) : null}
-        </Kpi>
+        </StatCard>
       </div>
     </section>
   );
@@ -793,24 +763,93 @@ export function FinancialOverviewDashboard({
         onFiscalCorrection={onFiscalCorrection}
         correctionDisabled={correctionDisabled}
       />
-      <section aria-label="Flussi" className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">Flussi</h2>
-        <AnnualFlow overview={overview} />
-        <MonthlyFlow overview={overview} />
-      </section>
-      {overview.analysis ? (
-        <FinancialCharts
-          analysis={overview.analysis}
-          bankCategories={categories}
-        />
-      ) : null}
-      <section aria-label="Tabelle" className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">Tabelle</h2>
-        <FiscalProjection overview={overview} />
-        <SourceComparison overview={overview} />
-        <MonthlyDetail overview={overview} />
-        {children}
-      </section>
+      <CollectedBreakdown overview={overview} />
+      {/* keepMounted: hidden panels stay rendered, so charts and tables keep their state. */}
+      <Tabs defaultValue="flows" className="min-w-0 gap-4">
+        <TabsList className="sticky top-18 z-10 h-9! w-full justify-start overflow-x-auto bg-muted/95 backdrop-blur sm:w-fit">
+          <TabsTrigger value="flows">
+            <Workflow />
+            Flussi
+          </TabsTrigger>
+          {overview.analysis ? (
+            <TabsTrigger value="trends">
+              <ChartColumn />
+              Andamento e clienti
+            </TabsTrigger>
+          ) : null}
+          <TabsTrigger value="fiscal">
+            <Landmark />
+            Fisco e fonti
+          </TabsTrigger>
+          <TabsTrigger value="details">
+            <TableProperties />
+            Dettagli e documenti
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="flows" keepMounted className="min-w-0 space-y-4">
+          <section aria-label="Flussi" className="min-w-0 space-y-4">
+            <AnnualFlow overview={overview} />
+            <MonthlyFlow overview={overview} />
+          </section>
+        </TabsContent>
+        {overview.analysis ? (
+          <TabsContent value="trends" keepMounted className="min-w-0 space-y-4">
+            <FinancialCharts
+              analysis={overview.analysis}
+              bankCategories={categories}
+            />
+          </TabsContent>
+        ) : null}
+        <TabsContent value="fiscal" keepMounted className="min-w-0 space-y-4">
+          <FiscalProjection overview={overview} />
+          <SourceComparison overview={overview} />
+        </TabsContent>
+        <TabsContent value="details" keepMounted className="min-w-0 space-y-4">
+          <section aria-label="Tabelle" className="min-w-0 space-y-4">
+            <MonthlyDetail overview={overview} />
+            {children}
+          </section>
+        </TabsContent>
+      </Tabs>
     </div>
+  );
+}
+
+// Collected = bank outflows + fiscal remainder + availability (see financial-overview.ts).
+function CollectedBreakdown({ overview: o }: { overview: FinancialOverview }) {
+  const parts = [o.bankExpenses, o.fiscalReserve, o.estimatedAvailability];
+  if (
+    o.collectedRevenue === undefined ||
+    !d(o.collectedRevenue).gt(0) ||
+    parts.some((part) => part === undefined || d(part).lt(0))
+  )
+    return null;
+  const [bank, reserve, available] = parts as string[];
+  return (
+    <BreakdownBar
+      title={`Come si ripartisce l’incassato ${o.year}`}
+      total={eur(o.collectedRevenue)}
+      description="Uscite dal conto, imposte ancora da versare e disponibilità stimata."
+      segments={[
+        {
+          label: 'Uscite dal conto',
+          value: Number(bank),
+          display: eur(bank),
+          color: 'var(--muted-foreground)',
+        },
+        {
+          label: 'Ancora da versare',
+          value: Number(reserve),
+          display: eur(reserve),
+          color: 'var(--chart-4)',
+        },
+        {
+          label: 'Disponibilità stimata',
+          value: Number(available),
+          display: eur(available),
+          color: 'var(--chart-1)',
+        },
+      ]}
+    />
   );
 }

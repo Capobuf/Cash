@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 12;
+export const CURRENT_SCHEMA_VERSION = 13;
 
 export interface EntityMeta {
   id: string;
@@ -426,43 +426,42 @@ export interface FicFinancialSnapshot {
   pendingReceivedDocuments?: FicPendingReceivedDocument[];
 }
 
+/** One booked bank movement, debit or credit: the single movement register.
+ * Manual registrations have no account and no source. */
 export interface BankExpense extends EntityMeta {
+  /** Booking day. */
   date: string;
   description: string;
+  /** Signed: negative debit, positive credit; never zero. */
   amount: DecimalString;
   categoryIds: string[];
   excludedFromCalculations?: boolean;
   accountId?: string;
   /** HH:MM as written in the bank file (Revolut: already Europe/Rome), never shifted
-   * by the computer's timezone; shown only, not part of the identity. */
+   * by the computer's timezone. */
   time?: string;
+  /** The row as the bank file stated it when imported: the import identity,
+   * never changed by editing the movement. Absent on legacy and manual ones. */
+  source?: BankExpenseRow;
 }
+
+export const bankNames = ['Fineco', 'Revolut'] as const;
+export type BankName = (typeof bankNames)[number];
 
 export interface BankAccount extends EntityMeta {
   name: string;
-  /** Earliest pending movement skipped by the last import into this account. */
-  pendingSince?: string;
-  /** How to read this bank's export; absent until the user chooses it. */
-  importConfig?: BankImportConfig;
+  /** Absent only on legacy accounts whose bank could not be recognized. */
+  bank?: BankName;
+  /** Periods whose complete statement was imported, merged and sorted. */
+  coverage?: DateRange[];
+  /** The last successful import and how many of its rows were not yet booked. */
+  lastImport?: { at: string; pending: number };
 }
 
-/** Columns are header labels; `headers` is the header row a file must contain. */
-export interface BankImportConfig {
-  headers: string[];
-  date: string;
-  dateFallback?: string;
-  /** Without it, the time comes from the date cell when that has one. */
-  time?: string;
-  description: string;
-  descriptionFallback?: string;
-  /** debit: negative values in a column of outflows; signed: outflow = fee − amount. */
-  amount:
-    | { kind: 'debit'; debit: string; credit?: string }
-    | { kind: 'signed'; amount: string; fee?: string };
-  decimal: ',' | '.';
-  status?: { column: string; booked: string[] };
-  /** Outflows in any other currency cancel the import. */
-  currency?: { column: string; value: string };
+/** Inclusive ISO dates. */
+export interface DateRange {
+  from: string;
+  to: string;
 }
 
 export interface BankExpenseCategory extends EntityMeta {
@@ -481,27 +480,36 @@ export type BankExpenseRow = Pick<
   BankExpense,
   'date' | 'description' | 'amount' | 'time'
 >;
-export interface BankExpenseImport {
-  rows: BankExpenseRow[];
-  ignoredIncome: number;
-  skippedPending: number;
-  pendingFrom?: string;
+/** A statement row; Fineco rows also carry Data_Valuta, the date the old import used. */
+export interface BankStatementRow extends BankExpenseRow {
+  legacyDate?: string;
 }
-/** What an import does with one row of the file (sheet row number). */
-export type BankRowOutcome =
-  | { row: number; kind: 'income' }
-  | { row: number; kind: 'expense' | 'pending'; expense: BankExpenseRow };
-export interface BankExpensePreview extends BankExpenseImport {
-  outcomes: BankRowOutcome[];
+/** What a native importer read from one bank file. */
+export interface BankStatement {
+  bank: BankName;
+  fileName: string;
+  /** Booked rows only, in file order. */
+  rows: BankStatementRow[];
+  /** Fineco: declared in the file; Revolut: proposed from the file name. */
+  period?: DateRange;
+  /** Rows not imported, counted by the state the bank gave them. */
+  skipped: Record<string, number>;
 }
-export interface BankExpenseImportSummary {
-  accountName: string;
-  imported: number;
-  duplicates: number;
-  repeatedInFile: number;
-  ignoredIncome: number;
-  skippedPending: number;
-}
+/** How the last import ended: saved to disk, applied but not saved, or cancelled. */
+export type BankExpenseImportSummary =
+  | { status: 'cancelled'; accountName: string }
+  | {
+      status: 'saved' | 'unsaved';
+      accountName: string;
+      added: number;
+      addedIds: string[];
+      linked: number;
+      present: number;
+      /** Rows left for a later import because the user did not resolve them. */
+      unresolved: number;
+      skipped: Record<string, number>;
+      covered?: DateRange;
+    };
 
 export interface CashDocument {
   schemaVersion: number;

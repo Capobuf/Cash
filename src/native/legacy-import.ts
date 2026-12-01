@@ -144,8 +144,12 @@ async function previewMigrationNow(
     changes.push(
       'Aggiorna allo schema 11 per consentire l’esclusione di spese e categorie dai conteggi. Conserva i dati esistenti e non esclude automaticamente alcun movimento o categoria.',
     );
+  if (fromVersion < 12)
+    changes.push(
+      'Assegna i numeri dei preventivi nell’ordine della raccolta e conserva il prossimo progressivo disponibile (schema 12).',
+    );
   changes.push(
-    'Assegna i numeri dei preventivi nell’ordine della raccolta e conserva il prossimo progressivo disponibile (schema 12).',
+    'Registra le spese bancarie come addebiti con importo negativo in un unico registro dei movimenti (schema 13). Conserva date, descrizioni, categorie, esclusioni e conti.',
   );
   const raw = inspection.value.raw as Record<string, unknown>;
   const blockers =
@@ -343,10 +347,50 @@ function migrateV3(raw: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-function migrateLegacyDocument(
+// Schema 13: the positive expenses of every earlier schema become debits.
+function signBankExpenses(
   raw: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (raw.bankExpenses === undefined) return raw;
+  if (!Array.isArray(raw.bankExpenses)) return undefined;
+  const expenses: unknown[] = raw.bankExpenses;
+  const signed = expenses.map((expense) =>
+    expense &&
+    typeof expense === 'object' &&
+    !Array.isArray(expense) &&
+    'amount' in expense &&
+    typeof expense.amount === 'string' &&
+    /^(?:0|[1-9]\d*)\.\d{2}$/.test(expense.amount) &&
+    Number(expense.amount) > 0
+      ? { ...expense, amount: `-${expense.amount}` }
+      : undefined,
+  );
+  return signed.includes(undefined)
+    ? undefined
+    : { ...raw, bankExpenses: signed };
+}
+
+function migrateLegacyDocument(
+  input: Record<string, unknown>,
   fromVersion: number,
 ): Result<CashDocument> {
+  const raw = signBankExpenses(input);
+  if (!raw)
+    return err({
+      code: 'VALIDATION',
+      source: 'archive',
+      message:
+        'Spese bancarie non valide per lo schema JSON storico: ogni importo deve essere positivo.',
+    });
+  if (fromVersion === 12) {
+    const migrated = cashDocumentSchema.safeParse({
+      ...raw,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+    });
+    return migrated.success
+      ? ok(migrated.data)
+      : err(validationErrorFromIssues(migrated.error.issues));
+  }
   if (
     !Array.isArray(raw.quotes) ||
     'nextQuoteNumber' in raw ||

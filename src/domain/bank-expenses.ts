@@ -1,9 +1,7 @@
 import { d, money } from './decimal';
 import {
-  meta,
   type BankExpense,
   type BankExpenseCategory,
-  type BankExpenseRow,
   type BankExpenseRule,
 } from './model';
 
@@ -49,6 +47,12 @@ export function effectiveCategoryIds(
     ]),
   ];
 }
+
+export const isBankDebit = (expense: Pick<BankExpense, 'amount'>): boolean =>
+  expense.amount.startsWith('-');
+/** What a debit costs, as the positive amount the expense views and totals use. */
+export const bankDebitAmount = (expense: Pick<BankExpense, 'amount'>): string =>
+  money(d(expense.amount).neg());
 
 export function isBankExpenseExcluded(
   expense: BankExpense,
@@ -118,47 +122,6 @@ export function bankCategoryLabel(
     ? `${label} (sistema · Imposte P.IVA)`
     : label;
 }
-// A tuple avoids collisions when bank descriptions contain separators.
-export const bankExpenseIdentity = (row: BankExpenseRow): string =>
-  JSON.stringify([
-    row.date,
-    normalizeBankDescription(row.description),
-    row.amount,
-  ]);
-
-export function deduplicateBankExpenses(
-  existing: BankExpense[],
-  rows: BankExpenseRow[],
-) {
-  const present = new Set(existing.map(bankExpenseIdentity));
-  const seen = new Set<string>();
-  const added: BankExpense[] = [];
-  let duplicates = 0;
-  // shortcut: identical rows in one file are merged (storage keeps date+description+amount unique); needs a bank transaction ID to lift.
-  let repeatedInFile = 0;
-  for (const row of rows) {
-    const key = bankExpenseIdentity(row);
-    if (present.has(key)) {
-      duplicates++;
-      continue;
-    }
-    if (seen.has(key)) {
-      repeatedInFile++;
-      continue;
-    }
-    seen.add(key);
-    added.push({
-      ...meta(),
-      date: row.date,
-      description: normalizeBankDescription(row.description),
-      amount: row.amount,
-      ...(row.time ? { time: row.time } : {}),
-      categoryIds: [],
-    });
-  }
-  return { added, duplicates, repeatedInFile };
-}
-
 export function bankCategoryTree(categories: BankExpenseCategory[]) {
   const sorted = [...categories].sort((a, b) =>
     a.name.localeCompare(b.name, 'it'),
@@ -215,6 +178,11 @@ export function filterBankExpenses(
   category = 'all',
   uncategorizedOnly = false,
   rules: BankExpenseRule[] = [],
+  /** account: an account id, or 'none' for movements without one. */
+  {
+    account,
+    direction,
+  }: { account?: string; direction?: 'debit' | 'credit' } = {},
 ): BankExpense[] {
   const categoryIds = new Set([
     category,
@@ -227,6 +195,8 @@ export function filterBankExpenses(
     .filter((expense) => {
       if (
         expense.date.slice(0, 4) !== String(year) ||
+        (account && (expense.accountId ?? 'none') !== account) ||
+        (direction && isBankDebit(expense) !== (direction === 'debit')) ||
         (needle &&
           !bankExpenseSearchText(expense, categories, rules).includes(needle))
       )
@@ -239,17 +209,31 @@ export function filterBankExpenses(
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
+/** The year's expenses: included debits only, each with its positive amount.
+ * Credits are kept in the register but never count as expenses. */
+export function includedBankExpenses(
+  expenses: BankExpense[],
+  categories: BankExpenseCategory[],
+  year: number | undefined,
+  rules: BankExpenseRule[] = [],
+): BankExpense[] {
+  return expenses
+    .filter(
+      (expense) =>
+        isBankDebit(expense) &&
+        expense.date.slice(0, 4) === String(year) &&
+        !isBankExpenseExcluded(expense, categories, rules),
+    )
+    .map((expense) => ({ ...expense, amount: bankDebitAmount(expense) }));
+}
+
 export function summarizeBankExpenses(
   expenses: BankExpense[],
   categories: BankExpenseCategory[],
   year: number | undefined,
   rules: BankExpenseRule[] = [],
 ) {
-  const annual = expenses.filter(
-    (expense) =>
-      expense.date.slice(0, 4) === String(year) &&
-      !isBankExpenseExcluded(expense, categories, rules),
-  );
+  const annual = includedBankExpenses(expenses, categories, year, rules);
   const total = annual.reduce((sum, expense) => sum.plus(expense.amount), d(0));
   const percentage = (amount: string) =>
     total.isZero() ? '0.0' : d(amount).div(total).mul(100).toFixed(1);

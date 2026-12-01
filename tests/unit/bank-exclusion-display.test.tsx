@@ -60,7 +60,7 @@ it('mantiene visibili le spese escluse e distingue il flag diretto dall’esclus
       ...meta(),
       date: '2026-10-04',
       description: 'Diretta',
-      amount: '10.00',
+      amount: '-10.00',
       categoryIds: [],
       excludedFromCalculations: true,
     },
@@ -68,7 +68,7 @@ it('mantiene visibili le spese escluse e distingue il flag diretto dall’esclus
       ...meta(),
       date: '2026-10-04',
       description: 'Derivata',
-      amount: '20.00',
+      amount: '-20.00',
       categoryIds: [parent.id],
     },
   ];

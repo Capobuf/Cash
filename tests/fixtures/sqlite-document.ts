@@ -274,7 +274,7 @@ export function comprehensiveDocument(): CashDocument {
       ...meta(),
       date: '2026-10-01',
       description: 'Licenza Software',
-      amount: '12345678901234567890.01',
+      amount: '-12345678901234567890.01',
       categoryIds: [child.id, parent.id],
       excludedFromCalculations: false,
     },
@@ -351,11 +351,20 @@ export function legacyDocument(
   document: CashDocument,
   schemaVersion: number,
 ): Record<string, unknown> {
-  if (schemaVersion >= 12) return { ...document, schemaVersion };
-  const { nextQuoteNumber: _next, ...legacy } = document;
+  if (schemaVersion >= 13) return { ...document, schemaVersion };
+  // Before schema 13 the register held only expenses, as positive amounts.
+  const positive = {
+    ...document,
+    schemaVersion,
+    bankExpenses: document.bankExpenses.map((expense) => ({
+      ...expense,
+      amount: expense.amount.replace(/^-/, ''),
+    })),
+  };
+  if (schemaVersion >= 12) return positive;
+  const { nextQuoteNumber: _next, ...legacy } = positive;
   return {
     ...legacy,
-    schemaVersion,
     quotes: document.quotes.map(({ number: _number, ...quote }) => quote),
   };
 }

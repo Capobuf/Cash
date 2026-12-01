@@ -1,6 +1,6 @@
 import {
   effectiveCategoryIds,
-  isBankExpenseExcluded,
+  includedBankExpenses,
   summarizeBankExpenses,
 } from './bank-expenses';
 import {
@@ -58,16 +58,16 @@ export function calculateFinancialOverview(
   const taxCategoryId = doc.bankExpenseCategories.find(
     (category) => category.systemRole === 'vat_taxes',
   )?.id;
+  // Only included debits pay taxes: a credit in the category is not a payment.
   const paidTaxes = sumMoney(
-    doc.bankExpenses
+    includedBankExpenses(
+      doc.bankExpenses,
+      doc.bankExpenseCategories,
+      year,
+      doc.bankExpenseRules,
+    )
       .filter(
         (expense) =>
-          expense.date.slice(0, 4) === String(year) &&
-          !isBankExpenseExcluded(
-            expense,
-            doc.bankExpenseCategories,
-            doc.bankExpenseRules,
-          ) &&
           taxCategoryId !== undefined &&
           effectiveCategoryIds(expense, doc.bankExpenseRules).includes(
             taxCategoryId,

@@ -1,6 +1,15 @@
 import { DataTable } from '@/components/ui/data-table';
 import { useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Tags,
+  Trash2,
+  WandSparkles,
+  X,
+} from 'lucide-react';
 import {
   automaticCategoryIds,
   bankCategoryLabel,
@@ -8,6 +17,7 @@ import {
   filterBankExpenses,
   isBankExpenseExcluded,
 } from '../../domain/bank-expenses';
+import { bankAccountLabel } from '../../domain/bank-accounts';
 import { deleteBankExpenses } from '../../domain/bank-expense-editing';
 import { d, money } from '../../domain/decimal';
 import {
@@ -35,9 +45,28 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
+import { SelectField } from '@/components/ui/selection-field';
 import { dateIt, eur } from '@/lib/format';
 
 type BankMovementsProps = {
@@ -59,6 +88,11 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [uncategorized, setUncategorized] = useState(false);
+  const [account, setAccount] = useState('all');
+  const [direction, setDirection] = useState<'debit' | 'credit' | 'all'>(
+    'debit',
+  );
+  const [onlyNew, setOnlyNew] = useState<Set<string>>();
   const [editing, setEditing] = useState<BankExpense>();
   const [ruleExpense, setRuleExpense] = useState<BankExpense>();
   const [expenseEditor, setExpenseEditor] = useState<{
@@ -80,7 +114,11 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
         category,
         uncategorized,
         doc.bankExpenseRules,
-      ),
+        {
+          ...(account !== 'all' ? { account } : {}),
+          ...(direction !== 'all' ? { direction } : {}),
+        },
+      ).filter((expense) => !onlyNew || onlyNew.has(expense.id)),
     [
       doc.bankExpenses,
       doc.bankExpenseCategories,
@@ -89,7 +127,13 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
       query,
       category,
       uncategorized,
+      account,
+      direction,
+      onlyNew,
     ],
+  );
+  const accountNames = new Map(
+    doc.bankAccounts.map((entry) => [entry.id, bankAccountLabel(entry)]),
   );
   const summary = appState.bankExpenseImportSummary;
   const selectedSet = new Set(selected);
@@ -106,134 +150,237 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
         appState={appState}
         readOnly={readOnly}
       />
-      <Card>
-        <CardContent className="flex flex-wrap items-end gap-4">
-          <div className="min-w-52 flex-1 space-y-2">
-            <label htmlFor="bank-search" className="text-sm font-medium">
-              Cerca
-            </label>
-            <Input
-              id="bank-search"
-              type="search"
-              placeholder="Cerca movimenti..."
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                clearSelection();
-              }}
-            />
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="bank-filter" className="text-sm font-medium">
-              Filtro categoria
-            </label>
-            <BankCategoryCombobox
-              id="bank-filter"
-              categories={doc.bankExpenseCategories}
-              specialOptions={[
-                { value: 'all', label: 'Tutte' },
-                { value: 'none', label: 'Senza categoria' },
-              ]}
-              value={uncategorized ? 'none' : category}
-              onChange={(value) => {
-                setCategory(value);
-                clearSelection();
-              }}
-              disabled={uncategorized}
-            />
-          </div>
-          <label className="flex h-8 items-center gap-2 text-sm">
-            <Checkbox
-              checked={uncategorized}
-              onCheckedChange={(value) => {
-                setUncategorized(value === true);
-                clearSelection();
-              }}
-            />
-            Solo non categorizzati
-          </label>
-          <Button disabled={readOnly} onClick={() => setExpenseEditor({})}>
-            <Plus />
-            Nuova spesa
-          </Button>
-        </CardContent>
-      </Card>
       {notice ? (
         <Alert role="status">
           <AlertDescription>{notice}</AlertDescription>
         </Alert>
       ) : null}
-      {summary ? (
+      {summary?.status === 'cancelled' ? (
         <Alert role="status">
           <AlertTitle>
-            Importazione completata · {summary.accountName}
+            Importazione annullata · {summary.accountName}
           </AlertTitle>
           <AlertDescription>
-            {summary.imported} movimenti importati · {summary.duplicates}{' '}
-            duplicati già presenti · {summary.ignoredIncome} entrate ignorate.
-            {summary.skippedPending ? (
+            Nessun movimento importato, periodi importati invariati.
+          </AlertDescription>
+        </Alert>
+      ) : summary ? (
+        <Alert
+          role="status"
+          variant={summary.status === 'saved' ? 'default' : 'destructive'}
+        >
+          <AlertTitle>
+            {summary.status === 'saved'
+              ? 'Importazione completata'
+              : 'Importazione non salvata'}{' '}
+            · {summary.accountName}
+          </AlertTitle>
+          <AlertDescription>
+            {summary.status === 'unsaved' ? (
               <span className="block">
-                {summary.skippedPending} movimenti in attesa non importati:
-                entreranno con un import successivo, quando la banca li avrà
-                contabilizzati.
+                I movimenti e il periodo sono tra le modifiche non salvate:
+                risolvi l’errore di salvataggio prima di chiudere l’archivio.
               </span>
             ) : null}
-            {summary.repeatedInFile ? (
+            {summary.added} movimenti importati · {summary.present} già presenti
+            {summary.linked
+              ? ` · ${summary.linked} associati a movimenti già registrati`
+              : ''}
+            .
+            {summary.unresolved ? (
               <span className="block">
-                {summary.repeatedInFile} righe identiche nel file (stessa data,
-                descrizione e importo) sono state unite: se erano spese
-                distinte, aggiungile a mano.
+                {summary.unresolved} righe da verificare non importate: le
+                ritroverai al prossimo import dello stesso periodo.
               </span>
             ) : null}
+            {Object.keys(summary.skipped).length ? (
+              <span className="block">
+                Non definitivi, non importati:{' '}
+                {Object.entries(summary.skipped)
+                  .map(([state, count]) => `${count} ${state}`)
+                  .join(', ')}
+                .
+              </span>
+            ) : null}
+            <span className="block">
+              {summary.covered
+                ? `Periodo segnato come importato: ${dateIt(summary.covered.from)} – ${dateIt(summary.covered.to)}.`
+                : 'Nessun periodo segnato come importato.'}
+            </span>
             <span className="block">
               Il file viene importato per tutti gli anni. Qui sono visibili i
               movimenti del {year ?? 'periodo selezionato'}.
             </span>
+            {summary.addedIds.length ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={() => {
+                  setOnlyNew(new Set(summary.addedIds));
+                  setDirection('all');
+                  clearSelection();
+                }}
+              >
+                Mostra solo i nuovi movimenti
+              </Button>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : null}
       <Card>
-        <CardContent>
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-semibold">
-              Movimenti · {year ?? 'nessun anno disponibile'}
-            </h2>
-            <Badge variant="secondary">{rows.length} movimenti</Badge>
-          </div>
-          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
-            <span role="status" className="text-sm">
-              {selectedRows.length} spese selezionate · {eur(selectedTotal)}
+        <CardHeader>
+          <CardTitle>Movimenti · {year ?? 'nessun anno disponibile'}</CardTitle>
+          <CardDescription>
+            {rows.length} movimenti
+            {onlyNew ? ' · solo i nuovi dell’ultimo import' : ''}
+          </CardDescription>
+          <CardAction>
+            <Button disabled={readOnly} onClick={() => setExpenseEditor({})}>
+              <Plus />
+              Nuova spesa
+            </Button>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="min-w-52 flex-1 sm:max-w-sm">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                placeholder="Cerca movimenti..."
+                aria-label="Cerca movimenti"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  clearSelection();
+                }}
+              />
+            </InputGroup>
+            <label htmlFor="bank-filter" className="sr-only">
+              Filtro categoria
+            </label>
+            <div className="w-64">
+              <BankCategoryCombobox
+                id="bank-filter"
+                categories={doc.bankExpenseCategories}
+                specialOptions={[
+                  { value: 'all', label: 'Tutte le categorie' },
+                  { value: 'none', label: 'Senza categoria' },
+                ]}
+                value={uncategorized ? 'none' : category}
+                onChange={(value) => {
+                  setCategory(value);
+                  clearSelection();
+                }}
+                disabled={uncategorized}
+              />
+            </div>
+            <label className="flex h-8 items-center gap-2 rounded-lg border px-2.5 text-sm">
+              <Checkbox
+                checked={uncategorized}
+                onCheckedChange={(value) => {
+                  setUncategorized(value === true);
+                  clearSelection();
+                }}
+              />
+              Solo non categorizzati
+            </label>
+            <span id="bank-account-filter" className="sr-only">
+              Conto
             </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={readOnly || !selectedRows.length}
-              onClick={() => setBulkCategories(selectedIds)}
-            >
-              Modifica categorie selezionate
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={readOnly || !selectedRows.length}
-              onClick={() => setDeleting(selectedRows)}
-            >
-              <Trash2 />
-              Elimina selezionate
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!selectedRows.length}
-              onClick={clearSelection}
-            >
-              Deseleziona
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              Seleziona tutte le spese visibili con la casella
-              nell’intestazione. Cambiando filtri o anno la selezione si azzera.
+            <SelectField
+              aria-labelledby="bank-account-filter"
+              className="w-40"
+              value={account}
+              onValueChange={(value) => {
+                setAccount(value);
+                clearSelection();
+              }}
+              options={[
+                { value: 'all', label: 'Tutti i conti' },
+                ...doc.bankAccounts.map((entry) => ({
+                  value: entry.id,
+                  label: bankAccountLabel(entry),
+                })),
+                ...(doc.bankExpenses.some((expense) => !expense.accountId)
+                  ? [{ value: 'none', label: 'Senza conto' }]
+                  : []),
+              ]}
+            />
+            <span id="bank-direction-filter" className="sr-only">
+              Tipo
             </span>
+            <SelectField
+              aria-labelledby="bank-direction-filter"
+              className="w-32"
+              value={direction}
+              onValueChange={(value) => {
+                setDirection(value as typeof direction);
+                clearSelection();
+              }}
+              options={[
+                { value: 'debit', label: 'Uscite' },
+                { value: 'credit', label: 'Entrate' },
+                { value: 'all', label: 'Tutti' },
+              ]}
+            />
+            {onlyNew ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setOnlyNew(undefined);
+                  clearSelection();
+                }}
+              >
+                Mostra tutti
+                <X />
+              </Button>
+            ) : null}
           </div>
+          {selectedRows.length ? (
+            <div className="sticky top-18 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-card/95 p-2 pl-3 shadow-sm backdrop-blur">
+              <span
+                role="status"
+                className="mr-auto text-sm font-medium tabular-nums"
+              >
+                {selectedRows.length}{' '}
+                {selectedRows.length === 1
+                  ? 'spesa selezionata'
+                  : 'spese selezionate'}{' '}
+                · {eur(selectedTotal)}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={readOnly}
+                onClick={() => setBulkCategories(selectedIds)}
+              >
+                <Tags />
+                Modifica categorie
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={readOnly}
+                onClick={() => setDeleting(selectedRows)}
+              >
+                <Trash2 />
+                Elimina
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Deseleziona tutto"
+                onClick={clearSelection}
+              >
+                <X />
+              </Button>
+            </div>
+          ) : null}
           <DataTable
             preferencesKey="bank-movements"
             data={rows.map((expense) => {
@@ -255,7 +402,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 ? 'Nessun movimento corrisponde all’anno e ai filtri selezionati.'
                 : 'Crea una spesa oppure importa un file XLSX o CSV della banca per iniziare.'
             }
-            longTableThreshold={Infinity}
+            searchable={false}
             isRowSelected={(expense) => selectedSet.has(expense.id)}
             columns={[
               {
@@ -319,13 +466,30 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 header: 'Descrizione',
                 value: (expense) => expense.description,
                 className: 'min-w-56 max-w-xl whitespace-normal break-words',
-                cell: (expense) => expense.description,
+                cell: (expense) => (
+                  <span className="line-clamp-2" title={expense.description}>
+                    {expense.description}
+                  </span>
+                ),
+              },
+              {
+                id: 'account',
+                header: 'Conto',
+                value: (expense) =>
+                  (expense.accountId && accountNames.get(expense.accountId)) ??
+                  '',
+                className: 'whitespace-nowrap',
+                cell: (expense) =>
+                  (expense.accountId &&
+                    accountNames.get(expense.accountId)) ?? (
+                    <span className="text-muted-foreground">Senza conto</span>
+                  ),
               },
               {
                 id: 'amount',
                 header: 'Importo',
                 value: (expense) => Number(expense.amount),
-                headClassName: 'text-right',
+                headClassName: 'min-w-28 text-right',
                 className: 'text-right tabular-nums',
                 cell: (expense) => eur(expense.amount),
               },
@@ -340,8 +504,8 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                     .join(', '),
                 className: 'min-w-56 whitespace-normal',
                 cell: (expense) => (
-                  <>
-                    <div className="flex flex-wrap gap-1">
+                  <div className="flex items-start gap-1">
+                    <div className="flex flex-1 flex-wrap gap-1">
                       {expense.effective.map((id) => (
                         <Badge
                           key={id}
@@ -350,7 +514,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                               ? 'secondary'
                               : 'outline'
                           }
-                          className="whitespace-normal"
+                          className="h-auto min-h-5 whitespace-normal"
                         >
                           {bankCategoryLabel(doc.bankExpenseCategories, id)}
                           <span className="text-muted-foreground">
@@ -363,21 +527,25 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                         </Badge>
                       ))}
                       {!expense.effective.length ? (
-                        <span className="text-sm text-muted-foreground">
+                        <Badge
+                          variant="outline"
+                          className="border-dashed text-muted-foreground"
+                        >
                           Senza categoria
-                        </span>
+                        </Badge>
                       ) : null}
                     </div>
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="icon-xs"
                       disabled={readOnly}
                       aria-label={`Modifica categorie per ${expense.description} del ${dateIt(expense.date)}`}
+                      title="Modifica categorie"
                       onClick={() => setEditing(expense)}
                     >
-                      Modifica categorie
+                      <Pencil />
                     </Button>
-                  </>
+                  </div>
                 ),
               },
               {
@@ -387,9 +555,9 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                   expense.excluded
                     ? 'Esclusa dai conteggi'
                     : 'Inclusa nei conteggi',
-                className: 'min-w-44 whitespace-normal',
+                className: 'min-w-36 whitespace-normal',
                 cell: (expense) => (
-                  <div className="space-y-2">
+                  <div className="space-y-1">
                     <label className="flex items-center gap-2 text-sm">
                       <Checkbox
                         aria-label={`Ignora nei conteggi ${expense.description} del ${dateIt(expense.date)}`}
@@ -406,13 +574,12 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                           });
                         }}
                       />
-                      Ignora nei conteggi
+                      {expense.excluded ? (
+                        <Badge variant="secondary">Esclusa dai conteggi</Badge>
+                      ) : (
+                        <span className="text-muted-foreground">Inclusa</span>
+                      )}
                     </label>
-                    <Badge variant={expense.excluded ? 'secondary' : 'outline'}>
-                      {expense.excluded
-                        ? 'Esclusa dai conteggi'
-                        : 'Inclusa nei conteggi'}
-                    </Badge>
                     {expense.excluded && !expense.excludedFromCalculations ? (
                       <p className="text-xs text-muted-foreground">
                         Esclusione derivata dalla categoria.
@@ -427,37 +594,46 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 value: () => undefined,
                 sortable: false,
                 configurable: false,
+                className: 'w-10',
                 cell: (expense) => (
-                  <div className="flex flex-wrap gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={readOnly}
-                      aria-label={`Modifica spesa ${expense.description} del ${dateIt(expense.date)}`}
-                      onClick={() => setExpenseEditor({ expense })}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={readOnly}
+                          aria-label={`Azioni per ${expense.description} del ${dateIt(expense.date)}`}
+                        />
+                      }
                     >
-                      <Pencil />
-                      Modifica
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={readOnly}
-                      aria-label={`Elimina spesa ${expense.description} del ${dateIt(expense.date)}`}
-                      onClick={() => setDeleting([expense])}
-                    >
-                      <Trash2 />
-                      Elimina
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={readOnly}
-                      onClick={() => setRuleExpense(expense)}
-                    >
-                      Crea regola
-                    </Button>
-                  </div>
+                      <MoreHorizontal />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        onClick={() => setExpenseEditor({ expense })}
+                      >
+                        <Pencil />
+                        Modifica spesa
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setEditing(expense)}>
+                        <Tags />
+                        Modifica categorie
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setRuleExpense(expense)}>
+                        <WandSparkles />
+                        Crea regola
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => setDeleting([expense])}
+                      >
+                        <Trash2 />
+                        Elimina
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 ),
               },
             ]}

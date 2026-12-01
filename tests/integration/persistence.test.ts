@@ -166,7 +166,9 @@ describe('importazione JSON read-only', () => {
             'SELECT amount, typeof(amount) AS storage FROM bank_expenses ORDER BY position',
           )
           .all(),
-      ).toMatchObject([{ amount: '12345678901234567890.01', storage: 'text' }]);
+      ).toMatchObject([
+        { amount: '-12345678901234567890.01', storage: 'text' },
+      ]);
       expect(
         db.prepare('SELECT count(*) AS n FROM fic_issued_payments').get()!.n,
       ).toBe(3);
@@ -600,13 +602,13 @@ describe('riconoscimento e versioni SQL', () => {
     closeArchive(path);
     const safety = await runSchemaMigrations(
       path,
-      [{ version: 6, sql: 'CREATE INDEX test_migration ON quotes(position)' }],
-      6,
+      [{ version: 8, sql: 'CREATE INDEX test_migration ON quotes(position)' }],
+      8,
     );
     expect(safety).toBeDefined();
     const db = new DatabaseSync(path);
     try {
-      expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(6);
+      expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
       expect(
         db
           .prepare("SELECT name FROM sqlite_master WHERE name='test_migration'")
@@ -620,18 +622,18 @@ describe('riconoscimento e versioni SQL', () => {
         path,
         [
           {
-            version: 7,
+            version: 9,
             sql: 'ALTER TABLE quotes ADD COLUMN migration_test TEXT; SELECT * FROM no_such_table',
           },
         ],
-        7,
+        9,
       ),
     ).rejects.toThrow('backup:');
     const rolledBack = new DatabaseSync(path);
     try {
       expect(
         rolledBack.prepare('PRAGMA user_version').get()!.user_version,
-      ).toBe(6);
+      ).toBe(8);
       expect(
         rolledBack
           .prepare('PRAGMA table_info(quotes)')
