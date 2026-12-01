@@ -1291,6 +1291,7 @@ export async function runUiChecks() {
     };
     doc.bankExpenses.push(refund);
     appState.bankExpenseImporting = true;
+    // Import outcomes are toasts raised by the state, never a box in the page.
     appState.bankExpenseImportSummary = {
       status: 'saved',
       accountName: 'Fineco',
@@ -1308,14 +1309,12 @@ export async function runUiChecks() {
     check(
       document.querySelector('[data-slot=spinner]') &&
         document.body.innerText.includes('Importazione in corso') &&
-        document.body.innerText.includes('Importazione completata') &&
-        document.body.innerText.includes('1 movimenti importati') &&
-        document.body.innerText.includes('3 Autorizzato') &&
-        document.body.innerText.includes('Nessun periodo segnato') &&
+        !document.body.innerText.includes('Importazione completata') &&
+        !document.body.innerText.includes('Mostra solo i nuovi movimenti') &&
         tableText().includes('Adobe') &&
         !tableText().includes('Rimborso cliente') &&
         document.body.innerText.includes('Importa dai conti'),
-      'Import feedback hid bank rows, original summary or showed credits by default',
+      'Import feedback hid bank rows, showed an outcome box in the page or showed credits by default',
     );
     await choose('[aria-labelledby="bank-direction-filter"]', 'Entrate');
     check(
@@ -1331,27 +1330,7 @@ export async function runUiChecks() {
     );
     await choose('[aria-labelledby="bank-account-filter"]', 'Tutti i conti');
     await choose('[aria-labelledby="bank-direction-filter"]', 'Uscite');
-    await click(button('Mostra solo i nuovi movimenti'));
-    check(
-      tableText().includes('Rimborso cliente') &&
-        !tableText().includes('Adobe'),
-      'Only-new filter did not show just the imported movements',
-    );
-    await click(button('Mostra tutti'));
-    check(tableText().includes('Adobe'), 'Only-new filter not removable');
     doc.bankExpenses = doc.bankExpenses.filter((row) => row !== refund);
-    appState.bankExpenseImportSummary = {
-      status: 'cancelled',
-      accountName: 'Fineco',
-    };
-    await render(
-      <BankMovementsView doc={doc} appState={appState} year={2026} />,
-    );
-    check(
-      document.body.innerText.includes('Importazione annullata') &&
-        !document.body.innerText.includes('Importazione completata'),
-      'Cancelled import shown as completed',
-    );
     await render(<BankAccountsSettings doc={doc} appState={appState} />);
     check(
       document.body.innerText.includes('Conti bancari') &&

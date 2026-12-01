@@ -10,6 +10,7 @@ import {
 } from '../../src/domain/model';
 import type { ArchiveSession } from '../../src/shared/archive';
 import { AppState } from '../../src/renderer/state';
+import { toast } from '../../src/renderer/components/ui/toast';
 import {
   changeBankManualCategories,
   deleteBankExpenses,
@@ -94,6 +95,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('autosalva operazioni di massa in un solo passaggio e respinge mutazioni invalide o in sola lettura', async () => {
@@ -151,6 +153,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
   it('la lettura del file prepara il riepilogo senza mutare; la conferma applica movimenti e copertura in una sola mutazione', async () => {
     const { state, save, importFile } = setup();
     const mutate = vi.spyOn(state, 'mutate');
+    const add = vi.spyOn(toast, 'add');
     await state.importBankExpenses(account.id);
     expect(importFile).toHaveBeenCalledWith('Fineco');
     expect(mutate).not.toHaveBeenCalled();
@@ -168,6 +171,11 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
       unresolved: 0,
       skipped: { Autorizzato: 2 },
       covered: period,
+    });
+    expect(add).toHaveBeenCalledExactlyOnceWith({
+      type: 'success',
+      title: 'Importazione completata · Fineco',
+      description: '1 movimenti importati · 0 già presenti · 2 non definitivi.',
     });
     await vi.runAllTimersAsync();
     expect(save).toHaveBeenCalledTimes(1);
@@ -202,8 +210,14 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
   it('annullare il riepilogo non cambia nulla', async () => {
     const { state, save } = setup();
     const before = structuredClone(state.document);
+    const add = vi.spyOn(toast, 'add');
     await state.importBankExpenses(account.id);
     state.cancelBankImport();
+    expect(add).toHaveBeenCalledExactlyOnceWith({
+      type: 'info',
+      title: 'Importazione annullata · Fineco',
+      description: 'Nessun movimento importato.',
+    });
     expect(state.bankExpenseImportSummary).toEqual({
       status: 'cancelled',
       accountName: 'Fineco',
@@ -316,10 +330,17 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     save.mockResolvedValueOnce(
       err({ code: 'IO', source: 'archive', message: 'Disco pieno' }),
     );
+    const add = vi.spyOn(toast, 'add');
     await state.importBankExpenses(account.id);
     // No success is reported for an import that never reached the disk.
     expect(await state.confirmBankImport([], period)).toBe(false);
     expect(state.bankExpenseImportSummary?.status).toBe('unsaved');
+    expect(add).toHaveBeenCalledExactlyOnceWith({
+      type: 'error',
+      title: 'Importazione non salvata · Fineco',
+      description:
+        '1 movimenti importati · 0 già presenti · 2 non definitivi. Risolvi l’errore di salvataggio prima di chiudere l’archivio.',
+    });
     await vi.runAllTimersAsync();
     expect(state.status).toBe('Errore di salvataggio');
     expect(state.document!.bankExpenses).toHaveLength(1);
@@ -347,9 +368,11 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     const confirming = state.confirmBankImport([], period);
     await vi.waitFor(() => expect(save).toHaveBeenCalled());
     state.acceptNativeSession(session(withAccount(), 'C:\\altro.sqlite'));
+    const add = vi.spyOn(toast, 'add');
     finish();
     expect(await confirming).toBe(false);
     expect(state.bankExpenseImportSummary).toBeNull();
+    expect(add).not.toHaveBeenCalled();
   });
 
   it('non importa in sola lettura, durante un conflitto o da un conto senza banca', async () => {
