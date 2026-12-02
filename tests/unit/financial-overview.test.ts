@@ -14,6 +14,7 @@ import {
   calculateFinancialOverview,
   calculateFiscalReserve,
   inMonthRange,
+  outflowsByCategory,
   periodTotals,
 } from '../../src/domain/financial-overview';
 import { d, money, sumMoney } from '../../src/domain/decimal';
@@ -666,6 +667,38 @@ describe('panoramica finanziaria unificata', () => {
       ),
     ).toBe(false);
     expectConservativeFlow(flow);
+  });
+
+  it('riepilogo spese: ranking categorie con figli, ogni movimento una volta per categoria', () => {
+    const doc = fixture();
+    const tax = doc.bankExpenseCategories[0]!.id;
+    doc.bankExpenseCategories.push(
+      { ...meta(), id: 'software', name: 'Software' },
+      { ...meta(), id: 'suite', name: 'Suite', parentId: 'software' },
+    );
+    const spend = (amount: string, categoryIds: string[]) => ({
+      ...meta(),
+      amount: `-${amount}`,
+      date: '2026-03-01',
+      description: 'Movimento',
+      categoryIds,
+    });
+    doc.bankExpenses.push(
+      spend('300.00', [tax, 'software']),
+      spend('20.00', ['suite']),
+      spend('5.00', ['software', 'suite']),
+    );
+    const o = overview(doc);
+    expect(
+      outflowsByCategory(o.bankSummary.categories, o.outflows).map((row) => [
+        row.key,
+        row.amount,
+      ]),
+    ).toEqual([
+      ['uncategorized', '10000.00'],
+      ['software', '325.00'],
+      [tax, '300.00'],
+    ]);
   });
 
   it('distingue snapshot assente, raccolte vuote e incassato zero', () => {

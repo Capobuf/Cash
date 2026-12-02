@@ -3,12 +3,18 @@ import { Area, AreaChart } from 'recharts';
 import { ChartContainer } from '@/components/ui/chart';
 
 /** Decorative trend line with a gradient fill; the exact figures stay in the text next to it. */
-export function Sparkline({ values }: { values: number[] }) {
+export function Sparkline({
+  values,
+  color = 'var(--primary)',
+}: {
+  values: number[];
+  color?: string;
+}) {
   const gradientId = `sparkline-${useId().replace(/:/g, '')}`;
   return (
     <ChartContainer
       aria-hidden="true"
-      config={{ value: { color: 'var(--primary)' } }}
+      config={{ value: { color } }}
       className="aspect-auto h-12 w-full"
       initialDimension={{ width: 240, height: 48 }}
     >

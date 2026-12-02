@@ -40,7 +40,8 @@ export const monthNames = [
   'Dicembre',
 ];
 
-type OutflowKind = 'all' | 'tax' | 'other';
+/** 'other' = every outflow but taxes. */
+export type OutflowKind = 'all' | 'tax' | 'other' | 'uncategorized';
 export interface DetailTarget {
   tab:
     'composition' | 'documents' | 'outflows' | 'fiscal' | 'monthly' | 'clients';
@@ -49,28 +50,45 @@ export interface DetailTarget {
   outflows?: OutflowKind;
   /** Account label to preselect in the outflows table. */
   account?: string;
+  /** Top-level category id to preselect in the outflows table. */
+  category?: string;
 }
 
 const amount = (value?: string) =>
   value === undefined ? 'Non disponibile' : eur(value);
 const percentage = (value: string) => `${formatNumber(value, 2)}%`;
 
-function OutflowsTable({
+export function OutflowsTable({
   rows,
+  categories = [],
   initialKind = 'all',
   initialAccount = 'all',
+  initialCategory = 'all',
 }: {
   rows: FinancialOverview['outflows'];
+  categories?: FinancialOverview['bankSummary']['categories'];
   initialKind?: OutflowKind;
   initialAccount?: string;
+  initialCategory?: string;
 }) {
   const [kind, setKind] = useState<OutflowKind>(initialKind);
   const [account, setAccount] = useState(initialAccount);
+  const [category, setCategory] = useState(initialCategory);
   const accounts = [...new Set(rows.map((row) => row.account))].sort();
+  // A parent includes its subcategories, as in the category totals.
+  const parent = categories.find((item) => item.id === category);
+  const categoryIds = new Set([
+    category,
+    ...(parent?.children.map((child) => child.id) ?? []),
+  ]);
   const data = rows.filter(
     (row) =>
-      (kind === 'all' || (kind === 'tax') === row.isTax) &&
-      (account === 'all' || row.account === account),
+      (kind === 'all' ||
+        (kind === 'uncategorized'
+          ? !row.categoryIds.length
+          : (kind === 'tax') === row.isTax)) &&
+      (account === 'all' || row.account === account) &&
+      (category === 'all' || row.categoryIds.some((id) => categoryIds.has(id))),
   );
   return (
     <div className="space-y-3">
@@ -85,6 +103,7 @@ function OutflowsTable({
             { value: 'all', label: 'Tutte le uscite' },
             { value: 'tax', label: 'Solo imposte versate' },
             { value: 'other', label: 'Escluse le imposte' },
+            { value: 'uncategorized', label: 'Senza categoria' },
           ]}
         />
         <SelectField
@@ -98,6 +117,25 @@ function OutflowsTable({
             ...accounts.map((name) => ({ value: name, label: name })),
           ]}
         />
+        {categories.length ? (
+          <SelectField
+            aria-label="Categoria"
+            size="sm"
+            className="w-60"
+            value={category}
+            onValueChange={setCategory}
+            options={[
+              { value: 'all', label: 'Tutte le categorie' },
+              ...categories.flatMap((item) => [
+                { value: item.id, label: item.name },
+                ...item.children.map((child) => ({
+                  value: child.id,
+                  label: `${item.name} → ${child.name}`,
+                })),
+              ]),
+            ]}
+          />
+        ) : null}
       </div>
       <DataTable
         preferencesKey="financial-outflows"
@@ -486,10 +524,12 @@ export function FinancialDetails({
           </CardHeader>
           <CardContent>
             <OutflowsTable
-              key={`${target.outflows}:${target.account}`}
+              key={`${target.outflows}:${target.account}:${target.category}`}
               rows={outflows}
+              categories={o.bankSummary.categories}
               initialKind={target.outflows}
               initialAccount={target.account}
+              initialCategory={target.category}
             />
           </CardContent>
         </Card>

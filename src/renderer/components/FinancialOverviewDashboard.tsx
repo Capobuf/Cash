@@ -26,11 +26,12 @@ import {
 import {
   buildFinancialOverviewFlow,
   inMonthRange,
+  outflowsByCategory,
   periodTotals,
   type FinancialOverview,
   type MonthRange,
 } from '../../domain/financial-overview';
-import { PeriodTimeline } from '@/components/PeriodTimeline';
+import { clickMonth, PeriodTimeline } from '@/components/PeriodTimeline';
 import { useHistoryState } from '@/hooks/use-history-state';
 import type { FicFinancialSnapshot } from '../../domain/model';
 import { d, money, sumMoney } from '../../domain/decimal';
@@ -404,18 +405,7 @@ function MonthlyChart({
             onClick={(state, event) => {
               const month = Number(state?.activeTooltipIndex) + 1;
               if (!Number.isInteger(month) || month < 1 || month > 12) return;
-              // Same rules as the timeline: Shift+click extends, clicking the only month clears.
-              if (event?.shiftKey && range)
-                onSelect({
-                  from: Math.min(range.from, month),
-                  to: Math.max(range.to, month),
-                });
-              else
-                onSelect(
-                  range?.from === month && range.to === month
-                    ? undefined
-                    : { from: month, to: month },
-                );
+              onSelect(clickMonth(range, month, Boolean(event?.shiftKey)));
             }}
           >
             <CartesianGrid vertical={false} />
@@ -769,39 +759,10 @@ export function FinancialOverviewDashboard({
     'financialDetail',
     undefined,
   );
-  // Category totals from the period's outflows: a parent counts each movement once, children included.
-  const periodOutflows = overview.outflows.filter((row) =>
-    inMonthRange(row.date, range),
-  );
-  const categories = [
-    ...overview.bankSummary.categories.map((category) => {
-      const ids = new Set([
-        category.id,
-        ...category.children.map((child) => child.id),
-      ]);
-      return {
-        key: category.id,
-        name: category.name,
-        amount: sumMoney(
-          periodOutflows
-            .filter((row) => row.categoryIds.some((id) => ids.has(id)))
-            .map((row) => row.amount),
-        ),
-      };
-    }),
-    {
-      key: 'uncategorized',
-      name: 'Senza categoria',
-      amount: sumMoney(
-        periodOutflows
-          .filter((row) => !row.categoryIds.length)
-          .map((row) => row.amount),
-      ),
-    },
-  ]
-    .filter((row) => d(row.amount).gt(0))
-    .sort((a, b) => d(b.amount).cmp(a.amount))
-    .slice(0, 10);
+  const categories = outflowsByCategory(
+    overview.bankSummary.categories,
+    overview.outflows.filter((row) => inMonthRange(row.date, range)),
+  ).slice(0, 10);
   return (
     <div className="min-w-0 space-y-4">
       {/* Company left, timeline centred over the KPIs, sync right. */}

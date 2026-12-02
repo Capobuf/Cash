@@ -3,6 +3,18 @@ import { cn } from 'cn';
 import type { MonthRange } from '../../domain/financial-overview';
 import { monthNames } from '@/components/FinancialDetails';
 
+/** Chart click on a month, with the timeline's rules: Shift extends, clicking the only month clears. */
+export const clickMonth = (
+  range: MonthRange | undefined,
+  month: number,
+  extend: boolean,
+): MonthRange | undefined =>
+  extend && range
+    ? { from: Math.min(range.from, month), to: Math.max(range.to, month) }
+    : range?.from === month && range.to === month
+      ? undefined
+      : { from: month, to: month };
+
 /** Twelve-month timeline: click a month, drag or Shift+click to select a range; the year chip clears it. */
 export function PeriodTimeline({
   year,

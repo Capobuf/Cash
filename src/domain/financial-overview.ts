@@ -75,6 +75,7 @@ export function calculateFinancialOverview(
       date: expense.date,
       description: expense.description,
       amount: expense.amount,
+      accountId: expense.accountId,
       categoryIds,
       account: expense.accountId
         ? (accounts.get(expense.accountId) ?? 'Conto non più presente')
@@ -216,6 +217,42 @@ export function periodTotals(overview: FinancialOverview, range?: MonthRange) {
           ? marginAfterOutflows
           : money(d(marginAfterOutflows).minus(taxesToPay)),
   };
+}
+
+type Outflow = FinancialOverview['outflows'][number];
+
+/** Top-level category totals, largest first: a parent counts each movement once, children
+ * included. A movement with several categories counts in each, so totals are not summable. */
+export function outflowsByCategory(
+  categories: FinancialOverview['bankSummary']['categories'],
+  rows: Outflow[],
+) {
+  return [
+    ...categories.map((category) => {
+      const ids = new Set([
+        category.id,
+        ...category.children.map((child) => child.id),
+      ]);
+      return {
+        key: category.id,
+        name: category.name,
+        amount: sumMoney(
+          rows
+            .filter((row) => row.categoryIds.some((id) => ids.has(id)))
+            .map((row) => row.amount),
+        ),
+      };
+    }),
+    {
+      key: 'uncategorized',
+      name: 'Senza categoria',
+      amount: sumMoney(
+        rows.filter((row) => !row.categoryIds.length).map((row) => row.amount),
+      ),
+    },
+  ]
+    .filter((row) => d(row.amount).gt(0))
+    .sort((a, b) => d(b.amount).cmp(a.amount));
 }
 
 export interface OverviewFlow {

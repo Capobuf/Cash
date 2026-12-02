@@ -100,7 +100,7 @@ const titles: Record<View, string> = {
   quotes: 'Preventivi',
   clients: 'Clienti',
   'financial-analysis': 'Panoramica Finanziaria',
-  'bank-summary': 'Riepilogo spese',
+  'bank-summary': 'Riepilogo Spese',
   'bank-movements': 'Movimenti',
   'bank-categories': 'Categorie di spesa',
   catalog: 'Catalogo',
