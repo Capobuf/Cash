@@ -301,6 +301,63 @@
     animation: dashboard-glow 32s ease-in-out infinite alternate;
   }
 
+  .cash-brand {
+    view-transition-name: cash-logo;
+  }
+
+  /* A view-transition name must be unique: the intro logo owns it while shown. */
+  :root:has(.cash-intro) .cash-brand {
+    view-transition-name: none;
+  }
+
+  .cash-intro {
+    position: fixed;
+    z-index: 100;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: var(--background);
+  }
+
+  .cash-intro::before {
+    content: '';
+    position: absolute;
+    inset: -25%;
+    background: radial-gradient(
+      circle at 50% 50%,
+      color-mix(in oklab, var(--accent) 30%, transparent),
+      transparent 55%
+    );
+    animation:
+      intro-fade 450ms ease-out both,
+      intro-drift 2.4s ease-in-out infinite alternate;
+  }
+
+  .cash-intro::after {
+    content: '';
+    position: absolute;
+    width: 22rem;
+    height: 22rem;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      color-mix(in oklab, var(--primary) 22%, transparent),
+      transparent 65%
+    );
+    filter: blur(24px);
+    animation: intro-fade 450ms ease-out both;
+  }
+
+  .cash-intro-logo {
+    position: relative;
+    z-index: 1;
+    width: 9rem;
+    height: 9rem;
+    view-transition-name: cash-logo;
+    animation: intro-logo 450ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
   .dashboard-enter {
     animation: dashboard-enter 600ms ease-out both;
   }
@@ -402,6 +459,38 @@
   }
 }
 
+::view-transition-group(cash-logo) {
+  animation-duration: 600ms;
+  animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 500ms;
+}
+
+@keyframes intro-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes intro-logo {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes intro-drift {
+  from {
+    transform: translate3d(-3%, -2%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(3%, 2%, 0) scale(1.06);
+  }
+}
+
 @keyframes dashboard-glow {
   from {
     transform: translate3d(-1%, -1%, 0);
@@ -412,6 +501,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cash-intro::before,
+  .cash-intro::after,
+  .cash-intro-logo,
+  ::view-transition-group(cash-logo) {
+    animation: none;
+  }
+
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 150ms;
+  }
+
   .dashboard-enter,
   .dashboard-hero::before,
   .section-enter,

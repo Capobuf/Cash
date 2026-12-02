@@ -15,7 +15,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { UpdateNotice, UpdatesPanel } from '@/components/UpdatesPanel';
 import type { AppState } from '../state';
@@ -123,7 +124,7 @@ const sections: Record<View, string> = {
 
 function BrandLogo({ className }: { className: string }) {
   return (
-    <span className={className} role="img" aria-label="Cash">
+    <span className={`cash-brand ${className}`} role="img" aria-label="Cash">
       <img
         src="assets/logo-light.svg"
         alt=""
@@ -135,6 +136,27 @@ function BrandLogo({ className }: { className: string }) {
         className="hidden size-full dark:block"
       />
     </span>
+  );
+}
+
+// Launch overlay: its logo morphs into the BrandLogo now on screen via a view transition.
+export function LaunchIntro({ ready }: { ready: boolean }) {
+  const [shown, setShown] = useState(true);
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer = setTimeout(() => setEntered(true), reduced ? 0 : 900);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!shown || !ready || !entered) return;
+    document.startViewTransition(() => flushSync(() => setShown(false)));
+  }, [shown, ready, entered]);
+  if (!shown) return null;
+  return (
+    <div className="cash-intro" aria-hidden="true">
+      <img src="assets/logo-dark.svg" alt="" className="cash-intro-logo" />
+    </div>
   );
 }
 
@@ -322,7 +344,7 @@ export function AppShell({
         className="cash-sidebar sticky top-0 h-svh shrink-0 self-start"
       >
         <SidebarHeader className="gap-4 p-4">
-          <div className="flex items-center">
+          <div className="flex items-center justify-center">
             <BrandLogo className="size-14 shrink-0" />
           </div>
           <div className="space-y-2">

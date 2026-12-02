@@ -12,6 +12,7 @@ import {
   AppShell,
   ArchiveLoading,
   DeleteDialog,
+  LaunchIntro,
   Onboarding,
 } from '@/components/Layout';
 import {
@@ -142,6 +143,7 @@ function AppContent() {
 
   return (
     <>
+      <LaunchIntro ready={!initializing} />
       {initializing && !appState.document ? (
         <ArchiveLoading appState={appState} />
       ) : appState.document ? (

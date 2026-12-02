@@ -1142,7 +1142,8 @@ async function createWindow(): Promise<void> {
     minWidth: 1024,
     minHeight: 700,
     show: false,
-    backgroundColor: '#f5f2ea',
+    // Matches the dark --background so no light flash precedes the launch intro.
+    backgroundColor: '#050505',
     icon: join(__dirname, '../renderer/assets/app-icon.ico'),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
