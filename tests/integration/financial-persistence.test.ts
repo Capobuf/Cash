@@ -18,9 +18,10 @@ import {
   importJsonArchive,
   closeAllArchives,
   openArchive,
-  restoreBackup,
+  restoreArchiveCopy,
   saveArchive,
 } from '../../src/native/persistence';
+import { listLocalCopies } from '../../src/native/safety-copies';
 import { previewMigration } from '../../src/native/legacy-import';
 
 const snapshot: FicFinancialSnapshot = {
@@ -182,7 +183,8 @@ describe('archivio finanziario corrente', () => {
     if (!removed.ok) throw new Error(removed.error.message);
     expect(removed.value.document?.financialSnapshot).toEqual(snapshot);
     expect(removed.value.document?.settings.fic).toEqual({ enabled: false });
-    const restored = await restoreBackup(path, removed.value.token);
+    const [recoveryPoint] = await listLocalCopies(path);
+    const restored = await restoreArchiveCopy(recoveryPoint!.path, path, true);
     expect(restored).toMatchObject({
       ok: true,
       value: { document: { financialSnapshot: snapshot } },

@@ -39,7 +39,7 @@ it('removes the closed temporary database when publishing fails', async () => {
   vi.mocked(link).mockRejectedValueOnce(new Error('publish failed'));
   expect(await createArchive(path, createEmptyDocument())).toMatchObject({
     ok: false,
-    error: { code: 'IO', details: ['Error: publish failed'] },
+    error: { code: 'IO', details: ['publish failed'] },
   });
   expect(await readdir(dir)).toEqual([]);
 });

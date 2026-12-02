@@ -20,7 +20,6 @@ const native = vi.hoisted(() => ({
   importJsonArchive: vi.fn(),
   showMessageBox: vi.fn(),
   saveArchive: vi.fn(),
-  restoreBackup: vi.fn(),
   inspectArchive: vi.fn(),
   readPreferences: vi.fn(),
   rememberArchive: vi.fn(),
@@ -54,6 +53,7 @@ vi.mock('../../src/native/backups', () => ({
     finish = native.backupFinish;
     stageRestore = native.backupStage;
     releaseRestore = native.backupRelease;
+    knownRevision = () => 0;
   },
 }));
 vi.mock('electron', () => ({
@@ -62,6 +62,7 @@ vi.mock('electron', () => ({
     requestSingleInstanceLock: () => true,
     setAppUserModelId: vi.fn(),
     getPath: () => 'C:/Cash',
+    getVersion: () => '0.0.0-test',
     whenReady: () => Promise.resolve(),
     on: vi.fn(),
     quit: vi.fn(),
@@ -116,9 +117,9 @@ vi.mock('../../src/native/persistence', () => ({
     inspect: native.inspectArchive,
     importJson: native.importJsonArchive,
     close: vi.fn(),
-    restore: native.restoreBackup,
     recovery: vi.fn(),
   },
+  archiveWarnings: vi.fn(() => []),
   closeAllArchives: vi.fn(),
   waitForArchiveSaves: vi.fn(async () => {}),
   restoreArchiveCopy: native.restoreArchiveCopy,
@@ -169,6 +170,11 @@ beforeEach(() => {
     ok({ lastArchivePath: 'Cash.sqlite' }),
   );
   native.rememberArchive.mockResolvedValue(ok(undefined));
+  // The coordinator inspects before opening to tell a migration apart.
+  native.inspectArchive.mockResolvedValue({
+    ok: false,
+    error: { code: 'FILE_NOT_FOUND', message: 'Archivio assente.' },
+  });
   native.setFicClientId.mockResolvedValue(ok(undefined));
   native.showSaveDialog.mockResolvedValue({
     canceled: false,
@@ -336,7 +342,11 @@ it.each(['cancel', 'invalid', 'success'] as const)(
       token: { documentId: document.documentId, revision: 1 },
       readOnly: false,
     };
-    const restored = { ...original, path: join('C:/Cash', 'Cash.sqlite') };
+    // The restore writes into the open archive: it is never moved elsewhere.
+    const restored = {
+      ...original,
+      token: { ...original.token, revision: 2 },
+    };
     native.openArchive.mockResolvedValue(ok(original));
     native.showOpenDialog.mockResolvedValue({
       canceled: false,
@@ -363,7 +373,6 @@ it.each(['cancel', 'invalid', 'success'] as const)(
     native.rememberArchive.mockClear();
     const result = await native.handlers.get(IPC.backupRestore)!({});
     expect(result.ok).toBe(outcome === 'success');
-    expect(native.restoreBackup).not.toHaveBeenCalled();
     expect(native.showSaveDialog).not.toHaveBeenCalled();
     if (outcome === 'success') {
       expect(native.showMessageBox).toHaveBeenCalledWith(
@@ -372,10 +381,12 @@ it.each(['cancel', 'invalid', 'success'] as const)(
           detail: expect.stringContaining(restored.path),
         }),
       );
+      // Above every revision already used for this archive.
       expect(native.restoreArchiveCopy).toHaveBeenCalledWith(
         'private-staging.sqlite',
-        restored.path,
+        original.path,
         true,
+        original.token.revision,
       );
       expect(native.rememberArchive).toHaveBeenCalledWith(restored.path);
     } else {
@@ -495,6 +506,56 @@ it('uses the last backup archive folder when restoring without an open archive',
   );
 });
 
+it('restores into the last archive when it does not open, never into another file', async () => {
+  const document = createEmptyDocument();
+  const last = join('D:/', 'Lavoro', 'Cash.sqlite');
+  native.readPreferences.mockResolvedValue(ok({ lastArchivePath: last }));
+  native.openArchive.mockResolvedValue({
+    ok: false,
+    error: { code: 'DB_CORRUPT', message: 'Archivio danneggiato.' },
+  });
+  native.showOpenDialog.mockResolvedValue({
+    canceled: false,
+    filePaths: ['selected.sqlite'],
+  });
+  native.showMessageBox.mockResolvedValue({ response: 1 });
+  native.backupStage.mockResolvedValue(
+    ok({
+      path: 'private-staging.sqlite',
+      inspection: { header: document, storageVersion: 7, size: 4096 },
+    }),
+  );
+  const restored: ArchiveSession = {
+    path: last,
+    document,
+    readOnly: false,
+    token: { documentId: document.documentId, revision: 2 },
+  };
+  native.restoreArchiveCopy.mockResolvedValue(ok(restored));
+  await import('../../src/native/main');
+  expect((await native.handlers.get(IPC.archiveOpenLast)!()).ok).toBe(false);
+  expect(await native.handlers.get(IPC.databaseState)!()).toMatchObject({
+    value: { phase: 'blocking-error', error: { code: 'DB_CORRUPT' } },
+  });
+  expect(await native.handlers.get(IPC.backupRestore)!({})).toEqual(
+    ok(restored),
+  );
+  expect(native.showMessageBox).toHaveBeenCalledWith(
+    expect.objectContaining({
+      detail: expect.stringContaining('quarantena'),
+    }),
+  );
+  expect(native.restoreArchiveCopy).toHaveBeenCalledWith(
+    'private-staging.sqlite',
+    last,
+    true,
+    0,
+  );
+  expect(await native.handlers.get(IPC.databaseState)!()).toMatchObject({
+    value: { phase: 'ready', error: null },
+  });
+});
+
 it('reports unreadable backup preferences before opening the restore picker', async () => {
   const failure = {
     ok: false,
@@ -558,71 +619,59 @@ it('keeps the restored default archive session usable if saving preferences fail
   ).toEqual(ok(restored));
 });
 
-it.each(['save', 'restore'] as const)(
-  'keeps the replacement archive current when an earlier %s finishes',
-  async (operation) => {
-    const document = createEmptyDocument();
-    const session: ArchiveSession = {
-      path: 'A.sqlite',
+it('keeps the replacement archive current when an earlier save finishes', async () => {
+  const document = createEmptyDocument();
+  const session: ArchiveSession = {
+    path: 'A.sqlite',
+    document,
+    readOnly: false,
+    token: { documentId: document.documentId, revision: 1 },
+  };
+  const replacement = { ...session, path: 'B.sqlite' };
+  native.openArchive
+    .mockResolvedValueOnce(ok(session))
+    .mockResolvedValueOnce(ok(replacement));
+  let finish!: (value: ReturnType<typeof ok<ArchiveSession>>) => void;
+  native.saveArchive.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  native.inspectArchive.mockResolvedValue(ok({}));
+  await import('../../src/native/main');
+  await native.handlers.get(IPC.archiveOpenLast)!();
+  native.showMessageBox.mockResolvedValue({ response: 1 });
+  const saving = native.handlers.get(IPC.archiveSave)!(
+    {},
+    session.path,
+    document,
+    session.token,
+  );
+  await Promise.resolve();
+  await native.handlers.get(IPC.archiveOpenLast)!();
+  finish(ok({ ...session, token: { ...session.token, revision: 2 } }));
+  expect((await saving).ok).toBe(true);
+  expect(
+    (await native.handlers.get(IPC.archiveInspect)!({}, replacement.path)).ok,
+  ).toBe(true);
+  expect(
+    (await native.handlers.get(IPC.archiveInspect)!({}, session.path)).ok,
+  ).toBe(false);
+  const saved = {
+    ...replacement,
+    token: { ...replacement.token, revision: 2 },
+  };
+  native.saveArchive.mockResolvedValueOnce(ok(saved));
+  expect(
+    await native.handlers.get(IPC.archiveSave)!(
+      {},
+      replacement.path,
       document,
-      readOnly: false,
-      token: { documentId: document.documentId, revision: 1 },
-    };
-    const replacement = { ...session, path: 'B.sqlite' };
-    native.openArchive
-      .mockResolvedValueOnce(ok(session))
-      .mockResolvedValueOnce(ok(replacement));
-    let finish!: (value: ReturnType<typeof ok<ArchiveSession>>) => void;
-    const action =
-      operation === 'save' ? native.saveArchive : native.restoreBackup;
-    action.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    native.inspectArchive.mockResolvedValue(ok({}));
-    await import('../../src/native/main');
-    await native.handlers.get(IPC.archiveOpenLast)!();
-    native.showMessageBox.mockResolvedValue({ response: 1 });
-    const saving =
-      operation === 'save'
-        ? native.handlers.get(IPC.archiveSave)!(
-            {},
-            session.path,
-            document,
-            session.token,
-          )
-        : native.handlers.get(IPC.archiveRestore)!(
-            {},
-            session.path,
-            session.token,
-          );
-    await Promise.resolve();
-    await native.handlers.get(IPC.archiveOpenLast)!();
-    finish(ok({ ...session, token: { ...session.token, revision: 2 } }));
-    expect((await saving).ok).toBe(true);
-    expect(
-      (await native.handlers.get(IPC.archiveInspect)!({}, replacement.path)).ok,
-    ).toBe(true);
-    expect(
-      (await native.handlers.get(IPC.archiveInspect)!({}, session.path)).ok,
-    ).toBe(false);
-    const saved = {
-      ...replacement,
-      token: { ...replacement.token, revision: 2 },
-    };
-    native.saveArchive.mockResolvedValueOnce(ok(saved));
-    expect(
-      await native.handlers.get(IPC.archiveSave)!(
-        {},
-        replacement.path,
-        document,
-        replacement.token,
-      ),
-    ).toEqual(ok(saved));
-  },
-);
+      replacement.token,
+    ),
+  ).toEqual(ok(saved));
+});
 
 it.each([false, true])(
   'mantiene la chiusura protetta fino alla conferma renderer (seconda mutazione: %s)',

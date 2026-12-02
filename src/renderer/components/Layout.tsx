@@ -1,7 +1,6 @@
 import { SelectField } from '@/components/ui/selection-field';
 import { INTRO_END_EVENT } from '@/components/AsciiHero';
 import {
-  Archive,
   ChartNoAxesCombined,
   BookOpen,
   CheckCircle2,
@@ -10,8 +9,6 @@ import {
   FileText,
   Gauge,
   LoaderCircle,
-  MoreHorizontal,
-  Save,
   Settings,
   Users,
   X,
@@ -55,15 +52,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { toast } from '@/components/ui/toast';
 import { Separator } from '@/components/ui/separator';
 import {
   Sidebar,
@@ -224,7 +213,9 @@ export function ArchiveLoading({ appState }: { appState: AppState }) {
           <BrandLogo className="mb-2 size-16" />
           <CardTitle>Caricamento archivio</CardTitle>
           <CardDescription role="status">
-            Apertura dell’ultimo archivio di Cash…
+            {appState.database?.phase === 'migrating'
+              ? 'Aggiornamento dell’archivio alla versione corrente di Cash: non chiudere l’applicazione…'
+              : 'Apertura dell’ultimo archivio di Cash…'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -289,8 +280,27 @@ export function Onboarding({ appState }: { appState: AppState }) {
               disabled={appState.archiveOperationPending}
               onClick={() => void appState.restoreFromBackup()}
             >
-              Ripristina da backup
+              Ripristina dati
             </Button>
+            {appState.error ? (
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  void window.cash.database.copyDiagnostics().then((result) =>
+                    toast.add(
+                      result.ok
+                        ? {
+                            type: 'success',
+                            title: 'Informazioni diagnostiche copiate',
+                          }
+                        : { type: 'error', title: result.error.message },
+                    ),
+                  )
+                }
+              >
+                Copia informazioni diagnostiche
+              </Button>
+            ) : null}
           </div>
         </CardFooter>
       </Card>
@@ -498,66 +508,6 @@ export function AppShell({
               />
               {appState.status}
             </Badge>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-label="Azioni archivio"
-                  />
-                }
-              >
-                <Archive />
-                Archivio <MoreHorizontal />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>Archivio</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={appState.archiveOperationPending}
-                    onClick={() => void appState.open()}
-                  >
-                    Apri archivio
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={
-                      appState.status === 'Salvato' ||
-                      appState.archiveOperationPending
-                    }
-                    onClick={() => void appState.save()}
-                  >
-                    <Save />
-                    Salva ora
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={appState.archiveOperationPending}
-                    onClick={() => void appState.recovery()}
-                  >
-                    Copia di recupero
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={
-                      appState.archiveOperationPending ||
-                      appState.backup?.running
-                    }
-                    onClick={() => void appState.restoreFromBackup()}
-                  >
-                    Ripristina da backup
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={
-                      appState.archiveOperationPending ||
-                      appState.backup?.running
-                    }
-                    onClick={() => void appState.restoreBackup()}
-                  >
-                    Ripristina versione precedente
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
           </div>
         </header>
         <Separator />

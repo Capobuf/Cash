@@ -16,6 +16,7 @@ import {
 } from '../domain/schema';
 import type { ArchiveSession } from '../shared/archive';
 import type { BackupState } from '../shared/backup';
+import type { DatabaseState } from '../shared/database';
 import {
   applyBankImport,
   bankAccountLabel,
@@ -49,6 +50,9 @@ type Listener = () => void;
 
 export class AppState {
   backup: BackupState | null = null;
+  /** Lifecycle of the active archive, as the native coordinator reports it. */
+  database: DatabaseState | null = null;
+  private unsubscribeDatabase?: () => void;
   backupLoading = false;
   backupError: CashError | null = null;
   private notifiedBackupProblem: string | null = null;
@@ -74,7 +78,7 @@ export class AppState {
       toast.add({
         type: 'error',
         title: 'Backup da verificare',
-        description: `${problem.message} Consulta Impostazioni → Backup.`,
+        description: `${problem.message} Consulta Impostazioni → Dati e backup.`,
       });
     if (key !== null || !next.running) this.notifiedBackupProblem = key;
     this.emit();
@@ -143,6 +147,11 @@ export class AppState {
     this.unsubscribeBackup = window.cash.backup.onState((next) =>
       this.acceptBackupState(next),
     );
+    this.unsubscribeDatabase?.();
+    this.unsubscribeDatabase = window.cash.database.onState((next) => {
+      this.database = next;
+      this.emit();
+    });
     window.cash.onExternalChange((error) => {
       this.error = error;
       this.status = 'Conflitto esterno';
@@ -655,59 +664,6 @@ export class AppState {
     window.cash.setDirty(true);
     this.emit();
     return true;
-  }
-
-  async restoreBackup(): Promise<void> {
-    if (!this.session || this.restoringBackup) return;
-    this.restoringBackup = true;
-    const context = this.archiveContextVersion;
-    try {
-      // A save already sent must finish before selecting the backup to restore.
-      await this.savePromise;
-      if (this.archiveContextVersion !== context) {
-        this.setError({
-          code: 'CONFLICT',
-          message:
-            'Archivio cambiato prima del ripristino. Ripeti l’operazione.',
-        });
-        return;
-      }
-      const session = this.session;
-      if (!(await this.mayReplaceSession(false))) return;
-      if (this.session !== session) {
-        this.setError({
-          code: 'CONFLICT',
-          message:
-            'Archivio cambiato durante la scelta di ripristino. Ripeti l’operazione.',
-        });
-        return;
-      }
-      const result = await window.cash.archive.restoreBackup(
-        session.path,
-        session.token,
-      );
-      if (this.session !== session) {
-        this.setError({
-          code: 'CONFLICT',
-          message:
-            'Archivio cambiato durante il ripristino. Riapri l’archivio ripristinato.',
-        });
-        return;
-      }
-      if (result.ok) this.accept(result.value);
-      else if (result.error.code !== 'CANCELLED') this.setError(result.error);
-    } catch (cause) {
-      this.setError({
-        code: 'IO',
-        source: 'archive',
-        message:
-          'Esito del ripristino non disponibile. Riapri l’archivio per verificarlo.',
-        details: [String(cause)],
-      });
-    } finally {
-      this.restoringBackup = false;
-      if (this.status === 'Modifiche non salvate') void this.save();
-    }
   }
 
   async restoreFromBackup(id?: string): Promise<void> {

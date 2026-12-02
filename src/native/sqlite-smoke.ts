@@ -2,20 +2,25 @@ import { strict as assert } from 'node:assert';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
-import { createEmptyDocument, meta, type Result } from '../domain/model';
+import {
+  createEmptyDocument,
+  meta,
+  type CashDocument,
+  type Result,
+} from '../domain/model';
 import { addQuote } from '../domain/quotes';
 import { BackupManager } from './backups';
 import type { ArchiveSession } from '../shared/archive';
+import { listLocalCopies } from './safety-copies';
+import { STORAGE_VERSION } from './sqlite-document';
 import {
   createArchive,
   openArchive,
   closeArchive,
   closeAllArchives,
   saveArchive,
-  restoreBackup,
   saveRecoveryCopy,
   importJsonArchive,
-  backupPathFor,
   restoreArchiveCopy,
   verifyArchiveCopy,
 } from './persistence';
@@ -27,6 +32,12 @@ function unwrap<T>(result: Result<T>): T {
     );
   return result.value;
 }
+/** The saved content, without the revision a restore raises. */
+const content = (document: CashDocument | undefined) => ({
+  ...document!,
+  revision: 0,
+  updatedAt: '',
+});
 
 export async function runSqliteSmoke(directory: string): Promise<void> {
   try {
@@ -76,7 +87,11 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
       saved.token.documentId,
     );
     await manager.check();
-    assert.equal(manager.snapshot.entries.length, 1);
+    const remote = () =>
+      manager.snapshot.entries.filter(
+        (entry) => entry.kind === 'automatic' || entry.kind === 'manual',
+      );
+    assert.equal(remote().length, 1);
     unwrap(
       await manager.configure({
         enabled: false,
@@ -85,7 +100,8 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
       }),
     );
     for (let index = 0; index < 5; index++) unwrap(await manager.run());
-    assert.equal(manager.snapshot.entries.length, 5);
+    // Manual copies are never rotated away.
+    assert.equal(remote().length, 6);
     const source = manager.snapshot.latest!;
     backupSession = null;
     const staged = unwrap(await manager.stageRestore(source.path));
@@ -95,8 +111,9 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
         join(directory, 'clean-restored.sqlite'),
       ),
     );
-    assert.deepEqual(cleanRestore.document, saved.document);
-    assert.deepEqual(cleanRestore.token, saved.token);
+    assert.deepEqual(content(cleanRestore.document), content(saved.document));
+    assert.equal(cleanRestore.token.documentId, saved.token.documentId);
+    assert.equal(cleanRestore.token.revision, saved.token.revision + 1);
     assert.equal(
       (await restoreArchiveCopy(staged.path, cleanRestore.path)).ok,
       false,
@@ -109,8 +126,15 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
     const replaced = unwrap(
       await restoreArchiveCopy(staged.path, cleanRestore.path, true),
     );
-    assert.deepEqual(replaced.document, saved.document);
-    assert.deepEqual(replaced.token, saved.token);
+    assert.deepEqual(content(replaced.document), content(saved.document));
+    assert.equal(replaced.token.documentId, saved.token.documentId);
+    assert.ok(replaced.token.revision > cleanRestore.token.revision + 1);
+    assert.ok(
+      (await listLocalCopies(cleanRestore.path)).some(
+        (copy) => copy.reason === 'restore',
+      ),
+      'Replacing an archive must keep a safety copy of it',
+    );
     const db = new DatabaseSync(path, { readOnly: true });
     try {
       assert.equal(
@@ -128,13 +152,13 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
     } finally {
       db.close();
     }
-    const previous = unwrap(await openArchive(backupPathFor(path)));
+    const session = (await listLocalCopies(path)).find(
+      (copy) => copy.reason === 'session',
+    );
+    assert.ok(session, 'The first save must leave a session recovery point');
+    const previous = unwrap(await openArchive(session.path));
     assert.deepEqual(previous.document, created.document);
     closeArchive(previous.path);
-    const restored = unwrap(await restoreBackup(path, saved.token));
-    assert.equal(restored.token.revision, 1);
-    assert.notEqual(restored.token.documentId, created.token.documentId);
-    assert.equal(restored.document!.settings.fuelTerritory, undefined);
     const recovery = unwrap(
       await saveRecoveryCopy(join(directory, 'recovery.sqlite'), changed),
     );
@@ -145,6 +169,20 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
       await importJsonArchive(legacy, join(directory, 'imported.sqlite')),
     );
     assert.deepEqual(imported.document, changed);
+    const release = unwrap(
+      await openArchive(join(directory, 'release-v0.1.7.sqlite')),
+    );
+    assert.equal(release.storageVersion, STORAGE_VERSION);
+    assert.equal(
+      release.document!.bankExpenses[0]!.amount,
+      '-12345678901234567890.01',
+    );
+    assert.ok(
+      (await listLocalCopies(release.path)).some(
+        (copy) => copy.reason === 'migration',
+      ),
+      'Migration must keep a verified preventive copy',
+    );
     closeAllArchives();
     await writeFile(
       join(directory, 'result.json'),
@@ -163,17 +201,18 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
             'reopen',
             'transaction',
             'WAL backup',
-            'restore',
+            'session recovery point',
             'dirty recovery',
             'JSON import',
+            'v0.1.7 archive migration with preventive copy',
             'decimal precision',
             'integrity',
             'quote numbering and non-reuse',
             'automatic current revision backup',
-            'manual backup and safe rotation',
-            'clean installation restore preserving identity and revision',
+            'manual backups kept out of rotation',
+            'clean installation restore preserving identity with a newer revision',
             'restore refuses overwrite',
-            'restore into existing default archive preserves identity and revision',
+            'restore into existing archive keeps identity, raises revision and keeps a safety copy',
           ],
         },
         null,

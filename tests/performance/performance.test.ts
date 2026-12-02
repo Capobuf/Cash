@@ -17,8 +17,8 @@ import {
   closeAllArchives,
   closeArchive,
   importJsonArchive,
-  backupPathFor,
 } from '../../src/native/persistence';
+import { listLocalCopies } from '../../src/native/safety-copies';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -108,7 +108,13 @@ describe('obiettivi prestazionali MVP', () => {
     started = performance.now();
     const saved = await saveArchive(path, changed, opened.value.token);
     if (!saved.ok) throw new Error(saved.error.message);
-    const saveWithRollingBackupMs = performance.now() - started;
+    // The first save of a session also takes the recovery point.
+    const firstSaveMs = performance.now() - started;
+    changed.bankExpenses[2501]!.excludedFromCalculations = true;
+    started = performance.now();
+    const resaved = await saveArchive(path, changed, saved.value.token);
+    if (!resaved.ok) throw new Error(resaved.error.message);
+    const saveMs = performance.now() - started;
     const source = join(dir, 'historic.json');
     await writeFile(source, JSON.stringify(document));
     started = performance.now();
@@ -138,11 +144,13 @@ describe('obiettivi prestazionali MVP', () => {
         records: 5000,
         createMs,
         openMs,
-        saveWithRollingBackupMs,
+        firstSaveMs,
+        saveMs,
         importMs,
         backupApiMs,
         databaseBytes: (await stat(path)).size,
-        rollingBackupBytes: (await stat(backupPathFor(path))).size,
+        recoveryPointBytes: (await stat((await listLocalCopies(path))[0]!.path))
+          .size,
       }),
     );
   }, 15000);

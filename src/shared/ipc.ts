@@ -12,6 +12,7 @@ import type {
 } from './archive';
 import type { BankName, BankStatement } from '../domain/model';
 import type { BackupApi } from './backup';
+import type { DatabaseApi } from './database';
 import type {
   FicAccessVerification,
   FicActivationPreview,
@@ -43,13 +44,16 @@ export const IPC = {
   backupOpenFolder: 'cash:backup:open-folder',
   backupReveal: 'cash:backup:reveal',
   backupChanged: 'cash:backup:changed',
+  databaseState: 'cash:database:state',
+  databaseChanged: 'cash:database:changed',
+  diagnosticsCopy: 'cash:diagnostics:copy',
+  diagnosticsExport: 'cash:diagnostics:export',
   bankExpenseImport: 'cash:bank-expenses:import-file',
   archiveCreate: 'cash:archive:create',
   archiveOpen: 'cash:archive:open',
   archiveOpenLast: 'cash:archive:open-last',
   archiveSave: 'cash:archive:save',
   archiveRecovery: 'cash:archive:recovery',
-  archiveRestore: 'cash:archive:restore',
   archiveInspect: 'cash:archive:inspect',
   tokenHas: 'cash:token:has',
   mimitFuel: 'cash:mimit:fuel',
@@ -110,6 +114,7 @@ export interface CashUpdateStatus {
 
 export interface CashNativeApi {
   backup: BackupApi;
+  database: DatabaseApi;
   bankExpenses: {
     /** Asks for the bank's export and reads it; nothing is imported yet. */
     importFile(bank: BankName): Promise<Result<BankStatement>>;
@@ -124,10 +129,6 @@ export interface CashNativeApi {
       token: ConcurrencyToken,
     ): Promise<Result<ArchiveSession>>;
     saveRecovery(document: CashDocument): Promise<Result<ArchiveSession>>;
-    restoreBackup(
-      path: string,
-      token: ConcurrencyToken,
-    ): Promise<Result<ArchiveSession>>;
     inspect(path: string): Promise<Result<ArchiveInspection>>;
   };
   credentials: {

@@ -13,9 +13,10 @@ import {
   importJsonArchive,
   closeAllArchives,
   openArchive,
-  restoreBackup,
+  restoreArchiveCopy,
   saveArchive,
 } from '../../src/native/persistence';
+import { listLocalCopies } from '../../src/native/safety-copies';
 import { previewMigration } from '../../src/native/legacy-import';
 import { isBankExpenseExcluded } from '../../src/domain/bank-expenses';
 
@@ -122,7 +123,9 @@ describe('migrazione e persistenza delle esclusioni nello schema 11', () => {
     expect(
       saved.value.document!.bankExpenseCategories[1]!.excludedFromCalculations,
     ).toBe(false);
-    const restored = await restoreBackup(path, saved.value.token);
+    // The session recovery point holds the state before the first save.
+    const [recoveryPoint] = await listLocalCopies(path);
+    const restored = await restoreArchiveCopy(recoveryPoint!.path, path, true);
     if (!restored.ok) throw new Error(restored.error.message);
     expect(
       restored.value.document!.bankExpenses[0]!.excludedFromCalculations,

@@ -22,6 +22,7 @@
     "package:win": "npm run build && electron-builder --win nsis portable --x64 --publish never",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,html}\" \"tests/**/*.{ts,tsx}\" \"scripts/*.mjs\" \"*.config.{js,ts}\" \"*.json\" \".prettierrc.json\" \".github/workflows/*.{yml,yaml}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,html}\" \"tests/**/*.{ts,tsx}\" \"scripts/*.mjs\" \"*.config.{js,ts}\" \"*.json\" \".prettierrc.json\" \".github/workflows/*.{yml,yaml}\"",
+    "test:compatibility": "vitest run --dir tests tests/integration/database-regressions.test.ts tests/integration/database-lifecycle.test.ts",
     "test:sqlite:electron": "node scripts/sqlite-smoke.mjs",
     "test:sqlite:portable": "node scripts/sqlite-smoke.mjs --packaged",
     "test:sqlite:installed": "node scripts/sqlite-smoke.mjs --installed"

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import process from 'node:process';
@@ -21,6 +21,11 @@ const executable = installed
   : packaged
     ? resolve('release/Cash.exe')
     : electron;
+// An archive written by a distributed release, migrated by the runtime under test.
+await copyFile(
+  resolve('tests/fixtures/releases/v0.1.7/archive.sqlite'),
+  join(directory, 'release-v0.1.7.sqlite'),
+);
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 try {

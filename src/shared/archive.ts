@@ -44,10 +44,6 @@ export interface ArchiveStorage {
     path: string,
     document: CashDocument,
   ): Promise<Result<ArchiveSession>>;
-  restore(
-    path: string,
-    token: ConcurrencyToken,
-  ): Promise<Result<ArchiveSession>>;
   importJson(
     source: string,
     destination: string,

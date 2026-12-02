@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,6 +23,7 @@ import {
 import { comprehensiveDocument } from '../fixtures/sqlite-document';
 import { downgradeToStorageV5 } from '../fixtures/storage-v2';
 import { presetsV5 } from '../../src/native/sqlite-migrations';
+import { listLocalCopies } from '../../src/native/safety-copies';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -66,6 +67,10 @@ function downgrade(path: string) {
     db.close();
   }
 }
+const migrationCopies = async (path: string) =>
+  (await listLocalCopies(path))
+    .filter((copy) => copy.reason === 'migration')
+    .map((copy) => copy.path);
 const amounts = (path: string) => {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -171,11 +176,9 @@ describe('registro unico dei movimenti (storage v6, schema 13)', () => {
       expected[2],
       expected[3],
     ]);
-    const backups = (await readdir(dir)).filter((name) =>
-      name.includes('.schema-v5.'),
-    );
+    const backups = await migrationCopies(path);
     expect(backups).toHaveLength(1);
-    expect(amounts(join(dir, backups[0]!))).toEqual(
+    expect(amounts(backups[0]!)).toEqual(
       document.bankExpenses.map((expense) => expense.amount.slice(1)),
     );
 
@@ -188,9 +191,7 @@ describe('registro unico dei movimenti (storage v6, schema 13)', () => {
     expect(amounts(path)).toEqual(
       document.bankExpenses.map((expense) => expense.amount),
     );
-    expect(
-      (await readdir(dir)).filter((name) => name.includes('.schema-v')),
-    ).toEqual(backups);
+    expect(await migrationCopies(path)).toEqual(backups);
   });
 
   it('rifiuta di riapplicare la conversione a un archivio già con segno', async () => {

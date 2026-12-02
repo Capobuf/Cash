@@ -93,6 +93,7 @@ export async function runWorkspaceChecks() {
   });
   Object.assign(window, {
     cash: {
+      database: { onState: () => () => {} },
       backup: {
         onState: () => () => {},
         getState: async () =>

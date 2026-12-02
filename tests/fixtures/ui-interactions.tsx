@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from '../../src/renderer/App';
 import { state, AppState } from '../../src/renderer/state';
 import { AppShell } from '../../src/renderer/components/Layout';
-import { BackupSettingsPanel } from '../../src/renderer/components/BackupSettingsPanel';
+import { DataBackupPanel } from '../../src/renderer/components/DataBackupPanel';
 import type { BackupConfig, BackupState } from '../../src/shared/backup';
 import { BankCategoryCombobox } from '../../src/renderer/components/BankCategoryCombobox';
 import { ProfileEditor } from '../../src/renderer/components/ProfileEditor';
@@ -156,8 +156,10 @@ export async function runUiChecks() {
             error: null,
             warning: null,
             destinationMissing: false,
+            unprotectedChanges: false,
           }),
       },
+      database: { onState: () => () => {} },
       archive: {
         openLast: () => opening.promise,
         create: async () => {
@@ -744,35 +746,10 @@ export async function runUiChecks() {
         !button('Spese').hasAttribute('data-active'),
       'Expense parent and current page must not both appear selected',
     );
-    await act(async () => appState.save());
-    let selectedRestores = 0;
-    let previousRestores = 0;
-    window.cash.backup.restore = async () => {
-      selectedRestores++;
-      return err({ code: 'CANCELLED', message: 'Selezione annullata.' });
-    };
-    window.cash.archive.restoreBackup = async () => {
-      previousRestores++;
-      return err({ code: 'CANCELLED', message: 'Ripristino annullato.' });
-    };
-    await click(find('[aria-label="Azioni archivio"]'));
-    const menuItem = (label: string) => {
-      const element = [
-        ...document.querySelectorAll<HTMLElement>('[role=menuitem]'),
-      ].find((entry) => entry.textContent?.trim() === label);
-      check(element, 'Missing archive action: ' + label);
-      return element!;
-    };
-    await click(menuItem('Ripristina da backup'));
+    // Database commands live in Impostazioni → Dati e backup only.
     check(
-      selectedRestores === 1 && previousRestores === 0,
-      'File restore invoked automatic previous-version restore',
-    );
-    await click(find('[aria-label="Azioni archivio"]'));
-    await click(menuItem('Ripristina versione precedente'));
-    check(
-      selectedRestores === 1 && previousRestores === 1,
-      'Previous-version restore is not available separately',
+      !document.querySelector('[aria-label="Azioni archivio"]'),
+      'Top bar still duplicates database commands',
     );
     await render(null);
     results.push('navigation');
@@ -1214,6 +1191,7 @@ export async function runUiChecks() {
       error: null,
       warning: null,
       destinationMissing: false,
+      unprotectedChanges: false,
     };
     appState.backup = backup;
     appState.status = 'Salvato';
@@ -1222,26 +1200,26 @@ export async function runUiChecks() {
       manualBackups++;
       return ok(backup);
     };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
       find('#backup-frequency').hasAttribute('disabled'),
       'Frequency must be disabled with automatic backup off',
     );
     check(
-      !button('Esegui backup ora').disabled,
+      !button('Crea backup ora').disabled,
       'Manual backup unavailable with automatic disabled',
     );
     check(
       document.querySelector('[data-slot=empty]'),
       'Missing backup empty state',
     );
-    await click(button('Esegui backup ora'));
+    await click(button('Crea backup ora'));
     check(manualBackups === 1, 'Manual backup was not invoked');
     appState.backup = { ...backup, running: true, phase: 'snapshot' };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
-      button('Esegui backup ora').disabled &&
-        button('Ripristina da backup').disabled &&
+      button('Crea backup ora').disabled &&
+        button('Ripristina dati').disabled &&
         button('Seleziona cartella').disabled,
       'Incompatible backup actions remained enabled',
     );
@@ -1257,7 +1235,7 @@ export async function runUiChecks() {
       totalBytes: 200,
       bytesCopied: 50,
     };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
       document
         .querySelector('[role=progressbar]')
@@ -1273,7 +1251,7 @@ export async function runUiChecks() {
         action: 'Ricrea o cambia cartella.',
       },
     };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
       document.body.innerText.includes('Cartella backup rimossa') &&
         button('Ricrea cartella') &&

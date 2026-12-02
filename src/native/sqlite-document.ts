@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { parseDocument, documentHeaderSchema } from '../domain/schema';
 import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
+import { tagged } from './diagnostics';
 
 export const STORAGE_VERSION = 7;
 export const APPLICATION_ID = 0x43415348;
@@ -462,12 +463,18 @@ export function checkIntegrity(db: DatabaseSync, full = false): void {
   const rows = db
     .prepare(`PRAGMA ${full ? 'integrity_check' : 'quick_check'}`)
     .all();
-  if (
-    rows.length !== 1 ||
-    Object.values(rows[0]!)[0] !== 'ok' ||
-    db.prepare('PRAGMA foreign_key_check').all().length
-  )
-    throw new Error(
-      'Integrità SQLite non valida. Seleziona esplicitamente un backup verificato.',
+  if (rows.length !== 1 || Object.values(rows[0]!)[0] !== 'ok')
+    throw tagged(
+      'DB_CORRUPT',
+      `Integrità SQLite non valida: ${rows
+        .slice(0, 3)
+        .map((row) => Object.values(row)[0])
+        .join('; ')}`,
+    );
+  const orphans = db.prepare('PRAGMA foreign_key_check').all();
+  if (orphans.length)
+    throw tagged(
+      'DB_CORRUPT',
+      `Riferimenti SQLite non validi in ${[...new Set(orphans.map((row) => row.table))].join(', ')}.`,
     );
 }

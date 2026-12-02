@@ -21,7 +21,18 @@ export type CashErrorCode =
   | 'AUTHENTICATION'
   | 'RATE_LIMIT'
   | 'FILE_NOT_FOUND'
-  | 'IO';
+  | 'IO'
+  // Database lifecycle (see docs/architettura-persistenza.md, D6).
+  | 'DB_BUSY'
+  | 'DB_CORRUPT'
+  | 'SCHEMA_UNSUPPORTED'
+  | 'MIGRATION_FAILED'
+  | 'BACKUP_FAILED'
+  | 'BACKUP_UNAVAILABLE'
+  | 'RESTORE_FAILED'
+  | 'DISK_FULL'
+  | 'PERMISSION_DENIED'
+  | 'ROLLBACK_FAILED';
 
 export interface CashError {
   code: CashErrorCode;

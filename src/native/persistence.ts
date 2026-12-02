@@ -1,5 +1,5 @@
 import { open, link, rename, rm, stat } from 'node:fs/promises';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync, backup } from 'node:sqlite';
@@ -8,6 +8,8 @@ import {
   err,
   ok,
   type CashDocument,
+  type CashError,
+  type CashErrorCode,
   type Result,
 } from '../domain/model';
 import {
@@ -21,8 +23,9 @@ import type {
   ArchiveStorage,
   ConcurrencyToken,
 } from '../shared/archive';
+import type { CopyStatus } from '../shared/backup';
 import { inspectJsonArchive, readLegacyDocument } from './legacy-import';
-import { runSchemaMigrations } from './sqlite-migrations';
+import { migrationAvailable, runSchemaMigrations } from './sqlite-migrations';
 import { quoteNumberingError } from '../domain/quotes';
 import {
   APPLICATION_ID,
@@ -35,6 +38,12 @@ import {
   writeDocumentRows,
   type DocumentRows,
 } from './sqlite-document';
+import { databaseError, logEvent, tagged } from './diagnostics';
+import {
+  createSafetyCopy,
+  pruneSafetyCopies,
+  quarantine,
+} from './safety-copies';
 
 interface Connection {
   db: DatabaseSync;
@@ -42,22 +51,20 @@ interface Connection {
   document: CashDocument;
   busy: boolean;
   closing: boolean;
+  recoveryPointAt?: number;
+  recoveryPointError?: CashError;
 }
 const connections = new Map<string, Connection>();
 let saveQueue: Promise<unknown> = Promise.resolve();
+// A new local recovery point at most once a day of continuous editing.
+const RECOVERY_POINT_INTERVAL = 24 * 3600_000;
 
-function failure<T>(cause: unknown, message: string): Result<T> {
-  return err({
-    code:
-      (cause as NodeJS.ErrnoException).code === 'ENOENT'
-        ? 'FILE_NOT_FOUND'
-        : (cause as NodeJS.ErrnoException).code === 'EEXIST'
-          ? 'CONFLICT'
-          : 'IO',
-    source: 'archive',
-    message,
-    details: [String(cause)],
-  });
+function failure<T>(
+  cause: unknown,
+  message: string,
+  fallback: CashErrorCode = 'IO',
+): Result<T> {
+  return err(databaseError(cause, fallback, message, 'archive'));
 }
 function configure(db: DatabaseSync): void {
   db.exec(
@@ -83,7 +90,7 @@ function recognize(db: DatabaseSync): void {
   if (
     db.prepare('PRAGMA application_id').get()!.application_id !== APPLICATION_ID
   )
-    throw new Error('Il database SQLite non è un archivio Cash.');
+    throw tagged('DB_CORRUPT', 'Il database SQLite non è un archivio Cash.');
 }
 function session(path: string, document: CashDocument): ArchiveSession {
   return {
@@ -108,9 +115,6 @@ const conflict = (): Result<never> =>
     action: 'Salva una copia di recupero oppure scarta e ricarica.',
   });
 
-export function backupPathFor(path: string): string {
-  return join(dirname(path), `${basename(path, extname(path))}.backup.sqlite`);
-}
 export function closeArchive(path: string): void {
   const key = resolve(path);
   const connection = connections.get(key);
@@ -122,6 +126,11 @@ export function closeArchive(path: string): void {
 }
 export function closeAllArchives(): void {
   for (const path of connections.keys()) closeArchive(path);
+}
+/** Protection problems of the open archive that did not stop saving. */
+export function archiveWarnings(path: string): CashError[] {
+  const problem = connections.get(resolve(path))?.recoveryPointError;
+  return problem ? [problem] : [];
 }
 
 export async function inspectArchive(
@@ -377,7 +386,10 @@ async function consistentBackup(
     recognize(copy);
     checkIntegrity(copy, true);
     if (expected && !matches(copy, expected))
-      throw new Error('Il backup non corrisponde alla revisione attesa.');
+      throw tagged(
+        'CONFLICT',
+        'Il backup non corrisponde alla revisione attesa.',
+      );
     readDocument(copy);
     if (
       copy.prepare('PRAGMA journal_mode=DELETE').get()!.journal_mode !==
@@ -424,7 +436,11 @@ export function snapshotArchive(
       await consistentBackup(path, destination, token);
       return await verifyArchiveCopy(destination, token);
     } catch (cause) {
-      return failure(cause, 'Snapshot della revisione salvata non riuscito.');
+      return failure(
+        cause,
+        'Snapshot della revisione salvata non riuscito.',
+        'BACKUP_FAILED',
+      );
     } finally {
       connection.busy = false;
       if (connection.closing) connection.db.close();
@@ -432,6 +448,7 @@ export function snapshotArchive(
   });
 }
 
+/** Strict check: a copy of the current schema, ready to be used as is. */
 export async function verifyArchiveCopy(
   path: string,
   expected?: ConcurrencyToken,
@@ -458,15 +475,101 @@ export async function verifyArchiveCopy(
       storageVersion !== STORAGE_VERSION ||
       header.schemaVersion !== CURRENT_SCHEMA_VERSION
     )
-      throw new Error('Il backup richiede una migrazione SQLite supportata.');
+      throw tagged(
+        'MIGRATION_REQUIRED',
+        'Il backup richiede una migrazione SQLite supportata.',
+      );
     cashDocumentSchema.parse(readDocument(db));
     if (expected && !matches(db, expected))
-      throw new Error(
+      throw tagged(
+        'DB_CORRUPT',
         'Identità o revisione del backup diversa da quella acquisita.',
       );
     return ok({ header, storageVersion, size: info.size });
   } catch (cause) {
-    return failure(cause, 'Backup Cash non valido o non leggibile.');
+    return failure(
+      cause,
+      'Backup Cash non valido o non leggibile.',
+      'DB_CORRUPT',
+    );
+  } finally {
+    db?.close();
+  }
+}
+
+export interface CopyCheck {
+  status: Exclude<CopyStatus, 'migratable' | 'pending'>;
+  inspection?: ArchiveInspection;
+  error?: CashError;
+}
+const unavailableCodes: CashErrorCode[] = [
+  'DB_BUSY',
+  'PERMISSION_DENIED',
+  'FILE_NOT_FOUND',
+];
+/**
+ * Classifies a copy read-only, without changing it: an older schema is not
+ * damage. Deep checks of migration happen on a staging copy (prepareRestoreCopy).
+ */
+export async function checkArchiveCopy(
+  path: string,
+  expected?: ConcurrencyToken,
+): Promise<CopyCheck> {
+  let db: DatabaseSync | undefined;
+  let inspection: ArchiveInspection | undefined;
+  try {
+    const info = await stat(path);
+    db = readonly(path);
+    recognize(db);
+    const storageVersion = version(db);
+    const header = readHeader(db);
+    inspection = { header, storageVersion, size: info.size };
+    if (
+      storageVersion > STORAGE_VERSION ||
+      header.schemaVersion > CURRENT_SCHEMA_VERSION
+    )
+      return {
+        status: 'newer',
+        inspection,
+        error: {
+          code: 'SCHEMA_NEWER',
+          source: 'backup',
+          message: 'Questa copia richiede una versione più recente di Cash.',
+          action: 'Aggiorna Cash per ripristinarla.',
+        },
+      };
+    if (!migrationAvailable(storageVersion))
+      return {
+        status: 'unsupported',
+        inspection,
+        error: {
+          code: 'SCHEMA_UNSUPPORTED',
+          source: 'backup',
+          message: 'Questa copia usa un formato che Cash non può più migrare.',
+        },
+      };
+    checkIntegrity(db, true);
+    if (expected && !matches(db, expected))
+      throw tagged(
+        'DB_CORRUPT',
+        'Identità o revisione della copia diversa da quella registrata.',
+      );
+    if (storageVersion < STORAGE_VERSION)
+      return { status: 'needs-migration', inspection };
+    readDocument(db);
+    return { status: 'ready', inspection };
+  } catch (cause) {
+    const error = databaseError(
+      cause,
+      'DB_CORRUPT',
+      'Copia non leggibile o danneggiata.',
+      'backup',
+    );
+    return {
+      status: unavailableCodes.includes(error.code) ? 'unavailable' : 'damaged',
+      ...(inspection ? { inspection } : {}),
+      error,
+    };
   } finally {
     db?.close();
   }
@@ -489,10 +592,9 @@ export async function prepareRestoreCopy(
         'Il backup richiede una versione più recente di Cash. Aggiorna Cash.',
     });
   try {
-    if (inspection.value.storageVersion < STORAGE_VERSION) {
-      const migrationBackup = await runSchemaMigrations(path);
-      if (migrationBackup) await rm(migrationBackup);
-    }
+    // The original stays untouched, so the disposable copy needs no safety copy.
+    if (inspection.value.storageVersion < STORAGE_VERSION)
+      await runSchemaMigrations(path, undefined, undefined, undefined, false);
     const db = new DatabaseSync(path);
     try {
       checkIntegrity(db, true);
@@ -507,19 +609,35 @@ export async function prepareRestoreCopy(
     }
     return await verifyArchiveCopy(path);
   } catch (cause) {
-    return failure(cause, 'Verifica o migrazione del backup non riuscita.');
+    return failure(
+      cause,
+      'Verifica o migrazione del backup non riuscita.',
+      'MIGRATION_FAILED',
+    );
   }
 }
 
+/**
+ * Restores a verified staging copy into `destination` (D5):
+ * a readable archive keeps its file and gets the content transactionally,
+ * after a mandatory safety copy; an archive that cannot be opened is moved to
+ * quarantine first. The restored state keeps the copy's identity with a
+ * revision above every known one (`knownRevision`), so no revision number
+ * ever names two different states.
+ */
 export async function restoreArchiveCopy(
   source: string,
   destination: string,
   replaceExisting = false,
+  knownRevision = 0,
 ): Promise<Result<ArchiveSession>> {
   const valid = localPath(destination);
   if (!valid.ok) return valid;
   const verified = await verifyArchiveCopy(source);
   if (!verified.ok) return verified;
+  const operationId = randomUUID();
+  const header = verified.value.header;
+  let quarantined: string | undefined;
   if (replaceExisting) {
     let exists = false;
     try {
@@ -527,41 +645,91 @@ export async function restoreArchiveCopy(
       exists = true;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== 'ENOENT')
-        return failure(cause, 'Impossibile verificare l’archivio predefinito.');
+        return failure(
+          cause,
+          'Impossibile verificare l’archivio da ripristinare.',
+        );
     }
     if (exists) {
-      // Update SQLite transactionally so active connections and WAL stay valid.
       const connection = connections.get(resolve(destination));
       const opened = connection
         ? ok(session(destination, connection.document))
         : await openArchive(destination);
-      if (!opened.ok) return opened;
-      if (opened.value.readOnly)
-        return err({
-          code: 'SCHEMA_NEWER',
-          source: 'archive',
-          message:
-            'L’archivio predefinito richiede una versione più recente di Cash.',
+      // A busy archive may be healthy: never move it aside.
+      if (!opened.ok && opened.error.code === 'DB_BUSY') return opened;
+      if (opened.ok && !opened.value.readOnly) {
+        const restored = await replaceArchiveContents(
+          destination,
+          opened.value.token,
+          source,
+          knownRevision,
+        );
+        if (!restored.ok && !connection) closeArchive(destination);
+        void logEvent({
+          operation: 'restore',
+          operationId,
+          phase: 'replace',
+          outcome: restored.ok ? 'ok' : 'error',
+          ...(restored.ok ? {} : { error: restored.error }),
         });
-      const restored = await restoreBackup(
-        destination,
-        opened.value.token,
-        source,
-      );
-      if (!restored.ok && !connection) closeArchive(destination);
-      return restored;
+        return restored;
+      }
+      // Not usable as is (damaged, foreign, newer, failed migration): keep it
+      // intact in quarantine; restoring must not depend on reading it.
+      closeArchive(destination);
+      try {
+        quarantined = await quarantine(destination);
+      } catch (cause) {
+        const result = failure<ArchiveSession>(
+          cause,
+          'Ripristino non avviato: l’archivio corrente non può essere messo da parte.',
+          'RESTORE_FAILED',
+        );
+        void logEvent({
+          operation: 'restore',
+          operationId,
+          phase: 'quarantine',
+          outcome: 'error',
+          error: (result as { error: CashError }).error,
+          recoverable: true,
+        });
+        return result;
+      }
+      void logEvent({
+        operation: 'restore',
+        operationId,
+        phase: 'quarantine',
+        outcome: 'ok',
+        detail: { reason: opened.ok ? 'read-only' : opened.error.code },
+      });
     }
   }
   const temp = temporaryPath(destination);
   let result: Result<ArchiveSession>;
   try {
-    await consistentBackup(source, temp, verified.value.header);
+    await consistentBackup(source, temp, header);
+    const db = new DatabaseSync(temp);
+    try {
+      db.prepare(
+        'UPDATE archive_metadata SET revision=?, updatedAt=? WHERE singleton=1',
+      ).run(
+        Math.max(header.revision, knownRevision) + 1,
+        new Date().toISOString(),
+      );
+      checkIntegrity(db, true);
+      readDocument(db);
+    } finally {
+      db.close();
+    }
     await link(temp, destination);
     result = await openArchive(destination);
   } catch (cause) {
     result = failure(
       cause,
-      'Ripristino non riuscito. Nessun archivio esistente è stato sovrascritto.',
+      quarantined
+        ? 'Ripristino non riuscito. L’archivio precedente è conservato nelle copie di sicurezza.'
+        : 'Ripristino non riuscito. Nessun archivio esistente è stato sovrascritto.',
+      'RESTORE_FAILED',
     );
   } finally {
     try {
@@ -574,8 +742,53 @@ export async function restoreArchiveCopy(
       );
     }
   }
+  void logEvent({
+    operation: 'restore',
+    operationId,
+    phase: 'publish',
+    outcome: result.ok ? 'ok' : 'error',
+    ...(result.ok ? {} : { error: result.error }),
+    detail: { quarantined: Boolean(quarantined) },
+  });
   return result;
 }
+
+/** The local recovery point of the session: best effort, never blocks a save. */
+async function recoveryPoint(
+  path: string,
+  connection: Connection,
+  token: ConcurrencyToken,
+): Promise<void> {
+  if (
+    connection.recoveryPointAt &&
+    Date.now() - connection.recoveryPointAt < RECOVERY_POINT_INTERVAL
+  )
+    return;
+  connection.recoveryPointAt = Date.now();
+  try {
+    await createSafetyCopy(path, 'session', token);
+    delete connection.recoveryPointError;
+    await pruneSafetyCopies(
+      path,
+      async (copy) => (await checkArchiveCopy(copy)).status !== 'damaged',
+    ).catch(() => undefined);
+  } catch (cause) {
+    connection.recoveryPointError = databaseError(
+      cause,
+      'BACKUP_FAILED',
+      'Punto di ripristino locale non creato: le modifiche vengono comunque salvate.',
+      'backup',
+      'Verifica spazio e permessi della cartella dell’archivio. Cash riproverà alla prossima apertura.',
+    );
+    void logEvent({
+      operation: 'recovery-point',
+      outcome: 'error',
+      error: connection.recoveryPointError,
+      recoverable: true,
+    });
+  }
+}
+
 export function saveArchive(
   path: string,
   document: CashDocument,
@@ -600,6 +813,9 @@ export function saveArchive(
     try {
       await stat(path);
       if (connection.closing) return conflict();
+      // Taken before the write lock, so the transaction stays short.
+      if (matches(db, token)) await recoveryPoint(path, connection, token);
+      if (connection.closing) return conflict();
       db.exec('BEGIN IMMEDIATE');
       transaction = true;
       recognize(db);
@@ -607,7 +823,8 @@ export function saveArchive(
         version(db) !== STORAGE_VERSION ||
         readHeader(db).schemaVersion !== CURRENT_SCHEMA_VERSION
       )
-        throw new Error(
+        throw tagged(
+          'SCHEMA_NEWER',
           'Schema archivio cambiato; riapri con una versione compatibile di Cash.',
         );
       if (!matches(db, token)) {
@@ -624,12 +841,6 @@ export function saveArchive(
         transaction = false;
         return err({ code: 'VALIDATION', message: numberingError });
       }
-      await consistentBackup(path, backupPathFor(path), token);
-      if (connection.closing) {
-        db.exec('ROLLBACK');
-        transaction = false;
-        return conflict();
-      }
       const rows = documentRows(parsed.data);
       writeDocumentRows(db, rows, connection.rows, token);
       db.exec('COMMIT');
@@ -642,16 +853,35 @@ export function saveArchive(
         try {
           db.exec('ROLLBACK');
         } catch (rollback) {
-          return failure(
-            new Error(`${String(cause)}; rollback: ${String(rollback)}`),
-            'Salvataggio e rollback non riusciti. Riapri l’archivio e verifica il backup.',
+          const result = failure<ArchiveSession>(
+            tagged(
+              'ROLLBACK_FAILED',
+              'Rollback del salvataggio non riuscito.',
+              new AggregateError([cause, rollback]),
+            ),
+            'Salvataggio e rollback non riusciti. Riapri l’archivio: SQLite completerà il recupero.',
           );
+          void logEvent({
+            operation: 'save',
+            outcome: 'error',
+            error: (result as { error: CashError }).error,
+            rollback: 'failed',
+          });
+          return result;
         }
       }
-      return failure(
+      const result = failure<ArchiveSession>(
         cause,
         'Salvataggio atomico non riuscito; le modifiche restano non salvate.',
       );
+      void logEvent({
+        operation: 'save',
+        outcome: 'error',
+        error: (result as { error: CashError }).error,
+        rollback: transaction ? 'ok' : 'not-needed',
+        recoverable: true,
+      });
+      return result;
     } finally {
       connection.busy = false;
       if (connection.closing) db.close();
@@ -675,10 +905,12 @@ export async function saveRecoveryCopy(
   return result;
 }
 
-export function restoreBackup(
+/** Replaces the content of the open archive with a verified copy, in one transaction. */
+function replaceArchiveContents(
   path: string,
   token: ConcurrencyToken,
-  source?: string,
+  source: string,
+  knownRevision: number,
 ): Promise<Result<ArchiveSession>> {
   const connection = connections.get(resolve(path));
   return enqueue(async () => {
@@ -691,48 +923,27 @@ export function restoreBackup(
     try {
       await stat(path);
       if (connection.closing) return conflict();
-      const previousBackup = source ?? backupPathFor(path);
-      try {
-        await stat(previousBackup);
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
-        return err({
-          code: 'FILE_NOT_FOUND',
-          source: 'archive',
-          field: 'path',
-          message:
-            'Non è disponibile una copia automatica della versione precedente.',
-          action:
-            'Per ripristinare un file SQLite a tua scelta, usa «Ripristina da backup» dal menu Archivio.',
-          details: [previousBackup],
-        });
-      }
-      copy = readonly(previousBackup);
+      copy = readonly(source);
       recognize(copy);
       checkIntegrity(copy, true);
-      if (
-        version(copy) > STORAGE_VERSION ||
-        readHeader(copy).schemaVersion > CURRENT_SCHEMA_VERSION
-      )
-        return err({
-          code: 'SCHEMA_NEWER',
-          source: 'archive',
-          message: 'Il backup usa uno schema più recente; aggiorna Cash.',
-        });
       if (version(copy) !== STORAGE_VERSION)
-        throw new Error('Schema del backup non supportato.');
-      const now = new Date().toISOString();
-      const restored = source
-        ? readDocument(copy)
-        : parseDocument({
-            ...readDocument(copy),
-            documentId: randomUUID(),
-            revision: 1,
-            createdAt: now,
-            updatedAt: now,
-          });
+        throw tagged('SCHEMA_UNSUPPORTED', 'Schema del backup non supportato.');
+      const content = readDocument(copy);
       copy.close();
       copy = undefined;
+      const restored = parseDocument({
+        ...content,
+        revision:
+          Math.max(
+            content.revision,
+            knownRevision,
+            content.documentId === token.documentId ? token.revision : 0,
+          ) + 1,
+        updatedAt: new Date().toISOString(),
+      });
+      // Mandatory and verified: without it the current data are not touched.
+      await createSafetyCopy(path, 'restore', token);
+      if (connection.closing) return conflict();
       db.exec('BEGIN IMMEDIATE');
       transaction = true;
       recognize(db);
@@ -742,22 +953,6 @@ export function restoreBackup(
       )
         throw new Error('Schema archivio cambiato durante il ripristino.');
       if (!matches(db, token)) {
-        db.exec('ROLLBACK');
-        transaction = false;
-        return conflict();
-      }
-      const base = join(dirname(path), basename(path, extname(path)));
-      const stamp = `${now.replace(/[:.]/g, '-')}.${randomUUID()}`;
-      await consistentBackup(
-        path,
-        `${base}.prima-ripristino.${stamp}.sqlite`,
-        token,
-      );
-      await consistentBackup(
-        previousBackup,
-        `${base}.backup-conservato.${stamp}.sqlite`,
-      );
-      if (connection.closing) {
         db.exec('ROLLBACK');
         transaction = false;
         return conflict();
@@ -777,6 +972,7 @@ export function restoreBackup(
       return failure(
         cause,
         'Ripristino non riuscito; archivio corrente e backup sono stati conservati.',
+        'RESTORE_FAILED',
       );
     } finally {
       copy?.close();
@@ -792,7 +988,6 @@ export const archiveStorage: ArchiveStorage = {
   save: saveArchive,
   inspect: inspectArchive,
   recovery: saveRecoveryCopy,
-  restore: restoreBackup,
   importJson: importJsonArchive,
   close: closeArchive,
 };

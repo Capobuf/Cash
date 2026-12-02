@@ -22,6 +22,19 @@ const api: CashNativeApi = {
       return () => ipcRenderer.removeListener(IPC.backupChanged, wrapped);
     },
   },
+  database: {
+    getState: () => ipcRenderer.invoke(IPC.databaseState),
+    copyDiagnostics: () => ipcRenderer.invoke(IPC.diagnosticsCopy),
+    exportDiagnostics: () => ipcRenderer.invoke(IPC.diagnosticsExport),
+    onState: (listener) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        state: Parameters<typeof listener>[0],
+      ) => listener(state);
+      ipcRenderer.on(IPC.databaseChanged, wrapped);
+      return () => ipcRenderer.removeListener(IPC.databaseChanged, wrapped);
+    },
+  },
   bankExpenses: {
     importFile: (bank) => ipcRenderer.invoke(IPC.bankExpenseImport, bank),
   },
@@ -33,8 +46,6 @@ const api: CashNativeApi = {
       ipcRenderer.invoke(IPC.archiveSave, path, document, token),
     saveRecovery: (document) =>
       ipcRenderer.invoke(IPC.archiveRecovery, document),
-    restoreBackup: (path, token) =>
-      ipcRenderer.invoke(IPC.archiveRestore, path, token),
     inspect: (path) => ipcRenderer.invoke(IPC.archiveInspect, path),
   },
   credentials: {

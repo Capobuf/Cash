@@ -478,7 +478,7 @@ function ArchiveWorkspace({
         view={view}
         onView={navigate}
         onOpenUpdates={() => navigate('settings', 'application')}
-        onOpenBackup={() => navigate('settings', 'backup')}
+        onOpenBackup={() => navigate('settings', 'data')}
         years={years}
         selectedYear={financialYear}
         onYearChange={setSelectedYear}

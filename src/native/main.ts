@@ -1,15 +1,23 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   powerMonitor,
   shell,
 } from 'electron';
 import windowStateKeeper from 'electron-window-state';
-import { BackupManager } from './backups';
+import { DatabaseManager, type RestorePreview } from './database-manager';
+import {
+  configureDiagnostics,
+  databaseError,
+  diagnosticReport,
+} from './diagnostics';
 import { readBankStatement } from './bank-expense-import';
 import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { release } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import {
   createEmptyDocument,
@@ -20,14 +28,9 @@ import {
   type Fuel,
   type Result,
 } from '../domain/model';
-import {
-  archiveStorage,
-  closeAllArchives,
-  restoreArchiveCopy,
-  waitForArchiveSaves,
-} from './persistence';
+import { archiveStorage, closeAllArchives } from './persistence';
 import { previewMigration } from './legacy-import';
-import type { ArchiveSession, ConcurrencyToken } from '../shared/archive';
+import type { ConcurrencyToken } from '../shared/archive';
 import { runSqliteSmoke } from './sqlite-smoke';
 import {
   deleteFicToken,
@@ -73,11 +76,7 @@ import {
   removeFicLinkAtomically,
   type FicLinkServices,
 } from './fic-link';
-import {
-  readPreferences,
-  rememberArchive,
-  setFicClientId,
-} from './preferences';
+import { readPreferences, setFicClientId } from './preferences';
 import {
   calculateRoute,
   reverseCoordinates,
@@ -88,12 +87,9 @@ import {
 const {
   create: createArchive,
   open: openArchive,
-  save: saveArchive,
   inspect: inspectArchive,
   recovery: saveRecoveryCopy,
-  restore: restoreBackup,
   importJson: importJsonArchive,
-  close: closeArchive,
 } = archiveStorage;
 
 let window: BrowserWindow | null = null;
@@ -101,53 +97,41 @@ onFicQuota((observation) => {
   if (window && !window.isDestroyed())
     window.webContents.send(IPC.ficQuotaChanged, observation);
 });
-let current: ArchiveSession | null = null;
-let dirty = false;
 let closingApproved = false;
 let closePromptOpen = false;
 let backupClosePromptOpen = false;
-let restoreFileActive = false;
 let shuttingDown = false;
 const smokeArgument = process.argv.find((argument) =>
   argument.startsWith('--cash-storage-smoke='),
 );
 if (smokeArgument)
   app.setPath('userData', smokeArgument.slice('--cash-storage-smoke='.length));
-const backups = new BackupManager({
-  current: () => current,
-  dirty: () => dirty,
-  blocked: () =>
-    restoreFileActive ||
-    backupClosePromptOpen ||
-    closePromptOpen ||
-    shuttingDown,
-  defaultDestination: process.env.LOCALAPPDATA
+function send(channel: string, payload: unknown): void {
+  if (window && !window.isDestroyed())
+    window.webContents.send(channel, payload);
+}
+const db = new DatabaseManager({
+  userData: app.getPath('userData'),
+  defaultBackupDestination: process.env.LOCALAPPDATA
     ? join(process.env.LOCALAPPDATA, 'Cash', 'Backups')
     : '',
-  stagingRoot: join(app.getPath('userData'), 'backup-staging'),
-  changed: (state) => {
-    if (window && !window.isDestroyed())
-      window.webContents.send(IPC.backupChanged, state);
-  },
+  closing: () => backupClosePromptOpen || closePromptOpen || shuttingDown,
+  changed: (state) => send(IPC.databaseChanged, state),
+  backupChanged: (state) => send(IPC.backupChanged, state),
+  reloaded: (session) => send(IPC.appArchiveReloaded, session),
 });
 const hasSingleInstanceLock = smokeArgument
   ? true
   : app.requestSingleInstanceLock();
 
-function replaceCurrent(next: ArchiveSession): void {
-  if (current && current.path !== next.path) closeArchive(current.path);
-  current = next;
-  void backups.check();
-}
-
 if (process.platform === 'win32') app.setAppUserModelId('it.cash.desktop');
 
 function selectedPathValid(path: string): boolean {
-  return current?.path === path;
+  return db.current?.path === path;
 }
 function activeFicCompany(companyId: string): boolean {
-  return current?.document
-    ? requireActiveFic(current.document.settings, companyId).ok
+  return db.current?.document
+    ? requireActiveFic(db.current.document.settings, companyId).ok
     : false;
 }
 async function readFicToken(): Promise<Result<string>> {
@@ -162,16 +146,7 @@ const ficLinkServices: FicLinkServices = {
   readToken: readFicToken,
   writeToken: setFicToken,
   deleteToken: deleteFicToken,
-  save: (path, document, token) =>
-    selectedPathValid(path) && !current?.readOnly && !restoreFileActive
-      ? saveArchive(path, document, token)
-      : Promise.resolve(
-          err({
-            code: 'CONFLICT',
-            source: 'archive',
-            message: 'Archivio cambiato durante il collegamento.',
-          }),
-        ),
+  save: (path, document, token) => db.save(path, document, token),
 };
 async function observedOrs<T>(
   operation: string,
@@ -189,11 +164,8 @@ async function observedOrs<T>(
   return result;
 }
 async function selectOpen() {
-  if (restoreFileActive)
-    return err({
-      code: 'CONFLICT',
-      message: 'Attendi il completamento del ripristino.',
-    });
+  const busy = db.conflict('open');
+  if (busy) return err(busy);
   const choice = await dialog.showOpenDialog({
     title: 'Apri archivio Cash',
     properties: ['openFile'],
@@ -214,13 +186,11 @@ function unusedImportDestination(path: string): string {
     if (!existsSync(candidate)) return candidate;
   }
 }
-async function openWithMigration(path: string) {
-  if (restoreFileActive)
-    return err({
-      code: 'CONFLICT',
-      message: 'Attendi il completamento del ripristino.',
-    });
-  const result = await openArchive(path);
+function openWithMigration(path: string) {
+  return db.exclusive('open', () => openOrImport(path));
+}
+async function openOrImport(path: string) {
+  const result = await db.openArchive(path);
   if (!result.ok && result.error.code === 'MIGRATION_REQUIRED') {
     const preview = await previewMigration(path);
     if (!preview.ok) return preview;
@@ -280,71 +250,168 @@ async function openWithMigration(path: string) {
         defaultPath = unusedImportDestination(destination.filePath);
         continue;
       }
-      if (migrated.ok) {
-        const remembered = await rememberArchive(migrated.value.path);
-        if (!remembered.ok) {
-          if (current?.path !== migrated.value.path)
-            closeArchive(migrated.value.path);
-          return remembered;
+      return migrated.ok ? db.remember(migrated.value) : migrated;
+    }
+  }
+  return result.ok ? db.remember(result.value) : result;
+}
+
+/** Suggests the folder of the open archive's backups, else the backup root. */
+async function chooseRestoreFile() {
+  const preferences = await readPreferences();
+  if (!preferences.ok) return preferences;
+  const { backup, backupLast } = preferences.value;
+  const documentId = db.current?.token.documentId ?? backupLast?.documentId;
+  const archiveFolder =
+    backup && documentId
+      ? join(
+          backup.destination,
+          'Cash-Backups',
+          backup.installationId,
+          documentId,
+        )
+      : undefined;
+  const choice = await dialog.showOpenDialog({
+    title: 'Ripristina da backup',
+    defaultPath:
+      archiveFolder && existsSync(archiveFolder)
+        ? archiveFolder
+        : (backup?.destination ??
+          (backupLast ? dirname(backupLast.path) : undefined)),
+    properties: ['openFile'],
+    filters: [{ name: 'Backup Cash SQLite', extensions: ['sqlite'] }],
+  });
+  return choice.canceled || !choice.filePaths[0]
+    ? err({ code: 'CANCELLED', message: 'Ripristino annullato.' })
+    : ok(choice.filePaths[0]);
+}
+async function confirmRestore({
+  inspection,
+  destination,
+  replacesCurrent,
+}: RestorePreview): Promise<boolean> {
+  const choice = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Ripristina dati',
+    message: `Ripristinare i dati salvati il ${new Date(inspection.header.updatedAt).toLocaleString('it-IT')}?`,
+    detail: `${
+      replacesCurrent
+        ? 'I dati attuali saranno sostituiti: prima Cash ne conserva una copia di sicurezza.'
+        : 'Se l’archivio esistente non si apre, Cash lo sposta in quarantena senza eliminarlo.'
+    }\n\nArchivio:\n${destination}\n\nLe credenziali Fatture in Cloud e OpenRouteService e le preferenze della postazione restano invariate.`,
+    buttons: ['Annulla', 'Ripristina'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return choice.response === 1;
+}
+
+/** Support report: versions, states and recent events, without data or paths. */
+async function diagnostics(): Promise<string> {
+  const backup = await db.backups.refresh();
+  const count = (key: 'kind' | 'status') =>
+    backup.ok
+      ? backup.value.entries.reduce<Record<string, number>>(
+          (counts, entry) => ({
+            ...counts,
+            [entry[key]]: (counts[entry[key]] ?? 0) + 1,
+          }),
+          {},
+        )
+      : {};
+  const { phase, operation, error } = db.state;
+  return diagnosticReport({
+    'Versione Cash': app.getVersion(),
+    Electron: process.versions.electron,
+    Sistema: `${process.platform} ${release()} ${process.arch}`,
+    'Stato archivio': operation ? `${phase} (${operation})` : phase,
+    'Errore archivio': error ?? 'nessuno',
+    'Versione storage': db.current?.storageVersion ?? 'n/d',
+    'Versione schema': db.current?.document?.schemaVersion ?? 'n/d',
+    'Modifiche non salvate': db.dirty,
+    Backup: backup.ok
+      ? {
+          enabled: backup.value.config?.enabled,
+          intervalHours: backup.value.config?.intervalHours,
+          retention: backup.value.config?.retention,
+          destinationMissing: backup.value.destinationMissing,
+          unprotectedChanges: backup.value.unprotectedChanges,
+          error: backup.value.error,
+          warning: backup.value.warning,
         }
-        replaceCurrent(migrated.value);
-      }
-      return migrated;
-    }
-  }
-  if (result.ok) {
-    const remembered = await rememberArchive(result.value.path);
-    if (!remembered.ok) {
-      if (current?.path !== result.value.path) closeArchive(result.value.path);
-      return remembered;
-    }
-    replaceCurrent(result.value);
-  }
-  return result;
+      : backup.error,
+    'Copie per tipo': count('kind'),
+    'Copie per stato': count('status'),
+  });
 }
 
 function registerHandlers(): void {
-  ipcMain.handle(IPC.backupState, () => backups.refresh());
+  ipcMain.handle(IPC.backupState, () => db.backups.refresh());
   ipcMain.handle(IPC.backupConfigure, (_event, input) =>
-    backups.configure(input),
+    db.backups.configure(input),
   );
-  ipcMain.handle(IPC.backupRun, () => backups.run());
-  ipcMain.handle(IPC.backupVerify, (_event, id: string) => backups.verify(id));
-  ipcMain.handle(IPC.backupVerifyFile, async () => {
-    if (backups.busy || restoreFileActive)
-      return err({
-        code: 'CONFLICT',
-        source: 'backup',
-        message: 'Attendi il completamento dell’operazione corrente.',
-      });
-    restoreFileActive = true;
-    let staged: string | undefined;
+  ipcMain.handle(IPC.backupRun, () => db.backups.run());
+  ipcMain.handle(IPC.backupVerify, (_event, id: string) =>
+    db.backups.verify(id),
+  );
+  ipcMain.handle(IPC.databaseState, () => ok(db.state));
+  ipcMain.handle(IPC.diagnosticsCopy, async () => {
+    clipboard.writeText(await diagnostics());
+    return ok(undefined);
+  });
+  ipcMain.handle(IPC.diagnosticsExport, async () => {
+    const choice = await dialog.showSaveDialog({
+      title: 'Esporta rapporto diagnostico',
+      defaultPath: `Cash-diagnostica-${new Date().toISOString().slice(0, 10)}.txt`,
+      filters: [{ name: 'Testo', extensions: ['txt'] }],
+    });
+    if (choice.canceled || !choice.filePath)
+      return err({ code: 'CANCELLED', message: 'Esportazione annullata.' });
     try {
-      const choice = await dialog.showOpenDialog({
-        title: 'Verifica file backup Cash',
-        properties: ['openFile'],
-        filters: [{ name: 'Backup Cash SQLite', extensions: ['sqlite'] }],
-      });
-      if (choice.canceled || !choice.filePaths[0])
-        return err({ code: 'CANCELLED', message: 'Verifica annullata.' });
-      const verified = await backups.stageRestore(choice.filePaths[0]);
-      if (!verified.ok) return verified;
-      staged = verified.value.path;
-      return ok(verified.value.inspection);
+      await writeFile(choice.filePath, await diagnostics(), 'utf8');
+      return ok(choice.filePath);
     } catch (cause) {
-      return err({
-        code: 'IO',
-        source: 'backup',
-        message: 'Verifica del file non riuscita.',
-        details: [String(cause)],
-      });
-    } finally {
-      if (staged) await backups.releaseRestore(staged);
-      restoreFileActive = false;
+      return err(
+        databaseError(
+          cause,
+          'IO',
+          'Esportazione del rapporto non riuscita.',
+          'archive',
+        ),
+      );
     }
   });
+  ipcMain.handle(IPC.backupVerifyFile, () =>
+    db.exclusive('verify', async () => {
+      let staged: string | undefined;
+      try {
+        const choice = await dialog.showOpenDialog({
+          title: 'Verifica file backup Cash',
+          properties: ['openFile'],
+          filters: [{ name: 'Backup Cash SQLite', extensions: ['sqlite'] }],
+        });
+        if (choice.canceled || !choice.filePaths[0])
+          return err({ code: 'CANCELLED', message: 'Verifica annullata.' });
+        const verified = await db.backups.stageRestore(choice.filePaths[0]);
+        if (!verified.ok) return verified;
+        staged = verified.value.path;
+        return ok(verified.value.inspection);
+      } catch (cause) {
+        return err(
+          databaseError(
+            cause,
+            'IO',
+            'Verifica del file non riuscita.',
+            'backup',
+          ),
+        );
+      } finally {
+        if (staged) await db.backups.releaseRestore(staged);
+      }
+    }),
+  );
   ipcMain.handle(IPC.backupRecreateDirectory, () =>
-    backups.recreateDirectory(),
+    db.backups.recreateDirectory(),
   );
   ipcMain.handle(IPC.backupSelectDirectory, async () => {
     const choice = await dialog.showOpenDialog({
@@ -353,10 +420,10 @@ function registerHandlers(): void {
     });
     if (choice.canceled || !choice.filePaths[0])
       return err({ code: 'CANCELLED', message: 'Selezione annullata.' });
-    return backups.selectDirectory(choice.filePaths[0]);
+    return db.backups.selectDirectory(choice.filePaths[0]);
   });
   ipcMain.handle(IPC.backupOpenFolder, async () => {
-    const destination = await backups.destination();
+    const destination = await db.backups.destination();
     if (!destination.ok) return destination;
     const message = await shell.openPath(destination.value);
     return message
@@ -364,123 +431,19 @@ function registerHandlers(): void {
       : ok(undefined);
   });
   ipcMain.handle(IPC.backupReveal, async (_event, id: string) => {
-    const entry = await backups.managedEntry(id);
+    const entry = await db.backups.managedEntry(id);
     if (!entry.ok) return entry;
     shell.showItemInFolder(entry.value.path);
     return ok(undefined);
   });
-  ipcMain.handle(IPC.backupRestore, async (_event, id?: string) => {
-    if (
-      backups.busy ||
-      restoreFileActive ||
-      backupClosePromptOpen ||
-      closePromptOpen
-    )
-      return err({
-        code: 'CONFLICT',
-        source: 'backup',
-        message: 'Attendi il completamento dell’operazione corrente.',
-      });
-    restoreFileActive = true;
-    let previous: ArchiveSession | null;
-    let staged: string | undefined;
-    try {
-      await waitForArchiveSaves();
-      previous = current;
-      let source: string;
-      if (id !== undefined) {
-        const selected = await backups.managedEntry(id);
-        if (!selected.ok) return selected;
-        source = selected.value.path;
-      } else {
-        const preferences = await readPreferences();
-        if (!preferences.ok) return preferences;
-        const { backup, backupLast } = preferences.value;
-        const documentId = previous?.token.documentId ?? backupLast?.documentId;
-        const archiveFolder =
-          backup && documentId
-            ? join(
-                backup.destination,
-                'Cash-Backups',
-                backup.installationId,
-                documentId,
-              )
-            : undefined;
-        const defaultPath =
-          archiveFolder && existsSync(archiveFolder)
-            ? archiveFolder
-            : (backup?.destination ??
-              (backupLast ? dirname(backupLast.path) : undefined));
-        const choice = await dialog.showOpenDialog({
-          title: 'Ripristina da backup',
-          defaultPath,
-          properties: ['openFile'],
-          filters: [{ name: 'Backup Cash SQLite', extensions: ['sqlite'] }],
-        });
-        if (choice.canceled || !choice.filePaths[0])
-          return err({ code: 'CANCELLED', message: 'Ripristino annullato.' });
-        source = choice.filePaths[0];
-      }
-      const prepared = await backups.stageRestore(source);
-      if (!prepared.ok) return prepared;
-      staged = prepared.value.path;
-      const { header, size } = prepared.value.inspection;
-      const destination = join(app.getPath('userData'), 'Cash.sqlite');
-      const confirmation = await dialog.showMessageBox({
-        type: 'question',
-        title: 'Ripristina da backup',
-        message: `Ripristinare la revisione ${header.revision}?`,
-        detail: `Archivio: ${header.documentId}\nDati aggiornati: ${new Date(header.updatedAt).toLocaleString('it-IT')}\nDimensione: ${size.toLocaleString('it-IT')} byte\n\nIl backup verificato sarà ripristinato nell’archivio predefinito di Cash:\n${destination}\n\nSe esiste già, ne verrà conservata una copia datata prima di sostituirne i dati. Le credenziali FIC/ORS e le preferenze della postazione resteranno invariate.`,
-        buttons: ['Annulla', 'Ripristina'],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      if (confirmation.response !== 1)
-        return err({ code: 'CANCELLED', message: 'Ripristino annullato.' });
-      if (current !== previous)
-        return err({
-          code: 'CONFLICT',
-          message:
-            'Archivio cambiato durante il ripristino. Ripeti l’operazione.',
-        });
-      const result = await restoreArchiveCopy(staged, destination, true);
-      if (!result.ok) return result;
-      if (current !== previous) {
-        closeArchive(result.value.path);
-        return err({
-          code: 'CONFLICT',
-          source: 'backup',
-          message:
-            'Archivio cambiato durante la creazione della copia ripristinata.',
-          action:
-            'La nuova copia è conservata. Riaprila esplicitamente oppure ripeti il ripristino.',
-        });
-      }
-      const remembered = await rememberArchive(result.value.path);
-      if (!remembered.ok) {
-        if (previous?.path === result.value.path) {
-          replaceCurrent(result.value);
-          window?.webContents.send(IPC.appArchiveReloaded, result.value);
-        } else closeArchive(result.value.path);
-        return remembered;
-      }
-      replaceCurrent(result.value);
-      return result;
-    } catch (cause) {
-      return err({
-        code: 'IO',
-        source: 'backup',
-        message: 'Ripristino non riuscito. La sessione corrente è conservata.',
-        details: [String(cause)],
-      });
-    } finally {
-      if (staged) await backups.releaseRestore(staged);
-      restoreFileActive = false;
-      void backups.check();
-    }
-  });
+  ipcMain.handle(IPC.backupRestore, (_event, id?: string) =>
+    db.restore(
+      () => (id === undefined ? chooseRestoreFile() : db.historySource(id)),
+      confirmRestore,
+    ),
+  );
   ipcMain.handle(IPC.bankExpenseImport, async (_event, bank: unknown) => {
-    if (!current?.document || current.readOnly)
+    if (!db.current?.document || db.current.readOnly)
       return err({
         code: 'VALIDATION',
         message: 'Apri un archivio modificabile prima di importare.',
@@ -510,34 +473,22 @@ function registerHandlers(): void {
     if (!result.ok && result.error.code === 'FILE_NOT_FOUND') return ok(null);
     return result;
   });
-  ipcMain.handle(IPC.archiveCreate, async (_event, document: CashDocument) => {
-    if (restoreFileActive)
-      return err({
-        code: 'CONFLICT',
-        message: 'Attendi il completamento del ripristino.',
+  ipcMain.handle(IPC.archiveCreate, (_event, document: CashDocument) =>
+    db.exclusive('open', async () => {
+      const choice = await dialog.showSaveDialog({
+        title: 'Crea archivio Cash',
+        defaultPath: join(app.getPath('userData'), 'Cash.sqlite'),
+        filters: [{ name: 'Archivio Cash', extensions: ['sqlite'] }],
       });
-    const choice = await dialog.showSaveDialog({
-      title: 'Crea archivio Cash',
-      defaultPath: join(app.getPath('userData'), 'Cash.sqlite'),
-      filters: [{ name: 'Archivio Cash', extensions: ['sqlite'] }],
-    });
-    if (choice.canceled || !choice.filePath)
-      return err({ code: 'CANCELLED', message: 'Creazione annullata.' });
-    const result = await createArchive(
-      choice.filePath,
-      document ?? createEmptyDocument(),
-    );
-    if (result.ok) {
-      const remembered = await rememberArchive(result.value.path);
-      if (!remembered.ok) {
-        if (current?.path !== result.value.path)
-          closeArchive(result.value.path);
-        return remembered;
-      }
-      replaceCurrent(result.value);
-    }
-    return result;
-  });
+      if (choice.canceled || !choice.filePath)
+        return err({ code: 'CANCELLED', message: 'Creazione annullata.' });
+      const result = await createArchive(
+        choice.filePath,
+        document ?? createEmptyDocument(),
+      );
+      return result.ok ? db.remember(result.value) : result;
+    }),
+  );
   ipcMain.handle(
     IPC.archiveSave,
     async (
@@ -545,25 +496,12 @@ function registerHandlers(): void {
       path: string,
       document: CashDocument,
       token: ConcurrencyToken,
-    ) => {
-      if (!selectedPathValid(path) || current?.readOnly || restoreFileActive)
-        return err({
-          code: 'CONFLICT',
-          source: 'archive',
-          message: 'Sessione archivio non valida o in sola lettura.',
-        });
-      const savingSession = current;
-      const result = await saveArchive(path, document, token);
-      if (result.ok && current === savingSession) {
-        replaceCurrent(result.value);
-      }
-      return result;
-    },
+    ) => db.save(path, document, token),
   );
   ipcMain.handle(
     IPC.archiveRecovery,
     async (_event, document: CashDocument) => {
-      if (restoreFileActive)
+      if (db.operation === 'restore')
         return err({
           code: 'CONFLICT',
           message: 'Attendi il completamento del ripristino.',
@@ -579,47 +517,6 @@ function registerHandlers(): void {
           message: 'Salvataggio copia annullato.',
         });
       return saveRecoveryCopy(choice.filePath, document);
-    },
-  );
-  ipcMain.handle(
-    IPC.archiveRestore,
-    async (_event, path: string, token: ConcurrencyToken) => {
-      if (
-        !selectedPathValid(path) ||
-        current?.readOnly ||
-        restoreFileActive ||
-        backups.running
-      )
-        return err({
-          code: 'CONFLICT',
-          source: 'archive',
-          message: 'Sessione archivio non valida o in sola lettura.',
-        });
-      const restoringSession = current;
-      const choice = await dialog.showMessageBox({
-        type: 'warning',
-        title: 'Ripristina versione precedente',
-        message: 'Ripristinare la precedente versione valida?',
-        detail:
-          'Cash conserverà copie datate sia del file corrente sia del backup e creerà una nuova identità archivio.',
-        buttons: ['Annulla', 'Ripristina'],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      if (choice.response !== 1)
-        return err({
-          code: 'CANCELLED',
-          source: 'archive',
-          message: 'Ripristino annullato.',
-        });
-      if (current !== restoringSession)
-        return err({
-          code: 'CONFLICT',
-          message: 'Archivio cambiato durante la conferma del ripristino.',
-        });
-      const result = await restoreBackup(path, token);
-      if (result.ok && current === restoringSession) current = result.value;
-      return result;
     },
   );
   ipcMain.handle(IPC.archiveInspect, (_event, path: string) =>
@@ -731,18 +628,18 @@ function registerHandlers(): void {
         concurrencyToken: ConcurrencyToken;
       },
     ) => {
-      if (!selectedPathValid(input.path) || current?.readOnly)
+      if (!selectedPathValid(input.path) || db.current?.readOnly)
         return err({
           code: 'CONFLICT',
           source: 'archive',
           message: 'Sessione archivio non valida o in sola lettura.',
         });
-      const linkingSession = current;
+      const linkingSession = db.current;
       const saved = await commitFicActivation(input, {
         ...ficLinkServices,
         save: (path, document, token) =>
-          current === linkingSession && !restoreFileActive
-            ? saveArchive(path, document, token)
+          db.current === linkingSession
+            ? db.save(path, document, token)
             : Promise.resolve(
                 err({
                   code: 'CONFLICT',
@@ -750,8 +647,6 @@ function registerHandlers(): void {
                 }),
               ),
       });
-      if (!saved.ok) return saved;
-      if (current === linkingSession) current = saved.value;
       return saved;
     },
   );
@@ -765,18 +660,18 @@ function registerHandlers(): void {
         concurrencyToken: ConcurrencyToken;
       },
     ) => {
-      if (!selectedPathValid(input.path) || current?.readOnly)
+      if (!selectedPathValid(input.path) || db.current?.readOnly)
         return err({
           code: 'CONFLICT',
           source: 'archive',
           message: 'Sessione archivio non valida o in sola lettura.',
         });
-      const linkingSession = current;
+      const linkingSession = db.current;
       const saved = await removeFicLinkAtomically(input, {
         ...ficLinkServices,
         save: (path, document, token) =>
-          current === linkingSession && !restoreFileActive
-            ? saveArchive(path, document, token)
+          db.current === linkingSession
+            ? db.save(path, document, token)
             : Promise.resolve(
                 err({
                   code: 'CONFLICT',
@@ -784,8 +679,6 @@ function registerHandlers(): void {
                 }),
               ),
       });
-      if (!saved.ok) return saved;
-      if (current === linkingSession) current = saved.value;
       return saved;
     },
   );
@@ -796,7 +689,7 @@ function registerHandlers(): void {
         !input ||
         typeof input.companyId !== 'string' ||
         !activeFicCompany(input.companyId) ||
-        current?.readOnly
+        db.current?.readOnly
       )
         return err({
           code: 'VALIDATION',
@@ -804,13 +697,13 @@ function registerHandlers(): void {
           message:
             'Aggiornamento non disponibile: verificare archivio e azienda Fatture in Cloud attiva.',
         });
-      const session = current;
+      const session = db.current;
       const token = await readFicToken();
       if (!token.ok) return token;
       const result = await syncFinancialData(input.companyId, token.value);
       if (
-        current?.path !== session?.path ||
-        current?.token.documentId !== session?.token.documentId ||
+        db.current?.path !== session?.path ||
+        db.current?.token.documentId !== session?.token.documentId ||
         !activeFicCompany(input.companyId)
       )
         return err({
@@ -836,13 +729,13 @@ function registerHandlers(): void {
           message:
             'Verifica non disponibile: attiva il collegamento all’azienda.',
         });
-      const session = current;
+      const session = db.current;
       const token = await readFicToken();
       if (!token.ok) return token;
       const result = await verifyPermissions(input.companyId, token.value);
       if (
-        current?.path !== session?.path ||
-        current?.token.documentId !== session?.token.documentId ||
+        db.current?.path !== session?.path ||
+        db.current?.token.documentId !== session?.token.documentId ||
         !activeFicCompany(input.companyId)
       )
         return err({
@@ -854,7 +747,7 @@ function registerHandlers(): void {
     },
   );
   ipcMain.handle(IPC.ficQuota, () => {
-    const companyId = current?.document?.settings.fic.company?.id;
+    const companyId = db.current?.document?.settings.fic.company?.id;
     return ok(companyId ? getFicQuota(companyId) : null);
   });
   ipcMain.handle(
@@ -888,8 +781,8 @@ function registerHandlers(): void {
       _event,
       input: { companyId: string; client: FicCreateClientInput },
     ) => {
-      const session = current;
-      if (!input || !activeFicCompany(input.companyId) || current?.readOnly)
+      const session = db.current;
+      if (!input || !activeFicCompany(input.companyId) || db.current?.readOnly)
         return err({
           code: 'VALIDATION',
           source: 'FattureInCloud',
@@ -899,9 +792,9 @@ function registerHandlers(): void {
       const token = await readFicToken();
       if (!token.ok) return token;
       if (
-        current !== session ||
+        db.current !== session ||
         !activeFicCompany(input.companyId) ||
-        current?.readOnly
+        db.current?.readOnly
       )
         return err({
           code: 'CONFLICT',
@@ -932,7 +825,7 @@ function registerHandlers(): void {
     async (_event, input: { companyId: string; productId: string }) => {
       if (
         !activeFicCompany(input.companyId) ||
-        current?.document?.settings.fic.product?.id !== input.productId
+        db.current?.document?.settings.fic.product?.id !== input.productId
       )
         return err({
           code: 'VALIDATION',
@@ -979,7 +872,7 @@ function registerHandlers(): void {
         error,
         diagnostic: `Non inviato: ${error.message}`,
       });
-    const session = current;
+    const session = db.current;
     const quote = session?.document?.quotes.find((quote) =>
       quote.exportAttempts.some((attempt) => attempt.id === input?.attemptId),
     );
@@ -989,9 +882,9 @@ function registerHandlers(): void {
     if (
       !input ||
       !activeFicCompany(input.companyId) ||
-      current?.readOnly ||
-      dirty ||
-      current?.document?.settings.fic.product?.id !== input.productId ||
+      db.current?.readOnly ||
+      db.dirty ||
+      db.current?.document?.settings.fic.product?.id !== input.productId ||
       !attempt ||
       attempt.outcome !== 'pending' ||
       attempt.companyId !== input.companyId ||
@@ -1032,8 +925,12 @@ function registerHandlers(): void {
         token.value,
       );
       if (!entity.ok) return notSent(entity.error);
-      // Only dispatch after authoritative verification and a still-current saved attempt.
-      if (current !== session || dirty || !activeFicCompany(input.companyId))
+      // Only dispatch after authoritative verification and a still-db.current saved attempt.
+      if (
+        db.current !== session ||
+        db.dirty ||
+        !activeFicCompany(input.companyId)
+      )
         return notSent({
           code: 'CONFLICT',
           source: 'archive',
@@ -1058,23 +955,12 @@ function registerHandlers(): void {
   ipcMain.handle(IPC.updateDownload, () => downloadCashUpdate());
   ipcMain.handle(IPC.updateOpenReleases, () => openCashReleases());
   ipcMain.handle(IPC.updateInstall, () => {
-    if (backups.busy || restoreFileActive || backupClosePromptOpen)
-      return err({
-        code: 'CONFLICT',
-        message:
-          'Attendi il completamento del backup o del ripristino prima di installare l’aggiornamento.',
-        action: 'Consulta Impostazioni → Backup.',
-      });
-    if (dirty)
-      return err({
-        code: 'CONFLICT',
-        message: 'Salva le modifiche all’archivio prima di aggiornare Cash.',
-      });
-    return installCashUpdate();
+    const busy = db.conflict('update');
+    return busy ? err(busy) : installCashUpdate();
   });
   ipcMain.on(IPC.appDirty, (_event, value: boolean) => {
-    dirty = value;
-    if (!dirty) void backups.check();
+    db.dirty = value;
+    if (!value) void db.backups.check();
   });
   ipcMain.on(IPC.appResolveClose, (_event, choice: 'discard' | 'cancel') => {
     closePromptOpen = false;
@@ -1086,42 +972,42 @@ function registerHandlers(): void {
 }
 
 async function detectExternalChange(): Promise<void> {
-  if (!current || !window || restoreFileActive) return;
-  const observed = current;
+  if (!db.current || !window || db.operation) return;
+  const observed = db.current;
   const disk = await inspectArchive(observed.path);
-  if (current !== observed) return;
+  if (db.current !== observed) return;
   if (!disk.ok) {
     window.webContents.send(IPC.appExternal, disk.error);
     return;
   }
   if (
-    !dirty &&
-    disk.value.header.documentId === current.token.documentId &&
-    disk.value.header.revision > current.token.revision
+    !db.dirty &&
+    disk.value.header.documentId === db.current.token.documentId &&
+    disk.value.header.revision > db.current.token.revision
   ) {
-    const reloaded = await openArchive(current.path);
-    if (current !== observed) return;
+    const reloaded = await openArchive(db.current.path);
+    if (db.current !== observed) return;
     if (reloaded.ok && reloaded.value.document) {
-      current = reloaded.value;
+      db.replace(reloaded.value);
       window.webContents.send(IPC.appArchiveReloaded, reloaded.value);
       return;
     }
   }
   const mismatch =
-    disk.value.header.documentId !== current.token.documentId ||
-    disk.value.header.revision !== current.token.revision;
+    disk.value.header.documentId !== db.current.token.documentId ||
+    disk.value.header.revision !== db.current.token.revision;
   if (mismatch)
     window.webContents.send(IPC.appExternal, {
       code: 'CONFLICT',
       source: 'archive',
-      message: dirty
+      message: db.dirty
         ? 'Il file è cambiato altrove mentre esistono modifiche locali.'
         : 'È disponibile una versione diversa del file.',
-      action: dirty
+      action: db.dirty
         ? 'Salvare una copia di recupero o scartare e ricaricare.'
         : 'Confrontare i metadati e riaprire esplicitamente l’archivio.',
       details: [
-        `Caricato: ${current.token.documentId} rev. ${current.token.revision}`,
+        `Caricato: ${db.current.token.documentId} rev. ${db.current.token.revision}`,
         `Disco: ${disk.value.header.documentId} rev. ${disk.value.header.revision}`,
       ],
     });
@@ -1173,11 +1059,11 @@ async function createWindow(): Promise<void> {
       history.goForward();
   });
   createdWindow.on('close', (event) => {
-    if (restoreFileActive) {
+    if (db.operation) {
       event.preventDefault();
       return;
     }
-    if (backups.running || backupClosePromptOpen) {
+    if (db.backups.running || backupClosePromptOpen) {
       event.preventDefault();
       if (!backupClosePromptOpen) {
         backupClosePromptOpen = true;
@@ -1199,7 +1085,7 @@ async function createWindow(): Promise<void> {
               backupClosePromptOpen = false;
               return;
             }
-            await backups.finish(choice.response === 1);
+            await db.backups.finish(choice.response === 1);
             backupClosePromptOpen = false;
             shuttingDown = true;
             createdWindow.close();
@@ -1210,7 +1096,7 @@ async function createWindow(): Promise<void> {
       }
       return;
     }
-    if (!dirty || closingApproved) return;
+    if (!db.dirty || closingApproved) return;
     event.preventDefault();
     if (!closePromptOpen) {
       closePromptOpen = true;
@@ -1221,6 +1107,10 @@ async function createWindow(): Promise<void> {
 
 if (smokeArgument) {
   app.whenReady().then(async () => {
+    configureDiagnostics({
+      directory: join(app.getPath('userData'), 'logs'),
+      appVersion: app.getVersion(),
+    });
     try {
       await runSqliteSmoke(smokeArgument.slice('--cash-storage-smoke='.length));
       app.exit(0);
@@ -1238,6 +1128,10 @@ else {
     window.focus();
   });
   app.whenReady().then(() => {
+    configureDiagnostics({
+      directory: join(app.getPath('userData'), 'logs'),
+      appVersion: app.getVersion(),
+    });
     initializeCashUpdates((status) => {
       if (window && !window.isDestroyed())
         window.webContents.send(IPC.updateChanged, status);
@@ -1248,8 +1142,8 @@ else {
       void checkCashUpdates();
     });
     setInterval(() => void detectExternalChange(), 30_000);
-    setInterval(() => void backups.check(), 15 * 60_000);
-    powerMonitor.on('resume', () => void backups.check());
+    setInterval(() => void db.backups.check(), 15 * 60_000);
+    powerMonitor.on('resume', () => void db.backups.check());
   });
   app.on('will-quit', () => closeAllArchives());
   app.on('window-all-closed', () => {

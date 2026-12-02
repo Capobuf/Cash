@@ -162,12 +162,11 @@ Apri **Spese → Riepilogo** per controllare il totale delle spese incluse, quan
 
 ## Archivio, backup e aggiornamenti
 
-- Controlla lo stato **Salvato** prima di chiudere l'app o cambiare archivio.
-- Apri **Impostazioni → Archivio** per vedere il file corrente o creare una copia di recupero.
-- In **Impostazioni → Backup** puoi eseguire, verificare e ripristinare copie di sicurezza.
+- Controlla lo stato **Salvato**, in alto a destra, prima di chiudere l'app o cambiare archivio. Accanto compare un avviso solo quando i dati richiedono attenzione.
+- **Impostazioni → Dati e backup** raccoglie tutto il resto: archivio in uso, apertura di un altro archivio, copia di recupero, backup, cronologia, ripristino e diagnostica.
 - In **Impostazioni → Applicazione** trovi le informazioni sulla versione e sugli aggiornamenti disponibili per la modalità di esecuzione.
 
-Per i dettagli sulla protezione dei file e su Google Drive, vedi [Configurazione iniziale → Backup](configurazione-iniziale.md#6-backup).
+Quando una nuova versione di Cash apre un archivio creato da una versione precedente, lo aggiorna in automatico dopo averne creato una copia di sicurezza verificata; se l'aggiornamento non riesce, l'archivio resta com'era. Per i dettagli vedi [Configurazione iniziale → Dati e backup](configurazione-iniziale.md#6-dati-e-backup).
 
 ## Un flusso pratico
 

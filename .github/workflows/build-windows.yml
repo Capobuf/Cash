@@ -35,6 +35,10 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Archives and backups of distributed releases must open, migrate and restore.
+      - name: Release compatibility
+        run: npm run test:compatibility -- --bail=1
+
       - name: Test
         run: npm test -- --exclude 'tests/performance/**' --bail=1
 
