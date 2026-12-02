@@ -35,6 +35,7 @@ import {
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useAppState } from '@/hooks/use-app-state';
+import { useHistoryState } from '@/hooks/use-history-state';
 import { state, type AppState, type ArchiveDecision } from './state';
 import type { DeleteTarget, View } from './types';
 import { CatalogView } from './views/CatalogView';
@@ -76,7 +77,9 @@ export function App() {
 function AppContent() {
   const appState = useAppState(state);
   const [initializing, setInitializing] = useState(true);
-  const [view, setView] = useState<View>('dashboard');
+  const [view, setView] = useHistoryState<View>('view', 'dashboard', {
+    resetsOthers: true,
+  });
   const [decisionResolver, setDecisionResolver] = useState<
     ((choice: ArchiveDecision) => void) | null
   >(null);

@@ -31,6 +31,7 @@ import {
   type MonthRange,
 } from '../../domain/financial-overview';
 import { PeriodTimeline } from '@/components/PeriodTimeline';
+import { useHistoryState } from '@/hooks/use-history-state';
 import type { FicFinancialSnapshot } from '../../domain/model';
 import { d, money, sumMoney } from '../../domain/decimal';
 import {
@@ -763,7 +764,11 @@ export function FinancialOverviewDashboard({
   actions?: ReactNode;
 } & FiscalCorrectionControls) {
   const [range, setRange] = useState<MonthRange>();
-  const [detail, setDetail] = useState<DetailTarget>();
+  // In history: the mouse back button closes the detail (see useHistoryState).
+  const [detail, setDetail] = useHistoryState<DetailTarget | undefined>(
+    'financialDetail',
+    undefined,
+  );
   // Category totals from the period's outflows: a parent counts each movement once, children included.
   const periodOutflows = overview.outflows.filter((row) =>
     inMonthRange(row.date, range),

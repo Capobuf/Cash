@@ -1165,6 +1165,13 @@ async function createWindow(): Promise<void> {
   await createdWindow.loadFile(join(__dirname, '../renderer/index.html'));
   reveal();
   createdWindow.on('focus', () => void detectExternalChange());
+  // Mouse back/forward buttons (Windows app-command) walk the renderer's in-page history.
+  createdWindow.on('app-command', (_event, command) => {
+    const history = createdWindow.webContents.navigationHistory;
+    if (command === 'browser-backward' && history.canGoBack()) history.goBack();
+    if (command === 'browser-forward' && history.canGoForward())
+      history.goForward();
+  });
   createdWindow.on('close', (event) => {
     if (restoreFileActive) {
       event.preventDefault();
