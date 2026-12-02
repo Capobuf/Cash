@@ -350,9 +350,9 @@ describe('esclusione dai conteggi bancari', () => {
       expect(flow.nodes.find((node) => node.key === 'bank')?.amount).toBe(
         '100.00',
       );
-      expect(
-        flow.nodes.some((node) => node.name === 'Imposte P.IVA già pagate'),
-      ).toBe(false);
+      expect(flow.nodes.some((node) => node.name === 'Imposte versate')).toBe(
+        false,
+      );
       if (source === 'spesa') taxExpense.excludedFromCalculations = false;
       else if (source === 'categoria') tax.excludedFromCalculations = false;
       else doc.bankExpenseRules = [];

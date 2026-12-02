@@ -863,10 +863,10 @@ export async function runUiChecks() {
     for (const [label, explanation] of [
       ['Come interpretare il valore orario', 'non una tariffa obbligatoria'],
       ['Capacità Cliente', 'giorni disponibili'],
-      ['Incassato', 'Obiettivo 2026'],
-      ['Fatturato emesso', 'Obiettivo 2026'],
-      ['Uscite dal conto', 'uscite incluse nei conteggi. Uscite / Incassato'],
-      ['Ancora da versare', 'Totale commercialista: 12.582,66'],
+      ['Incassato', 'anche su fatture di anni precedenti'],
+      ['Fatturato', 'importo lordo'],
+      ['Uscite dai Conti', 'imposte versate incluse'],
+      ['Imposte da Versare', 'Totale versamenti 2026'],
       ['Come leggere il flusso delle spese', 'Più categorie'],
       [
         'Perché i totali delle categorie non sono sommabili',
@@ -1170,7 +1170,8 @@ export async function runUiChecks() {
     );
     check(
       !document.querySelector('[data-slot=skeleton]') &&
-        document.body.innerText.includes('Snapshot precedente') &&
+        document.querySelector('[aria-label="Indicatori principali"]') &&
+        document.querySelector('[aria-label="Sincronizzazione in corso"]') &&
         doc.financialSnapshot === snapshot,
       'Refresh replaced or hid the previous financial snapshot',
     );
@@ -1187,7 +1188,9 @@ export async function runUiChecks() {
       />,
     );
     check(
-      document.body.innerText.includes('Ultimo aggiornamento non riuscito'),
+      document.querySelector(
+        '[aria-label^="Ultimo aggiornamento non riuscito"]',
+      ),
       'Financial sync error hidden',
     );
     await render(null);

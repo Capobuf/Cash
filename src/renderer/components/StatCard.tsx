@@ -23,10 +23,13 @@ const columns: Record<number, string> = {
 /** Panel holding a row of StatCards, divided by hairlines (DEV-21). */
 export function StatGroup({
   title,
+  stacked = false,
   className,
   children,
 }: {
   title?: string;
+  /** One cell per row, stretched to the panel height. */
+  stacked?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -42,7 +45,14 @@ export function StatGroup({
           {title}
         </p>
       ) : null}
-      <div className={cn('grid min-w-0', columns[count])}>{children}</div>
+      <div
+        className={cn(
+          'grid min-w-0',
+          stacked ? 'flex-1 auto-rows-fr' : columns[count],
+        )}
+      >
+        {children}
+      </div>
     </Card>
   );
 }
@@ -56,6 +66,7 @@ export function StatCard({
   emptyValue = '—',
   tone = 'default',
   action,
+  onOpen,
   className,
   children,
 }: {
@@ -67,6 +78,8 @@ export function StatCard({
   emptyValue?: string;
   tone?: keyof typeof tones;
   action?: ReactNode;
+  /** Makes the whole cell open the KPI detail; controls inside stay usable above it. */
+  onOpen?: () => void;
   className?: string;
   children?: ReactNode;
 }) {
@@ -77,7 +90,9 @@ export function StatCard({
     // The offset shadow draws the left/top hairline; the panel clips it on outer edges.
     <div
       className={cn(
-        'flex min-w-0 flex-col gap-1.5 p-4 shadow-[-1px_-1px_0_var(--border)]',
+        'relative flex min-w-0 flex-col gap-1.5 p-4 shadow-[-1px_-1px_0_var(--border)]',
+        onOpen &&
+          'transition-colors hover:bg-muted/40 has-[[data-stat-open]:focus-visible]:outline-2 has-[[data-stat-open]:focus-visible]:-outline-offset-2 has-[[data-stat-open]:focus-visible]:outline-ring',
         className,
       )}
     >
@@ -90,7 +105,7 @@ export function StatCard({
           <Tooltip>
             <TooltipTrigger
               aria-describedby={helpId}
-              className="cursor-help rounded-sm text-left underline decoration-muted-foreground/50 decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+              className="relative z-10 cursor-help rounded-sm text-left underline decoration-muted-foreground/50 decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
             >
               {title}
             </TooltipTrigger>
@@ -110,12 +125,29 @@ export function StatCard({
             : 'text-2xl text-foreground',
         )}
       >
-        {missing ? emptyValue : value}
+        {onOpen ? (
+          // Stretched button: its ::after covers the cell, so the whole card is one click target.
+          <button
+            type="button"
+            data-stat-open=""
+            aria-label={`${title}: apri il dettaglio`}
+            onClick={onOpen}
+            className="text-left outline-none after:absolute after:inset-0 after:z-[1] after:cursor-pointer"
+          >
+            {missing ? emptyValue : value}
+          </button>
+        ) : missing ? (
+          emptyValue
+        ) : (
+          value
+        )}
       </p>
       {footer.length || action ? (
         <div className="space-y-2 pt-1 text-xs text-muted-foreground">
           {footer}
-          {action ? <div className="flex justify-end">{action}</div> : null}
+          {action ? (
+            <div className="relative z-10 flex justify-end">{action}</div>
+          ) : null}
         </div>
       ) : null}
     </div>

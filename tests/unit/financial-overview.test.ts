@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FinancialOverviewDashboard } from '../../src/renderer/components/FinancialOverviewDashboard';
-import { FinancialCharts } from '../../src/renderer/components/FinancialDashboard';
+import {
+  FinancialDetails,
+  type DetailTarget,
+} from '../../src/renderer/components/FinancialDetails';
 import { DataTable } from '../../src/renderer/components/ui/data-table';
 import { aggregateCollectionsByClient } from '../../src/domain/financial-analysis';
 import { buildBankExpenseFlow } from '../../src/domain/bank-expense-flow';
@@ -10,6 +13,8 @@ import {
   buildFinancialOverviewFlow,
   calculateFinancialOverview,
   calculateFiscalReserve,
+  inMonthRange,
+  periodTotals,
 } from '../../src/domain/financial-overview';
 import { d, money, sumMoney } from '../../src/domain/decimal';
 import {
@@ -68,6 +73,18 @@ const htmlFor = (result: ReturnType<typeof overview>) =>
   renderToStaticMarkup(
     createElement(FinancialOverviewDashboard, { overview: result }),
   );
+// Details are on demand (DEV-21): render the drill-down tab directly.
+const detailsFor = (
+  result: ReturnType<typeof overview>,
+  tab: DetailTarget['tab'] = 'fiscal',
+) =>
+  renderToStaticMarkup(
+    createElement(FinancialDetails, {
+      overview: result,
+      target: { tab },
+      onOpen: () => {},
+    }),
+  );
 
 function expectConservativeFlow(
   flow: ReturnType<typeof buildFinancialOverviewFlow>,
@@ -114,26 +131,21 @@ describe('panoramica finanziaria unificata', () => {
       outstandingInvoiceCount: 2,
       overdueInvoiceCount: 1,
     });
-    const card = htmlFor(result)
-      .split('Da incassare')[1]!
-      .split('Imposte P.IVA')[0]!;
+    // The Incassato cell carries the open balance; overdue count opens the same detail.
+    const cell = (html: string) =>
+      html.split('>Incassato<')[1]!.split('Uscite dai Conti')[0]!;
+    const card = cell(htmlFor(result));
+    expect(card).toContain('Da incassare');
     expect(card).toContain('6.500,00');
-    expect(card).toContain('2.500,00');
-    expect(card).toContain('2 fatture aperte');
     expect(card).toContain('1 scaduta');
-    const zero = htmlFor(overview(fixture()))
-      .split('Da incassare')[1]!
-      .split('Imposte P.IVA')[0]!;
-    expect(zero).toContain('0 fatture aperte');
-    expect(zero).toContain('Nessuna fattura scaduta');
+    const zero = cell(htmlFor(overview(fixture())));
+    expect(zero).toContain('0,00');
+    expect(zero).toContain('Nessuna scaduta');
     expect(zero).not.toContain('text-destructive');
-    const missing = htmlFor(overview(createEmptyDocument()))
-      .split('Da incassare')[1]!
-      .split('Imposte P.IVA')[0]!;
+    const missing = cell(htmlFor(overview(createEmptyDocument())));
     expect(missing).toContain('Non disponibile');
     expect(missing).toContain('Conteggi fatture non disponibili');
-    expect(missing).not.toContain('0 fatture aperte');
-    expect(missing).not.toContain('Nessuna fattura scaduta');
+    expect(missing).not.toContain('Nessuna scaduta');
   });
 
   it('usa il totale del commercialista sottraendo il pagato una sola volta e preserva la stima', () => {
@@ -157,12 +169,12 @@ describe('panoramica finanziaria unificata', () => {
     expect(result.analysis?.fiscalProjection).toEqual(automatic);
     expectConservativeFlow(buildFinancialOverviewFlow(result));
     const html = htmlFor(result);
-    expect(html).toContain('Ancora da versare');
+    expect(html).toContain('Imposte da Versare');
     expect(html).toContain('4.149,33');
-    expect(html).toContain('Stima anno e acconti sono distinti');
-    expect(html).toContain('Disponibilità stimata');
+    expect(detailsFor(result)).toContain('Stima anno e acconti sono distinti');
+    expect(html).toContain('Disponibilità Stimata');
     expect(html).toContain('17.417,34');
-    expect(html).toContain('Margine dopo le uscite');
+    expect(html).toContain('Risultato di Cassa');
     expect(overview(doc, 2027).fiscalPaymentOverride).toBeUndefined();
     delete doc.fiscalPaymentOverrides;
     expect(overview(doc)).toMatchObject({
@@ -224,35 +236,42 @@ describe('panoramica finanziaria unificata', () => {
     const html = renderToStaticMarkup(
       createElement(FinancialOverviewDashboard, { overview: overview(doc) }),
     );
+    const details = detailsFor(overview(doc));
     for (const label of [
-      'Previsione fiscale',
-      'Imposte P.IVA già pagate',
-      'Ancora da versare',
-      'Pagato oltre il totale previsto',
+      'di cui Imposte Versate',
+      'Imposte da Versare',
+      'Versato oltre il totale previsto',
+      'Disponibilità Stimata',
+    ])
+      expect(html).toContain(label);
+    for (const label of [
+      'Previsione Fiscale',
       'Stima anno',
       'Acconti stimati',
       'Contributi INPS stimati',
       'Base sostitutiva stimata',
       'Bollo',
-      'Disponibilità stimata',
       '62.20.10',
     ])
-      expect(html).toContain(label);
+      expect(details).toContain(label);
     expect(html).not.toMatch(
       /Già coperto|Integrazioni manuali|Aggiungi integrazione|Modifica situazione/,
     );
     expect(html).not.toMatch(
       /Saldo bancario di riferimento|Modifica saldo bancario|Disponibilità effettiva|Inserisci il saldo reale|Spese bancarie/,
     );
-    expect(html).toContain('Ordina per Voce');
-    expect(html).toContain('Configura colonne');
+    expect(details).toContain('Ordina per Voce');
+    expect(details).toContain('Configura colonne');
     expect(html).not.toContain('<details');
     for (const label of [
-      'Uscite dal conto',
-      'Margine dopo le uscite',
-      'Uscite bancarie per categoria',
+      'Uscite dai Conti',
+      'Risultato di Cassa',
+      'Uscite Bancarie per Categoria',
+      'Uscite per Conto',
     ])
       expect(html).toContain(label);
+    // FIC costs are not booked by the user: no FIC cost charts (DEV-21).
+    expect(html).not.toMatch(/Costi mensili FIC|Costi per categoria FIC/);
   });
   it.each([
     ['0.00', '10000.00', '0.00'],
@@ -393,16 +412,16 @@ describe('panoramica finanziaria unificata', () => {
       totalAdvances: '5600.00',
     });
     const html = htmlFor(result);
-    expect(html).toContain('Disponibilità stimata');
+    expect(html).toContain('Disponibilità Stimata');
     expect(html).toContain('Non disponibile');
-    expect(html).toContain('Margine dopo le uscite');
+    expect(html).toContain('Risultato di Cassa');
     expect(html).toContain('30.000,00');
-    expect(html).toContain('Totale anno');
-    expect(html).toContain('6.400,00');
-    expect(html).toContain('Totale acconti');
-    expect(html).toContain('5.600,00');
-    expect(html).toContain('Ancora da versare');
-    expect(html).toContain('Non disponibile');
+    expect(html).toContain('Imposte da Versare');
+    const details = detailsFor(result);
+    expect(details).toContain('Totale anno');
+    expect(details).toContain('6.400,00');
+    expect(details).toContain('Totale acconti');
+    expect(details).toContain('5.600,00');
     const flow = buildFinancialOverviewFlow(result);
     expect(
       flow.nodes.some((node) => ['fiscal', 'available'].includes(node.key)),
@@ -450,9 +469,9 @@ describe('panoramica finanziaria unificata', () => {
     ).toBe(false);
     expectConservativeFlow(flow);
     const html = htmlFor(result);
-    expect(html).toContain('Imposte P.IVA già pagate');
+    expect(html).toContain('di cui Imposte Versate');
     expect(html).toContain('7.000,03');
-    expect(html).not.toContain('Pagato oltre il totale previsto');
+    expect(html).not.toContain('Versato oltre il totale previsto');
   });
 
   it.each(['missing', 'unconfirmed', 'other-year'] as const)(
@@ -468,7 +487,7 @@ describe('panoramica finanziaria unificata', () => {
         estimatedAvailability: undefined,
       });
       expect(overview(doc).fiscalUnavailableReason).toBeTruthy();
-      expect(htmlFor(overview(doc))).toContain(
+      expect(detailsFor(overview(doc))).toContain(
         overview(doc).fiscalUnavailableReason,
       );
       expect(
@@ -485,8 +504,9 @@ describe('panoramica finanziaria unificata', () => {
     const result = overview(doc);
     expect(result.marginAfterOutflows).toBe('-2000.00');
     expect(result.estimatedAvailability).toBe('-5000.00');
-    expect(htmlFor(result)).toContain('Disponibilità stimata');
+    expect(htmlFor(result)).toContain('Disponibilità Stimata');
     expect(htmlFor(result)).toContain('Disavanzo');
+    expect(htmlFor(result)).toContain('nessuna ripartizione positiva');
     expect(htmlFor(result)).toContain('-5.000,00');
     expect(buildFinancialOverviewFlow(result)).toMatchObject({
       nodes: [],
@@ -500,9 +520,9 @@ describe('panoramica finanziaria unificata', () => {
     expect(result.marginAfterOutflows).toBe('-2000.00');
     expect(result.estimatedAvailability).toBeUndefined();
     const html = htmlFor(result);
-    expect(html).toContain('Disponibilità stimata');
+    expect(html).toContain('Disponibilità Stimata');
     expect(html).toContain('Non disponibile');
-    expect(html).toContain('Margine dopo le uscite');
+    expect(html).toContain('Risultato di Cassa');
     expect(html).toContain('-2.000,00');
     expect(buildFinancialOverviewFlow(result)).toMatchObject({
       nodes: [],
@@ -830,7 +850,7 @@ describe('panoramica finanziaria unificata', () => {
     expect(result.fiscalSituation.total).toBeUndefined();
     expect(result.estimatedAvailability).toBeUndefined();
     expect(result.fiscalUnavailableReason).toBeUndefined();
-    expect(htmlFor(result)).toContain('6.402,00');
+    expect(detailsFor(result)).toContain('6.402,00');
     const flow = buildFinancialOverviewFlow(result);
     expect(
       flow.nodes.some((node) => ['fiscal', 'available'].includes(node.key)),
@@ -861,7 +881,7 @@ describe('panoramica finanziaria unificata', () => {
       expect(html).not.toContain('Contesto economico');
       expect(html).not.toContain('Margine dei flussi annuali');
       for (const value of [
-        'Fatturato emesso',
+        'Fatturato',
         'Incassato',
         'Da incassare',
         issued === '40000.00' ? '40.000,00' : '20.000,00',
@@ -879,19 +899,65 @@ describe('panoramica finanziaria unificata', () => {
     },
   );
 
-  it('mostra lo stato vuoto dei costi quando i dodici mesi sono a zero', () => {
-    const analysis = overview().analysis!;
-    expect(analysis.monthly).toHaveLength(12);
-    const html = renderToStaticMarkup(
-      createElement(FinancialCharts, {
-        analysis,
-        bankCategories: [],
-      }),
+  it('drill-down: mese, uscite per conto e composizione riconciliano con i KPI', () => {
+    const doc = fixture('40000.00', '10000.00');
+    doc.fiscalPaymentOverrides = [{ year: 2026, total: '3000.00' }];
+    doc.bankExpenses.push({
+      ...meta(),
+      date: '2026-03-10',
+      amount: '-1200.00',
+      description: 'F24',
+      categoryIds: [doc.bankExpenseCategories[0]!.id],
+    });
+    const result = overview(doc);
+    expect(result.outflows).toHaveLength(2);
+    expect(sumMoney(result.outflows.map((row) => row.amount))).toBe(
+      result.bankExpenses,
     );
-    expect(html).toContain('Nessun costo FIC registrato');
-    expect(html).toContain(
-      'Non risultano costi documentati o pagati nell’anno selezionato.',
+    expect(result.outflows.find((row) => row.isTax)).toMatchObject({
+      amount: '1200.00',
+      account: 'Senza conto',
+    });
+    expect(result.monthly[2]).toMatchObject({
+      bankExpenses: '1200.00',
+      paidTaxes: '1200.00',
+    });
+    expect(sumMoney(result.monthly.map((row) => row.paidTaxes))).toBe(
+      result.fiscalSituation.paid,
     );
+    // The whole year equals the annual KPIs; a range sums its months only.
+    expect(periodTotals(result)).toEqual({
+      issuedRevenue: result.issuedRevenue,
+      collectedRevenue: result.collectedRevenue,
+      bankExpenses: result.bankExpenses,
+      paidTaxes: result.fiscalSituation.paid,
+      marginAfterOutflows: result.marginAfterOutflows,
+    });
+    expect(periodTotals(result, { from: 2, to: 3 })).toEqual({
+      issuedRevenue: '0.00',
+      collectedRevenue: '40000.00',
+      bankExpenses: '11200.00',
+      paidTaxes: '1200.00',
+      marginAfterOutflows: '28800.00',
+    });
+    expect(periodTotals(result, { from: 3, to: 3 })).toMatchObject({
+      collectedRevenue: '0.00',
+      marginAfterOutflows: '-1200.00',
+    });
+    expect(inMonthRange('2026-03-10', { from: 2, to: 3 })).toBe(true);
+    expect(inMonthRange('2026-04-01', { from: 2, to: 3 })).toBe(false);
+    expect(inMonthRange('2026-04-01')).toBe(true);
+    const composition = detailsFor(result, 'composition');
+    for (const value of [
+      '40.000,00',
+      '11.200,00',
+      '28.800,00',
+      '1.800,00',
+      '27.000,00',
+    ])
+      expect(composition).toContain(value);
+    const outflows = detailsFor(result, 'outflows');
+    expect(outflows).toContain('Totale 11.200,00');
   });
 
   it('non ripete riepiloghi numerici né controlli mostra/nascondi', () => {

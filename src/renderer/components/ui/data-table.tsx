@@ -69,6 +69,8 @@ interface DataTableProps<T> {
   onRowClick?: (row: T) => void;
   getRowAriaLabel?: (row: T) => string;
   isRowSelected?: (row: T) => boolean;
+  /** Footer for the rows left by the search (all pages), e.g. their total. */
+  summary?: (rows: T[]) => ReactNode;
 }
 
 const collator = new Intl.Collator('it', {
@@ -107,6 +109,7 @@ function DataTableContent<T>({
   onRowClick,
   getRowAriaLabel,
   isRowSelected,
+  summary,
 }: DataTableProps<T>) {
   const pageSizeId = useId();
   const [sort, setSort] = useState(initialSort);
@@ -243,6 +246,11 @@ function DataTableContent<T>({
               : 'righe'}
           </p>
         )}
+        {summary ? (
+          <p className="text-sm font-semibold tabular-nums">
+            {summary(sorted)}
+          </p>
+        ) : null}
       </div>
 
       {saveFailed ? (

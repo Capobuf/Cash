@@ -8,6 +8,7 @@ import {
   annualPlannedBusinessCosts,
   calculateFinancialAnalysis,
 } from './financial-analysis';
+import { bankAccountLabel } from './bank-accounts';
 import { d, money, percentOut, sumMoney } from './decimal';
 import type { CashDocument } from './model';
 
@@ -58,22 +59,37 @@ export function calculateFinancialOverview(
   const taxCategoryId = doc.bankExpenseCategories.find(
     (category) => category.systemRole === 'vat_taxes',
   )?.id;
-  // Only included debits pay taxes: a credit in the category is not a payment.
+  const accounts = new Map(
+    doc.bankAccounts.map((account) => [account.id, bankAccountLabel(account)]),
+  );
+  // Same rows as bankSummary.total: drill-downs reconcile with the KPI.
+  const outflows = includedBankExpenses(
+    doc.bankExpenses,
+    doc.bankExpenseCategories,
+    year,
+    doc.bankExpenseRules,
+  ).map((expense) => {
+    const categoryIds = effectiveCategoryIds(expense, doc.bankExpenseRules);
+    return {
+      id: expense.id,
+      date: expense.date,
+      description: expense.description,
+      amount: expense.amount,
+      account: expense.accountId
+        ? (accounts.get(expense.accountId) ?? 'Conto non più presente')
+        : 'Senza conto',
+      categories: categoryIds.flatMap((id) => {
+        const name = doc.bankExpenseCategories.find(
+          (category) => category.id === id,
+        )?.name;
+        return name ? [name] : [];
+      }),
+      // Only included debits pay taxes: a credit in the category is not a payment.
+      isTax: taxCategoryId !== undefined && categoryIds.includes(taxCategoryId),
+    };
+  });
   const paidTaxes = sumMoney(
-    includedBankExpenses(
-      doc.bankExpenses,
-      doc.bankExpenseCategories,
-      year,
-      doc.bankExpenseRules,
-    )
-      .filter(
-        (expense) =>
-          taxCategoryId !== undefined &&
-          effectiveCategoryIds(expense, doc.bankExpenseRules).includes(
-            taxCategoryId,
-          ),
-      )
-      .map((expense) => expense.amount),
+    outflows.filter((row) => row.isTax).map((row) => row.amount),
   );
   const fiscalPaymentOverride = doc.fiscalPaymentOverrides?.find(
     (entry) => entry.year === year,
@@ -97,6 +113,7 @@ export function calculateFinancialOverview(
     year,
     analysis,
     bankSummary,
+    outflows,
     issuedRevenue: analysis?.issuedRevenue,
     collectedRevenue,
     outstandingRevenue: analysis?.outstandingRevenue,
@@ -123,6 +140,14 @@ export function calculateFinancialOverview(
         month: bankMonth.month,
         collectedRevenue: collected,
         bankExpenses: bankMonth.amount,
+        paidTaxes: sumMoney(
+          outflows
+            .filter(
+              (row) =>
+                row.isTax && Number(row.date.slice(5, 7)) === bankMonth.month,
+            )
+            .map((row) => row.amount),
+        ),
         marginAfterOutflows:
           collected === undefined
             ? undefined
@@ -141,6 +166,42 @@ export function calculateFinancialOverview(
 }
 
 export type FinancialOverview = ReturnType<typeof calculateFinancialOverview>;
+
+/** Inclusive month range of the overview year; undefined means the whole year. */
+export interface MonthRange {
+  from: number;
+  to: number;
+}
+
+export const inMonthRange = (date: string | undefined, range?: MonthRange) => {
+  if (!range) return true;
+  const month = Number(date?.slice(5, 7));
+  return month >= range.from && month <= range.to;
+};
+
+/** Flow totals of a month range, summed from the monthly rows; the whole year matches the annual KPIs. */
+export function periodTotals(overview: FinancialOverview, range?: MonthRange) {
+  const from = range?.from ?? 1;
+  const to = range?.to ?? 12;
+  const months = overview.monthly.slice(from - 1, to);
+  const fic = overview.analysis?.monthly.slice(from - 1, to);
+  const bankExpenses = sumMoney(months.map((month) => month.bankExpenses));
+  const collectedRevenue = fic
+    ? sumMoney(fic.map((month) => month.collectedRevenue))
+    : undefined;
+  return {
+    issuedRevenue: fic
+      ? sumMoney(fic.map((month) => month.issuedRevenue))
+      : undefined,
+    collectedRevenue,
+    bankExpenses,
+    paidTaxes: sumMoney(months.map((month) => month.paidTaxes)),
+    marginAfterOutflows:
+      collectedRevenue === undefined
+        ? undefined
+        : money(d(collectedRevenue).minus(bankExpenses)),
+  };
+}
 
 export interface OverviewFlow {
   nodes: { key: string; name: string; amount: string }[];
@@ -170,7 +231,7 @@ export function buildFinancialOverviewFlow(
     return {
       ...flow,
       message:
-        'Le uscite dal conto superano l’incassato dell’anno; il flusso non può essere rappresentato come ripartizione positiva.',
+        'Le uscite dai conti superano l’incassato dell’anno; il flusso non può essere rappresentato come ripartizione positiva.',
     };
   if (d(collected).isZero())
     return {
@@ -196,17 +257,13 @@ export function buildFinancialOverviewFlow(
     link(node('other-clients', 'Altri clienti', amount), collectedNode, amount);
   }
   if (d(bankExpenses).gt(0)) {
-    const bankNode = node('bank', 'Uscite dal conto', bankExpenses);
+    const bankNode = node('bank', 'Uscite dai conti', bankExpenses);
     link(collectedNode, bankNode, bankExpenses);
     const paid = overview.fiscalSituation.paid;
     // Effective tax categories identify a partition; ordinary categories may overlap.
     const otherOutflows = money(d(bankExpenses).minus(paid));
     if (d(paid).gt(0))
-      link(
-        bankNode,
-        node('paid-taxes', 'Imposte P.IVA già pagate', paid),
-        paid,
-      );
+      link(bankNode, node('paid-taxes', 'Imposte versate', paid), paid);
     if (d(otherOutflows).gt(0))
       link(
         bankNode,
@@ -215,7 +272,7 @@ export function buildFinancialOverviewFlow(
       );
   }
   if (d(margin).gt(0)) {
-    const marginNode = node('margin', 'Margine dopo le uscite', margin);
+    const marginNode = node('margin', 'Risultato di cassa', margin);
     link(collectedNode, marginNode, margin);
     if (
       reserve !== undefined &&
@@ -225,7 +282,7 @@ export function buildFinancialOverviewFlow(
       if (d(reserve).gt(0))
         link(
           marginNode,
-          node('fiscal', 'Ancora da versare nell’anno', reserve),
+          node('fiscal', 'Imposte da versare', reserve),
           reserve,
         );
       if (d(available).gt(0))
@@ -240,6 +297,6 @@ export function buildFinancialOverviewFlow(
     flow.message = overview.fiscalPaymentUnavailableReason;
   else if (available !== undefined && d(available).lt(0))
     flow.message =
-      'Il totale ancora da versare supera il margine: il diagramma si ferma al margine dopo le uscite. Il disavanzo stimato è indicato nel riepilogo.';
+      'Le imposte da versare superano il risultato di cassa: il diagramma si ferma al risultato. Il disavanzo stimato è indicato nella disponibilità.';
   return flow;
 }

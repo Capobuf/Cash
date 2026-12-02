@@ -89,7 +89,7 @@ const entries: Array<{ key: View; label: string; icon: typeof Gauge }> = [
   { key: 'catalog', label: 'Catalogo', icon: BookOpen },
   {
     key: 'financial-analysis',
-    label: 'Panoramica finanziaria',
+    label: 'Panoramica Finanziaria',
     icon: ChartNoAxesCombined,
   },
   { key: 'settings', label: 'Impostazioni', icon: Settings },
@@ -99,7 +99,7 @@ const titles: Record<View, string> = {
   dashboard: 'Panoramica',
   quotes: 'Preventivi',
   clients: 'Clienti',
-  'financial-analysis': 'Panoramica finanziaria',
+  'financial-analysis': 'Panoramica Finanziaria',
   'bank-summary': 'Riepilogo spese',
   'bank-movements': 'Movimenti',
   'bank-categories': 'Categorie di spesa',

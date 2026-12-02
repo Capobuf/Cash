@@ -42,3 +42,19 @@ export function Sparkline({ values }: { values: number[] }) {
     </ChartContainer>
   );
 }
+
+/** The year's monthly values up to the last completed month, or undefined when fewer than two:
+ * a partial month would read as a drop. */
+export function completedMonthsTrend(
+  values: number[],
+  year: number,
+  now = new Date(),
+) {
+  const elapsed =
+    year < now.getFullYear()
+      ? 12
+      : year === now.getFullYear()
+        ? now.getMonth()
+        : 0;
+  return elapsed > 1 ? values.slice(0, elapsed) : undefined;
+}

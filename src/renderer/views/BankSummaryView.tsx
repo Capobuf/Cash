@@ -145,7 +145,7 @@ export function BankSummaryView({
           tone="primary"
           value={eur(summary.total)}
         >
-          <p>Uscite dal conto · {year ?? 'nessun anno'}</p>
+          <p>Uscite dai conti · {year ?? 'nessun anno'}</p>
         </StatCard>
         <StatCard title="Movimenti" icon={ListChecks} value={summary.count}>
           <p>Inclusi nei conteggi</p>

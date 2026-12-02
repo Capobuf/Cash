@@ -31,7 +31,7 @@ export function BreakdownBar({
   const sum = segments.reduce((acc, segment) => acc + segment.value, 0);
   const percent = (value: number) => (sum > 0 ? (value / sum) * 100 : 0);
   return (
-    <Card className="min-w-0">
+    <Card className="h-full min-w-0">
       <CardHeader>
         <CardDescription>{title}</CardDescription>
         <CardTitle className="text-2xl font-semibold tracking-tight tabular-nums">
@@ -63,7 +63,7 @@ export function BreakdownBar({
             />
           ))}
         </div>
-        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
+        <ul className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
           {segments.map((segment) => (
             <li
               key={segment.label}

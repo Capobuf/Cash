@@ -11,7 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AsciiHero } from '@/components/AsciiHero';
-import { Sparkline } from '@/components/Sparkline';
+import { completedMonthsTrend, Sparkline } from '@/components/Sparkline';
 import { calculateProfile } from '../../domain/calculations';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
 import { quoteTitle } from '../../domain/quotes';
@@ -72,15 +72,7 @@ export function DashboardView({
   );
   const analysis = overview.analysis;
   const bank = overview.bankSummary;
-  // Trends cover completed months only: a partial month would read as a drop.
-  const elapsedMonths =
-    year < now.getFullYear()
-      ? 12
-      : year === now.getFullYear()
-        ? now.getMonth()
-        : 0;
-  const trend = (values: number[]) =>
-    elapsedMonths > 1 ? values.slice(0, elapsedMonths) : undefined;
+  const trend = (values: number[]) => completedMonthsTrend(values, year, now);
   const issuedTrend = analysis
     ? trend(
         analysis.monthly.map((_, index) =>
@@ -341,7 +333,7 @@ export function DashboardView({
           <Card className="min-w-0">
             <CardHeader>
               <CardTitle>Spese</CardTitle>
-              <CardDescription>Uscite dal conto {year}</CardDescription>
+              <CardDescription>Uscite dai conti {year}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
               {bank.count ? (
