@@ -10,7 +10,7 @@ import {
 } from '../../src/domain/model';
 import { DashboardView } from '../../src/renderer/views/DashboardView';
 import { AppState } from '../../src/renderer/state';
-import { eur, formatNumber, workdays } from '../../src/renderer/lib/format';
+import { formatNumber, workdays } from '../../src/renderer/lib/format';
 
 const fixture = () => {
   const doc = createEmptyDocument();
@@ -54,21 +54,29 @@ describe('Panoramica iniziale', () => {
     expect(html).not.toContain('Configurazione operativa');
   });
 
-  it('uses confirmed calculations and shows the hourly reference only in the hero', () => {
+  it('uses confirmed calculations and shows the hourly reference once in the annual profile', () => {
     const doc = fixture();
     const result = calculateProfile(doc.profiles[0]!, doc.businessCosts);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const html = render(doc);
     expect(html).toContain(formatNumber(result.value.hourlyTarget, 2));
-    expect(html).toContain(eur(result.value.fiscalNet));
+    expect(html).not.toContain('Netto fiscale stimato');
+    expect(html).not.toContain('Da incassare');
     expect(html).toContain(
       workdays(
         result.value.availableClientMinutes,
         Number(doc.profiles[0]!.capacity.hoursPerDay) * 60,
       ),
     );
-    expect(html.match(/Valore orario obiettivo/g)).toHaveLength(1);
+    expect(html.match(/Valore Orario Obiettivo/g)).toHaveLength(1);
+    for (const title of [
+      'Profilo Annuale',
+      'Fatturato Obiettivo',
+      'Capacità Cliente',
+      'Preventivi Recenti',
+    ])
+      expect(html).toContain(title);
     expect(html.match(/Nuovo preventivo/g)).toHaveLength(1);
     expect(html).toContain('aria-label="Come interpretare il valore orario"');
     expect(html).not.toContain('Riprendi il lavoro');
@@ -106,16 +114,15 @@ describe('Panoramica iniziale', () => {
     expect(html).toContain('Nuovo preventivo');
   });
 
-  it('keeps fiscal unavailability and profile warnings visible above the cessation threshold', () => {
+  it('keeps profile warnings visible above the cessation threshold', () => {
     const doc = fixture();
     doc.profiles[0]!.revenueTarget = '100000.01';
     const html = render(doc);
-    expect(html).toContain('Proiezione fiscale non disponibile');
     expect(html).toContain('Superata la soglia di cessazione');
     expect(html).toContain('Indicazioni sul profilo');
   });
 
-  it('preserves the six most recent quotes in reverse order and enables resuming', () => {
+  it('preserves the six most recent quotes in reverse order', () => {
     const doc = fixture();
     doc.quotes = Array.from({ length: 7 }, (_, index) => ({
       ...meta(),
@@ -134,7 +141,6 @@ describe('Panoramica iniziale', () => {
       ],
     }));
     const html = render(doc);
-    expect(html).toContain('Riprendi il lavoro');
     expect(html).not.toContain('Preventivo #1');
     expect(html.indexOf('Preventivo #7')).toBeLessThan(
       html.indexOf('Preventivo #6'),

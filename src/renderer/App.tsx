@@ -412,8 +412,7 @@ function ArchiveWorkspace({
         onEditProfile={openProfile}
         onOpenQuote={openQuote}
         onNewQuote={createQuote}
-        onOpenQuotes={() => navigate('quotes')}
-        onOpenFinancial={() => navigate('financial-analysis')}
+        onNavigate={navigate}
       />
     ) : view === 'quotes' ? (
       <QuotesView

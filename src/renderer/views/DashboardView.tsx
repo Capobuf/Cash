@@ -1,20 +1,17 @@
-import { useId, useMemo } from 'react';
-import { StatCard, StatGroup } from '@/components/StatCard';
+import { useId, useMemo, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  CalendarDays,
-  CheckCircle2,
+  BookOpen,
   ChevronRight,
-  CircleAlert,
-  Clock3,
   FileText,
   FilePlus2,
   Info,
-  ReceiptText,
   Settings2,
-  WalletCards,
+  Users,
 } from 'lucide-react';
+import { AsciiHero } from '@/components/AsciiHero';
+import { Sparkline } from '@/components/Sparkline';
 import { calculateProfile } from '../../domain/calculations';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
 import { quoteTitle } from '../../domain/quotes';
@@ -31,7 +28,6 @@ import {
   ItemMedia,
   ItemTitle,
 } from '@/components/ui/item';
-import { Progress } from '@/components/ui/progress';
 import {
   Tooltip,
   TooltipContent,
@@ -42,11 +38,13 @@ import {
   CardAction,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
 import { dateIt, eur, formatNumber, hours, workdays } from '@/lib/format';
 import type { AppState } from '../state';
+import type { View } from '../types';
 
 export function DashboardView({
   doc,
@@ -55,8 +53,7 @@ export function DashboardView({
   onEditProfile,
   onOpenQuote,
   onNewQuote,
-  onOpenQuotes,
-  onOpenFinancial,
+  onNavigate,
 }: {
   doc: CashDocument;
   year: number;
@@ -64,20 +61,42 @@ export function DashboardView({
   onEditProfile: (id: string) => void;
   onOpenQuote: (id: string) => void;
   onNewQuote: () => void;
-  onOpenQuotes?: () => void;
-  onOpenFinancial?: () => void;
+  onNavigate?: (view: View) => void;
 }) {
-  const hourlyHelpId = useId();
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  // Same source as Panoramica finanziaria: progress needs a Fatture in Cloud snapshot.
-  const analysis = useMemo(
-    () =>
-      doc.financialSnapshot
-        ? calculateFinancialOverview(doc, year, today).analysis
-        : undefined,
+  // Same source as Panoramica finanziaria and Riepilogo spese: no duplicated totals.
+  const overview = useMemo(
+    () => calculateFinancialOverview(doc, year, today),
     [doc, year, today],
   );
+  const analysis = overview.analysis;
+  const bank = overview.bankSummary;
+  // Trends cover completed months only: a partial month would read as a drop.
+  const elapsedMonths =
+    year < now.getFullYear()
+      ? 12
+      : year === now.getFullYear()
+        ? now.getMonth()
+        : 0;
+  const trend = (values: number[]) =>
+    elapsedMonths > 1 ? values.slice(0, elapsedMonths) : undefined;
+  const issuedTrend = analysis
+    ? trend(
+        analysis.monthly.map((_, index) =>
+          analysis.monthly
+            .slice(0, index + 1)
+            .reduce((sum, month) => sum + Number(month.issuedRevenue), 0),
+        ),
+      )
+    : undefined;
+  const collectedTrend = analysis
+    ? trend(analysis.monthly.map((month) => Number(month.collectedRevenue)))
+    : undefined;
+  const expenseTrend = bank.count
+    ? trend(bank.monthly.map((month) => Number(month.amount)))
+    : undefined;
+
   const profile = doc.profiles.find((entry) => entry.year === year);
   const calculated = profile?.confirmed
     ? calculateProfile(profile, doc.businessCosts)
@@ -85,7 +104,6 @@ export function DashboardView({
   const values = calculated?.ok ? calculated.value : undefined;
   const dayMinutes = Math.round(Number(profile?.capacity.hoursPerDay) * 60);
   const recentQuotes = doc.quotes.slice(-6).reverse();
-  const latestQuote = recentQuotes[0];
   const profileStatus = !profile
     ? 'Profilo annuale mancante'
     : !profile.confirmed
@@ -116,330 +134,93 @@ export function DashboardView({
     !doc.sites.length ? 'Aggiungi una sede per le trasferte' : undefined,
     !doc.vehicles.length ? 'Aggiungi un veicolo per le trasferte' : undefined,
   ].filter((entry): entry is string => Boolean(entry));
+  const open = (view: View, label: string) =>
+    onNavigate ? (
+      <Button variant="ghost" size="sm" onClick={() => onNavigate(view)}>
+        {label}
+        <ArrowRight aria-hidden="true" />
+      </Button>
+    ) : null;
 
   return (
-    <div className="min-w-0 space-y-5">
-      <Card className="dashboard-hero dashboard-enter [--card-spacing:--spacing(5)] xl:[--card-spacing:--spacing(6)]">
-        <CardContent className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:items-center xl:gap-8">
-          <div className="dashboard-enter dashboard-intro min-w-0">
-            <p className="flex items-center gap-2 text-xs font-semibold tracking-widest uppercase">
-              <span
-                className="size-2 rounded-full bg-primary"
-                aria-hidden="true"
-              />
-              Cash · Il tuo spazio di preventivazione
-            </p>
-            <h2 className="mt-5 text-3xl leading-tight font-semibold tracking-tight 2xl:text-4xl">
-              Il tuo lavoro.
-              <br />
-              Il suo valore.
-            </h2>
-            <p className="mt-4 max-w-lg text-sm leading-relaxed text-foreground/75">
-              Tempi, spese e trasferte per valutare il tuo lavoro. Il prezzo
-              finale lo scegli tu.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Button size="lg" className="h-11 px-4" onClick={onNewQuote}>
-                <FilePlus2 aria-hidden="true" />
-                Nuovo preventivo
-              </Button>
-              {latestQuote ? (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  className="h-11 gap-2 bg-card/80 px-4"
-                  onClick={() => onOpenQuote(latestQuote.id)}
-                >
-                  Riprendi il lavoro
-                  <ArrowRight
-                    aria-hidden="true"
-                    className="transition-transform duration-200 motion-safe:group-hover/button:translate-x-0.5"
-                  />
-                </Button>
-              ) : null}
-            </div>
-          </div>
-          <div className="dashboard-enter dashboard-value min-w-0 rounded-xl border border-border bg-card/90 p-5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1">
-                <p className="text-sm font-medium">Valore orario obiettivo</p>
-                <Tooltip>
-                  <TooltipTrigger
-                    aria-describedby={hourlyHelpId}
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Come interpretare il valore orario"
-                      />
-                    }
-                  >
-                    <Info aria-hidden="true" />
-                  </TooltipTrigger>
-                  <TooltipContent id={hourlyHelpId} role="tooltip">
-                    Il valore da generare per ogni ora dedicata ai clienti. Un
-                    riferimento economico, non una tariffa obbligatoria.
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-              <Badge variant="secondary">{year}</Badge>
-            </div>
-            <p className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
-              <span className="min-w-0 text-4xl font-semibold tracking-tight break-all 2xl:text-5xl">
-                {values ? formatNumber(values.hourlyTarget, 2) : '—'}
-              </span>
-              <span className="text-lg font-medium text-card-foreground/75">
-                €/h
-              </span>
-            </p>
-            {!values ? (
-              <p className="mt-3 text-sm leading-relaxed text-card-foreground/75">
-                {unavailableNote}
-              </p>
-            ) : null}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-              <span className="flex items-center gap-2 text-xs font-medium">
-                {values ? (
-                  <CheckCircle2
-                    className="size-4 text-primary"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <AlertTriangle className="size-4" aria-hidden="true" />
-                )}
-                {profileStatus}
-              </span>
-              {!values ? (
-                <Button variant="outline" size="sm" onClick={editProfile}>
-                  {profile ? 'Verifica profilo' : `Crea profilo ${year}`}
-                  <ArrowRight aria-hidden="true" />
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+    <div className="dashboard-glass relative isolate min-w-0 space-y-4">
+      <AsciiHero />
 
-      <StatGroup className="dashboard-enter dashboard-metrics">
-        <StatCard
-          icon={WalletCards}
-          title="Fatturato obiettivo"
-          value={profile ? eur(profile.revenueTarget) : undefined}
-          tone="primary"
-        >
-          {!profile ? (
-            <p>Profilo non configurato</p>
-          ) : !profile.confirmed ? (
-            <p>Obiettivo del profilo da verificare</p>
-          ) : null}
-          {analysis?.percentIssuedVsTarget !== undefined ? (
-            <TargetRow
-              label="Emesso"
-              amount={eur(analysis.issuedRevenue)}
-              percent={analysis.percentIssuedVsTarget}
-            />
-          ) : null}
-          {analysis?.percentCollectedVsTarget !== undefined ? (
-            <TargetRow
-              label="Incassato"
-              amount={eur(analysis.collectedRevenue)}
-              percent={analysis.percentCollectedVsTarget}
-            />
-          ) : null}
-        </StatCard>
-        <StatCard
-          icon={CheckCircle2}
-          title="Netto fiscale stimato"
-          value={
-            values?.fiscalNet !== undefined ? eur(values.fiscalNet) : undefined
-          }
-          help={
-            values?.fiscalNet !== undefined
-              ? 'Stima interna non contabile'
-              : undefined
-          }
-        >
-          {values && values.fiscalNet === undefined ? (
-            <p>Proiezione fiscale non disponibile</p>
-          ) : null}
-        </StatCard>
-        <StatCard
-          icon={Clock3}
-          title="Capacità cliente"
-          value={
-            values
-              ? workdays(values.availableClientMinutes, dayMinutes)
-              : undefined
-          }
-          help={
-            values
-              ? `Giornate da ${hours(dayMinutes)}: ${hours(values.availableClientMinutes)} per i clienti su ${values.availableDays} giorni disponibili`
-              : undefined
-          }
-        >
-          {values ? (
-            <>
-              <Progress
-                aria-label="Giorni lavorativi disponibili"
-                value={
-                  values.theoreticalWorkdays
-                    ? (values.availableDays / values.theoreticalWorkdays) * 100
-                    : 0
-                }
-              />
-              <p>
-                {values.availableDays} di {values.theoreticalWorkdays} giorni
-                lavorativi disponibili
-              </p>
-            </>
-          ) : null}
-        </StatCard>
-        {analysis ? (
-          <StatCard
-            title="Da incassare"
-            icon={ReceiptText}
-            tone={analysis.overdueInvoiceCount > 0 ? 'destructive' : 'default'}
-            value={eur(analysis.outstandingRevenue)}
-            action={
-              onOpenFinancial ? (
-                <Button variant="ghost" size="sm" onClick={onOpenFinancial}>
-                  Panoramica finanziaria
-                  <ArrowRight aria-hidden="true" />
-                </Button>
-              ) : undefined
-            }
-          >
-            <p className="tabular-nums">
-              {analysis.outstandingInvoiceCount}{' '}
-              {analysis.outstandingInvoiceCount === 1
-                ? 'fattura aperta'
-                : 'fatture aperte'}
-            </p>
-            {analysis.overdueInvoiceCount > 0 ? (
-              <p className="flex items-center justify-between gap-3 border-t pt-2 text-destructive">
-                <span className="inline-flex items-center gap-1.5">
-                  <CircleAlert aria-hidden="true" className="size-3.5" />
-                  {analysis.overdueInvoiceCount}{' '}
-                  {analysis.overdueInvoiceCount === 1 ? 'scaduta' : 'scadute'}
-                </span>
-                <span className="font-semibold tabular-nums">
-                  {eur(analysis.overdueRevenue)}
-                </span>
-              </p>
-            ) : null}
-          </StatCard>
-        ) : null}
-      </StatGroup>
-
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,.65fr)]">
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>Preventivi recenti</CardTitle>
-            <CardDescription>Gli ultimi sei preventivi creati.</CardDescription>
-            {onOpenQuotes && doc.quotes.length ? (
+      <div className="dashboard-enter grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)]">
+        <div className="min-w-0 space-y-4">
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                Profilo Annuale <Badge variant="secondary">{year}</Badge>
+              </CardTitle>
+              <CardDescription>
+                {profile
+                  ? `${profileStatus} · Revisione ${profile.revision}`
+                  : profileStatus}
+              </CardDescription>
               <CardAction>
-                <Button variant="ghost" size="sm" onClick={onOpenQuotes}>
-                  Tutti i preventivi
-                  <ArrowRight aria-hidden="true" />
+                <Button variant="outline" size="sm" onClick={editProfile}>
+                  <Settings2 aria-hidden="true" />
+                  {!profile
+                    ? `Crea profilo ${year}`
+                    : profile.confirmed
+                      ? 'Modifica profilo'
+                      : 'Verifica profilo'}
                 </Button>
               </CardAction>
-            ) : null}
-          </CardHeader>
-          <CardContent>
-            {doc.quotes.length ? (
-              <ItemGroup className="gap-1">
-                {recentQuotes.map((quote) => (
-                  <Item
-                    key={quote.id}
-                    size="sm"
-                    className="hover:bg-muted/50"
-                    render={
-                      <button
-                        type="button"
-                        aria-label={`Apri ${quoteTitle(quote)} del ${dateIt(quote.date)}`}
-                        onClick={() => onOpenQuote(quote.id)}
-                      />
-                    }
-                  >
-                    <ItemMedia
-                      variant="icon"
-                      className="size-9 rounded-lg bg-secondary text-secondary-foreground"
-                    >
-                      <FileText aria-hidden="true" />
-                    </ItemMedia>
-                    <ItemContent className="min-w-0 text-left">
-                      <ItemTitle className="line-clamp-1">
-                        {quoteTitle(quote)}
-                      </ItemTitle>
-                      <ItemDescription className="line-clamp-1">
-                        {quote.client?.displayName ?? 'Nessun cliente'} ·{' '}
-                        {dateIt(quote.date)}
-                      </ItemDescription>
-                    </ItemContent>
-                    <ItemActions>
-                      <Badge variant="outline" className="tabular-nums">
-                        {quote.items.length}{' '}
-                        {quote.items.length === 1 ? 'voce' : 'voci'}
-                      </Badge>
-                      <ChevronRight
-                        aria-hidden="true"
-                        className="size-4 text-muted-foreground"
-                      />
-                    </ItemActions>
-                  </Item>
-                ))}
-              </ItemGroup>
-            ) : (
-              <div className="grid min-h-44 place-items-center rounded-lg border border-dashed bg-muted/30 p-5 text-center">
-                <div className="max-w-sm">
-                  <span className="mx-auto mb-4 grid size-11 place-items-center rounded-lg bg-secondary text-secondary-foreground">
-                    <FileText className="size-5" aria-hidden="true" />
-                  </span>
-                  <p className="font-medium">Nessun preventivo</p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Il primo preventivo può partire vuoto o da un template.
-                  </p>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <div className="space-y-4">
-          <Card>
-            <CardHeader>
-              <div>
-                <CardTitle className="flex flex-wrap items-center gap-2">
-                  <CalendarDays className="size-4" aria-hidden="true" />
-                  Profilo annuale
-                </CardTitle>
-                <CardDescription>
-                  {profile
-                    ? `Revisione ${profile.revision}`
-                    : 'Nessun profilo annuale'}
-                </CardDescription>
-              </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <SmallMetric
-                  label="Disponibile stimato"
-                  value={eur(values?.availableIncome)}
+              <div className="grid divide-y rounded-lg border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                <HourlyTarget
+                  value={
+                    values ? formatNumber(values.hourlyTarget, 2) : undefined
+                  }
                 />
-                <SmallMetric
-                  label="Costi aziendali annui"
-                  value={eur(values?.annualBusinessCosts)}
-                />
-              </div>
-              {profile ? (
-                <Button
-                  className="w-full"
-                  variant="outline"
-                  onClick={() => onEditProfile(profile.id)}
+                <Metric
+                  title="Fatturato Obiettivo"
+                  value={profile ? eur(profile.revenueTarget) : undefined}
                 >
-                  <Settings2 aria-hidden="true" />
-                  {profile.confirmed ? 'Modifica profilo' : 'Verifica profilo'}
-                </Button>
+                  {!profile ? (
+                    <p>Profilo non configurato</p>
+                  ) : !profile.confirmed ? (
+                    <p>Obiettivo del profilo da verificare</p>
+                  ) : null}
+                  {analysis?.percentIssuedVsTarget !== undefined ? (
+                    <p className="tabular-nums">
+                      Emesso {eur(analysis.issuedRevenue)} ·{' '}
+                      {formatNumber(analysis.percentIssuedVsTarget, 0)}%
+                    </p>
+                  ) : null}
+                  {issuedTrend &&
+                  analysis?.percentIssuedVsTarget !== undefined ? (
+                    <Sparkline values={issuedTrend} />
+                  ) : null}
+                </Metric>
+                <Metric
+                  title="Capacità Cliente"
+                  value={
+                    values
+                      ? workdays(values.availableClientMinutes, dayMinutes)
+                      : undefined
+                  }
+                  help={
+                    values
+                      ? `Giornate da ${hours(dayMinutes)}: ${hours(values.availableClientMinutes)} per i clienti su ${values.availableDays} giorni disponibili`
+                      : undefined
+                  }
+                >
+                  {values ? (
+                    <p className="tabular-nums">
+                      {values.availableDays} di {values.theoreticalWorkdays}{' '}
+                      giorni lavorativi disponibili
+                    </p>
+                  ) : null}
+                </Metric>
+              </div>
+              {!values && unavailableNote ? (
+                <p className="text-sm text-muted-foreground">
+                  {unavailableNote}
+                </p>
               ) : null}
               {values?.warnings.length ? (
                 <Alert>
@@ -456,6 +237,163 @@ export function DashboardView({
               ) : null}
             </CardContent>
           </Card>
+
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle>Preventivi Recenti</CardTitle>
+              <CardDescription>
+                Gli ultimi sei preventivi creati.
+              </CardDescription>
+              <CardAction className="flex gap-1">
+                {doc.quotes.length
+                  ? open('quotes', 'Tutti i preventivi')
+                  : null}
+                <Button size="sm" onClick={onNewQuote}>
+                  <FilePlus2 aria-hidden="true" />
+                  Nuovo preventivo
+                </Button>
+              </CardAction>
+            </CardHeader>
+            <CardContent>
+              {doc.quotes.length ? (
+                <ItemGroup className="gap-1">
+                  {recentQuotes.map((quote) => (
+                    <Item
+                      key={quote.id}
+                      size="sm"
+                      className="hover:bg-muted/50"
+                      render={
+                        <button
+                          type="button"
+                          aria-label={`Apri ${quoteTitle(quote)} del ${dateIt(quote.date)}`}
+                          onClick={() => onOpenQuote(quote.id)}
+                        />
+                      }
+                    >
+                      <ItemMedia
+                        variant="icon"
+                        className="size-9 rounded-lg bg-secondary text-secondary-foreground"
+                      >
+                        <FileText aria-hidden="true" />
+                      </ItemMedia>
+                      <ItemContent className="min-w-0 text-left">
+                        <ItemTitle className="line-clamp-1">
+                          {quoteTitle(quote)}
+                        </ItemTitle>
+                        <ItemDescription className="line-clamp-1">
+                          {quote.client?.displayName ?? 'Nessun cliente'} ·{' '}
+                          {dateIt(quote.date)}
+                        </ItemDescription>
+                      </ItemContent>
+                      <ItemActions>
+                        <Badge variant="outline" className="tabular-nums">
+                          {quote.items.length}{' '}
+                          {quote.items.length === 1 ? 'voce' : 'voci'}
+                        </Badge>
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="size-4 text-muted-foreground"
+                        />
+                      </ItemActions>
+                    </Item>
+                  ))}
+                </ItemGroup>
+              ) : (
+                <div className="grid min-h-32 place-items-center rounded-lg border border-dashed bg-muted/30 p-5 text-center">
+                  <div className="max-w-sm">
+                    <p className="font-medium">Nessun preventivo</p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Il primo preventivo può partire vuoto o da un template.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="min-w-0 space-y-4">
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle>Panoramica Finanziaria</CardTitle>
+              <CardDescription>Incassato {year}</CardDescription>
+              <CardAction>{open('financial-analysis', 'Apri')}</CardAction>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-muted-foreground">
+              {analysis ? (
+                <>
+                  <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                    {eur(overview.collectedRevenue)}
+                  </p>
+                  <p className="tabular-nums">
+                    Emesso {eur(overview.issuedRevenue)}
+                  </p>
+                  {collectedTrend ? (
+                    <Sparkline values={collectedTrend} />
+                  ) : null}
+                </>
+              ) : (
+                <p>{overview.fiscalUnavailableReason}</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle>Spese</CardTitle>
+              <CardDescription>Uscite dal conto {year}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-muted-foreground">
+              {bank.count ? (
+                <>
+                  <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                    {eur(bank.total)}
+                  </p>
+                  <p className="tabular-nums">
+                    {bank.count} {bank.count === 1 ? 'movimento' : 'movimenti'}
+                    {bank.uncategorized.count
+                      ? ` · ${bank.uncategorized.count} da categorizzare`
+                      : ''}
+                  </p>
+                  {expenseTrend ? <Sparkline values={expenseTrend} /> : null}
+                </>
+              ) : (
+                <p>Nessuna spesa importata per il {year}.</p>
+              )}
+            </CardContent>
+            {onNavigate ? (
+              <CardFooter className="flex-wrap gap-1">
+                {open('bank-summary', 'Riepilogo')}
+                {open('bank-movements', 'Movimenti')}
+                {open('bank-categories', 'Categorie')}
+              </CardFooter>
+            ) : null}
+          </Card>
+
+          {onNavigate ? (
+            <Card className="min-w-0">
+              <CardHeader>
+                <CardTitle>Accessi Rapidi</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ItemGroup className="gap-1">
+                  <QuickLink
+                    icon={<Users aria-hidden="true" />}
+                    title="Clienti"
+                    description="Clienti Fatture in Cloud e sedi"
+                    onClick={() => onNavigate('clients')}
+                  />
+                  <QuickLink
+                    icon={<BookOpen aria-hidden="true" />}
+                    title="Catalogo"
+                    description={`${doc.catalog.templates.length} template · ${doc.catalog.subItems.length} sottovoci`}
+                    onClick={() => onNavigate('catalog')}
+                  />
+                </ItemGroup>
+              </CardContent>
+            </Card>
+          ) : null}
+
           {missing.length ? (
             <Alert>
               <AlertTriangle />
@@ -477,36 +415,130 @@ export function DashboardView({
   );
 }
 
-function SmallMetric({ label, value }: { label: string; value: string }) {
+function Metric({
+  title,
+  value,
+  help,
+  unit,
+  children,
+}: {
+  title: ReactNode;
+  value?: string;
+  help?: string;
+  unit?: string;
+  children?: ReactNode;
+}) {
+  const helpId = useId();
   return (
-    <div className="rounded-lg border bg-muted/30 p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 font-semibold break-words tabular-nums">{value}</p>
+    <div className="flex min-w-0 flex-col gap-1 p-4">
+      <div className="text-sm font-medium text-muted-foreground">
+        {help ? (
+          <Tooltip>
+            <TooltipTrigger
+              aria-describedby={helpId}
+              className="cursor-help rounded-sm text-left underline decoration-muted-foreground/50 decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+            >
+              {title}
+            </TooltipTrigger>
+            <TooltipContent id={helpId} role="tooltip">
+              {help}
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          title
+        )}
+      </div>
+      <p className="flex flex-wrap items-baseline gap-x-1.5 leading-tight tabular-nums">
+        {value === undefined ? (
+          <span className="text-base text-muted-foreground">—</span>
+        ) : (
+          <>
+            <span className="text-2xl font-semibold tracking-tight wrap-anywhere">
+              {value}
+            </span>
+            {unit ? (
+              <span className="text-sm font-medium text-muted-foreground">
+                {unit}
+              </span>
+            ) : null}
+          </>
+        )}
+      </p>
+      <div className="mt-auto space-y-2 pt-1 text-xs text-muted-foreground">
+        {children}
+      </div>
     </div>
   );
 }
 
-function TargetRow({
-  label,
-  amount,
-  percent,
+function HourlyTarget({ value }: { value?: string }) {
+  const helpId = useId();
+  return (
+    <Metric
+      value={value}
+      unit="€/h"
+      title={
+        <span className="flex items-center gap-1">
+          Valore Orario Obiettivo
+          <Tooltip>
+            <TooltipTrigger
+              aria-describedby={helpId}
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Come interpretare il valore orario"
+                />
+              }
+            >
+              <Info aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipContent id={helpId} role="tooltip">
+              Il valore da generare per ogni ora dedicata ai clienti. Un
+              riferimento economico, non una tariffa obbligatoria.
+            </TooltipContent>
+          </Tooltip>
+        </span>
+      }
+    />
+  );
+}
+
+function QuickLink({
+  icon,
+  title,
+  description,
+  onClick,
 }: {
-  label: string;
-  amount: string;
-  percent: string;
+  icon: ReactNode;
+  title: string;
+  description: string;
+  onClick: () => void;
 }) {
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-3">
-        <span>
-          {label} <span className="text-foreground tabular-nums">{amount}</span>
-        </span>
-        <span className="tabular-nums">{formatNumber(percent, 0)}%</span>
-      </div>
-      <Progress
-        aria-label={`${label} rispetto all’obiettivo`}
-        value={Math.min(100, Number(percent))}
-      />
-    </div>
+    <Item
+      size="sm"
+      className="hover:bg-muted/50"
+      render={<button type="button" onClick={onClick} />}
+    >
+      <ItemMedia
+        variant="icon"
+        className="size-9 rounded-lg bg-secondary text-secondary-foreground"
+      >
+        {icon}
+      </ItemMedia>
+      <ItemContent className="min-w-0 text-left">
+        <ItemTitle>{title}</ItemTitle>
+        <ItemDescription className="line-clamp-1">
+          {description}
+        </ItemDescription>
+      </ItemContent>
+      <ItemActions>
+        <ChevronRight
+          aria-hidden="true"
+          className="size-4 text-muted-foreground"
+        />
+      </ItemActions>
+    </Item>
   );
 }

@@ -271,42 +271,24 @@
     animation: panel-enter 150ms ease-out;
   }
 
-  .dashboard-hero {
-    position: relative;
-    isolation: isolate;
-    background: linear-gradient(
-      115deg,
-      var(--card),
-      color-mix(in oklab, var(--secondary) 65%, var(--card))
+  /* Soft glow under the ASCII field, centred on the logo. */
+  .ascii-hero {
+    background: radial-gradient(
+      ellipse 55% 45% at 50% 18%,
+      color-mix(in oklab, var(--accent) 30%, transparent),
+      transparent 100%
     );
   }
 
-  .dashboard-hero::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: -35%;
-    pointer-events: none;
-    background:
-      radial-gradient(
-        ellipse at 80% 45%,
-        color-mix(in oklab, var(--primary) 20%, transparent),
-        transparent 45%
-      ),
-      radial-gradient(
-        ellipse at 15% 90%,
-        color-mix(in oklab, var(--accent) 10%, transparent),
-        transparent 40%
-      );
-    animation: dashboard-glow 32s ease-in-out infinite alternate;
-  }
-
-  .cash-brand {
+  .cash-brand,
+  .ascii-hero-logo {
     view-transition-name: cash-logo;
   }
 
-  /* A view-transition name must be unique: the intro logo owns it while shown. */
-  :root:has(.cash-intro) .cash-brand {
+  /* A view-transition name must be unique: the intro logo owns it while shown,
+     then the dashboard hero, otherwise the BrandLogo on screen. */
+  :root:has(.ascii-hero-logo) .cash-brand,
+  :root:has(.cash-intro) :is(.cash-brand, .ascii-hero-logo) {
     view-transition-name: none;
   }
 
@@ -359,17 +341,8 @@
   }
 
   .dashboard-enter {
-    animation: dashboard-enter 600ms ease-out both;
-  }
-
-  .dashboard-intro {
-    animation-delay: 70ms;
-  }
-  .dashboard-value {
-    animation-delay: 140ms;
-  }
-  .dashboard-metrics {
-    animation-delay: 180ms;
+    /* backwards, not both: a lingering opacity effect would cut the cards off from the field behind (no backdrop blur). */
+    animation: dashboard-enter 600ms ease-out backwards;
   }
 }
 
@@ -459,6 +432,12 @@
   }
 }
 
+/* Unlayered so it overrides the card's bg utility: dashboard cards let the ASCII field show through. */
+.dashboard-glass [data-slot='card'] {
+  background: color-mix(in oklab, var(--card) 60%, transparent);
+  backdrop-filter: blur(5px);
+}
+
 ::view-transition-group(cash-logo) {
   animation-duration: 600ms;
   animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
@@ -491,15 +470,6 @@
   }
 }
 
-@keyframes dashboard-glow {
-  from {
-    transform: translate3d(-1%, -1%, 0);
-  }
-  to {
-    transform: translate3d(2%, 2%, 0);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .cash-intro::before,
   .cash-intro::after,
@@ -514,7 +484,6 @@
   }
 
   .dashboard-enter,
-  .dashboard-hero::before,
   .section-enter,
   [data-slot='collapsible-content'],
   [data-slot='dialog-content'],

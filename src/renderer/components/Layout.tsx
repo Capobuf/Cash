@@ -1,4 +1,5 @@
 import { SelectField } from '@/components/ui/selection-field';
+import { INTRO_END_EVENT } from '@/components/AsciiHero';
 import {
   Archive,
   ChartNoAxesCombined,
@@ -139,7 +140,8 @@ function BrandLogo({ className }: { className: string }) {
   );
 }
 
-// Launch overlay: its logo morphs into the BrandLogo now on screen via a view transition.
+// Launch overlay: its logo morphs via a view transition into the logo now on screen
+// (dashboard hero, otherwise the BrandLogo).
 export function LaunchIntro({ ready }: { ready: boolean }) {
   const [shown, setShown] = useState(true);
   const [entered, setEntered] = useState(false);
@@ -150,7 +152,10 @@ export function LaunchIntro({ ready }: { ready: boolean }) {
   }, []);
   useEffect(() => {
     if (!shown || !ready || !entered) return;
-    document.startViewTransition(() => flushSync(() => setShown(false)));
+    const end = () => window.dispatchEvent(new Event(INTRO_END_EVENT));
+    document
+      .startViewTransition(() => flushSync(() => setShown(false)))
+      .finished.then(end, end);
   }, [shown, ready, entered]);
   if (!shown) return null;
   return (

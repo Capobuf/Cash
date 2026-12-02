@@ -862,8 +862,7 @@ export async function runUiChecks() {
     );
     for (const [label, explanation] of [
       ['Come interpretare il valore orario', 'non una tariffa obbligatoria'],
-      ['Netto fiscale stimato', 'Stima interna non contabile'],
-      ['Capacità cliente', 'giorni disponibili'],
+      ['Capacità Cliente', 'giorni disponibili'],
       ['Incassato', 'Obiettivo 2026'],
       ['Fatturato emesso', 'Obiettivo 2026'],
       ['Uscite dal conto', 'uscite incluse nei conteggi. Uscite / Incassato'],
