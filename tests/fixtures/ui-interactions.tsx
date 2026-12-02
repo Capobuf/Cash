@@ -1175,6 +1175,8 @@ export async function runUiChecks() {
         doc.financialSnapshot === snapshot,
       'Refresh replaced or hid the previous financial snapshot',
     );
+    // A failed sync has ended: AppState clears financialSyncing in its finally block.
+    appState.financialSyncing = false;
     appState.financialSyncError = {
       code: 'IO',
       message: 'Sincronizzazione non riuscita',
@@ -1915,10 +1917,13 @@ export async function runFinancialFlowChecks() {
         await new Promise(requestAnimationFrame);
     });
   };
+  // The flow card is the one with the fullscreen toggle, wherever the layout places it.
   const card = () =>
-    document.querySelector<HTMLElement>(
-      '[aria-label="Flussi"] [data-slot="card"]',
-    )!;
+    document
+      .querySelector(
+        '[aria-label="Apri a pieno schermo"], [aria-label="Esci da pieno schermo"]',
+      )!
+      .closest<HTMLElement>('[data-slot="card"]')!;
   const checkFit = () => {
     const chart = card().querySelector<HTMLElement>('[data-slot="chart"]')!;
     const viewport = chart.parentElement!;
