@@ -237,73 +237,41 @@ function Composition({
   onOpen: (target: DetailTarget) => void;
 }) {
   const p = periodTotals(o, range);
-  const period = rangeLabel(o.year, range);
   return (
-    <div className="grid gap-4 xl:grid-cols-2">
-      <Card className="min-w-0">
-        <CardHeader>
-          <CardTitle>Risultato di Cassa · {period}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <CompositionTable
-            onOpen={onOpen}
-            rows={[
-              {
-                label: 'Incassato',
-                value: p.collectedRevenue,
-                open: { tab: 'documents', documents: 'collections' },
-              },
-              {
-                label: '− Uscite dai conti',
-                value: p.bankExpenses,
-                note: `Di cui imposte versate ${eur(p.paidTaxes)}`,
-                open: { tab: 'outflows' },
-              },
-              {
-                label: '= Risultato di cassa',
-                value: p.marginAfterOutflows,
-                total: true,
-              },
-            ]}
-          />
-        </CardContent>
-      </Card>
-      <Card className="min-w-0">
-        <CardHeader>
-          <CardTitle>Disponibilità Stimata · {o.year}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <CompositionTable
-            onOpen={onOpen}
-            rows={[
-              {
-                label: `Risultato di cassa ${o.year}`,
-                value: o.marginAfterOutflows,
-              },
-              {
-                label: '− Imposte da versare',
-                value: o.fiscalReserve,
-                note:
-                  o.fiscalSituation.total === undefined
-                    ? undefined
-                    : `Totale commercialista ${eur(o.fiscalSituation.total)} − versate ${eur(o.fiscalSituation.paid)}`,
-                open: { tab: 'fiscal' },
-              },
-              {
-                label: '= Disponibilità stimata',
-                value: o.estimatedAvailability,
-                total: true,
-              },
-            ]}
-          />
-          {o.fiscalPaymentUnavailableReason ? (
-            <p className="text-xs text-muted-foreground">
-              {o.fiscalPaymentUnavailableReason}
-            </p>
-          ) : null}
-        </CardContent>
-      </Card>
-    </div>
+    <Card className="min-w-0 xl:max-w-3xl">
+      <CardHeader>
+        <CardTitle>Netto Disponibile · {rangeLabel(o.year, range)}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <CompositionTable
+          onOpen={onOpen}
+          rows={[
+            {
+              label: 'Incassato',
+              value: p.collectedRevenue,
+              open: { tab: 'documents', documents: 'collections' },
+            },
+            {
+              label: '− Uscite dai conti',
+              value: p.bankExpenses,
+              note: `Di cui imposte versate ${eur(p.paidTaxes)}`,
+              open: { tab: 'outflows' },
+            },
+            {
+              label: '− Imposte da versare',
+              value: p.taxesToPay,
+              note: range
+                ? 'Sottratte solo sull’anno intero'
+                : o.fiscalSituation.total === undefined
+                  ? 'Manca il totale del commercialista'
+                  : `Totale ${eur(o.fiscalSituation.total)} − versate ${eur(o.fiscalSituation.paid)}`,
+              open: { tab: 'fiscal' },
+            },
+            { label: '= Netto disponibile', value: p.net, total: true },
+          ]}
+        />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -452,7 +420,7 @@ function MonthlyDetail({ overview: o }: { overview: FinancialOverview }) {
         moneyColumn('collectedRevenue', 'Incassato'),
         moneyColumn('bankExpenses', 'Uscite dai conti'),
         moneyColumn('paidTaxes', 'Di cui imposte'),
-        moneyColumn('marginAfterOutflows', 'Risultato di cassa'),
+        moneyColumn('marginAfterOutflows', 'Incassato − uscite'),
       ]}
       getRowKey={(row) => String(row.month)}
       emptyMessage="Nessun dettaglio mensile disponibile."

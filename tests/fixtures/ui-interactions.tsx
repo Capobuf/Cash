@@ -863,10 +863,10 @@ export async function runUiChecks() {
     for (const [label, explanation] of [
       ['Come interpretare il valore orario', 'non una tariffa obbligatoria'],
       ['Capacità Cliente', 'giorni disponibili'],
-      ['Incassato', 'anche su fatture di anni precedenti'],
-      ['Fatturato', 'importo lordo'],
-      ['Uscite dai Conti', 'imposte versate incluse'],
-      ['Imposte da Versare', 'Totale versamenti 2026'],
+      ['Incassato', 'anche per fatture degli anni precedenti'],
+      ['Uscite dai Conti', 'imposte comprese'],
+      ['Imposte da Versare', 'totale del commercialista'],
+      ['Netto Disponibile', 'non il saldo del conto'],
       ['Come leggere il flusso delle spese', 'Più categorie'],
       [
         'Perché i totali delle categorie non sono sommabili',

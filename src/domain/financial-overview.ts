@@ -75,6 +75,7 @@ export function calculateFinancialOverview(
       date: expense.date,
       description: expense.description,
       amount: expense.amount,
+      categoryIds,
       account: expense.accountId
         ? (accounts.get(expense.accountId) ?? 'Conto non più presente')
         : 'Senza conto',
@@ -111,6 +112,9 @@ export function calculateFinancialOverview(
       : undefined;
   return {
     year,
+    today,
+    // Kept for month-range views (Sankey clients); never mutated.
+    snapshot: doc.financialSnapshot,
     analysis,
     bankSummary,
     outflows,
@@ -189,6 +193,12 @@ export function periodTotals(overview: FinancialOverview, range?: MonthRange) {
   const collectedRevenue = fic
     ? sumMoney(fic.map((month) => month.collectedRevenue))
     : undefined;
+  const marginAfterOutflows =
+    collectedRevenue === undefined
+      ? undefined
+      : money(d(collectedRevenue).minus(bankExpenses));
+  // Taxes still to pay are an annual figure: a month range never subtracts them.
+  const taxesToPay = range ? undefined : overview.fiscalReserve;
   return {
     issuedRevenue: fic
       ? sumMoney(fic.map((month) => month.issuedRevenue))
@@ -196,10 +206,15 @@ export function periodTotals(overview: FinancialOverview, range?: MonthRange) {
     collectedRevenue,
     bankExpenses,
     paidTaxes: sumMoney(months.map((month) => month.paidTaxes)),
-    marginAfterOutflows:
-      collectedRevenue === undefined
+    marginAfterOutflows,
+    taxesToPay,
+    /** What is left: after outflows and, for the whole year, the taxes still to pay. */
+    net:
+      marginAfterOutflows === undefined
         ? undefined
-        : money(d(collectedRevenue).minus(bankExpenses)),
+        : taxesToPay === undefined
+          ? marginAfterOutflows
+          : money(d(marginAfterOutflows).minus(taxesToPay)),
   };
 }
 
@@ -213,14 +228,16 @@ export interface OverviewFlow {
 // Zero branches are omitted to avoid isolated nodes and zero-height Sankey layouts.
 export function buildFinancialOverviewFlow(
   overview: FinancialOverview,
+  range?: MonthRange,
 ): OverviewFlow {
   const {
     collectedRevenue: collected,
     bankExpenses,
+    paidTaxes: paid,
     marginAfterOutflows: margin,
-    fiscalReserve: reserve,
-    estimatedAvailability: available,
-  } = overview;
+    taxesToPay: reserve,
+    net: available,
+  } = periodTotals(overview, range);
   const flow: OverviewFlow = { nodes: [], links: [] };
   if (collected === undefined || margin === undefined)
     return {
@@ -231,21 +248,21 @@ export function buildFinancialOverviewFlow(
     return {
       ...flow,
       message:
-        'Le uscite dai conti superano l’incassato dell’anno; il flusso non può essere rappresentato come ripartizione positiva.',
+        'Nel periodo le uscite superano l’incassato: nessuna ripartizione positiva da rappresentare.',
     };
   if (d(collected).isZero())
-    return {
-      ...flow,
-      message:
-        'Nessun incasso nell’anno selezionato: nessun flusso positivo da rappresentare.',
-    };
+    return { ...flow, message: 'Nessun incasso nel periodo selezionato.' };
   const node = (key: string, name: string, amount: string) =>
     flow.nodes.push({ key, name, amount }) - 1;
   const link = (source: number, target: number, amount: string) =>
     flow.links.push({ source, target, value: Number(amount) });
-  const collectedNode = node('collected', 'Incassato nell’anno', collected);
-  const clients = overview.collectionsByClient.slice(0, 5);
-  const others = overview.collectionsByClient.slice(5);
+  const collectedNode = node('collected', 'Incassato', collected);
+  const byClient =
+    range && overview.snapshot
+      ? aggregateCollectionsByClient(overview.snapshot, overview.year, range)
+      : overview.collectionsByClient;
+  const clients = byClient.slice(0, 5);
+  const others = byClient.slice(5);
   for (const client of clients)
     link(
       node(client.key, client.name, client.amount),
@@ -259,7 +276,6 @@ export function buildFinancialOverviewFlow(
   if (d(bankExpenses).gt(0)) {
     const bankNode = node('bank', 'Uscite dai conti', bankExpenses);
     link(collectedNode, bankNode, bankExpenses);
-    const paid = overview.fiscalSituation.paid;
     // Effective tax categories identify a partition; ordinary categories may overlap.
     const otherOutflows = money(d(bankExpenses).minus(paid));
     if (d(paid).gt(0))
@@ -272,7 +288,7 @@ export function buildFinancialOverviewFlow(
       );
   }
   if (d(margin).gt(0)) {
-    const marginNode = node('margin', 'Risultato di cassa', margin);
+    const marginNode = node('margin', 'Dopo le uscite', margin);
     link(collectedNode, marginNode, margin);
     if (
       reserve !== undefined &&
@@ -288,15 +304,15 @@ export function buildFinancialOverviewFlow(
       if (d(available).gt(0))
         link(
           marginNode,
-          node('available', 'Disponibilità stimata', available),
+          node('available', 'Netto disponibile', available),
           available,
         );
     }
   }
-  if (reserve === undefined)
+  if (!range && reserve === undefined)
     flow.message = overview.fiscalPaymentUnavailableReason;
   else if (available !== undefined && d(available).lt(0))
     flow.message =
-      'Le imposte da versare superano il risultato di cassa: il diagramma si ferma al risultato. Il disavanzo stimato è indicato nella disponibilità.';
+      'Le imposte da versare superano quanto resta dopo le uscite: il netto disponibile è negativo.';
   return flow;
 }

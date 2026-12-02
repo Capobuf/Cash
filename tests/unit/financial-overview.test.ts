@@ -172,9 +172,9 @@ describe('panoramica finanziaria unificata', () => {
     expect(html).toContain('Imposte da Versare');
     expect(html).toContain('4.149,33');
     expect(detailsFor(result)).toContain('Stima anno e acconti sono distinti');
-    expect(html).toContain('Disponibilità Stimata');
+    expect(html).toContain('Netto Disponibile');
     expect(html).toContain('17.417,34');
-    expect(html).toContain('Risultato di Cassa');
+    expect(html).toContain('Netto Disponibile');
     expect(overview(doc, 2027).fiscalPaymentOverride).toBeUndefined();
     delete doc.fiscalPaymentOverrides;
     expect(overview(doc)).toMatchObject({
@@ -238,10 +238,10 @@ describe('panoramica finanziaria unificata', () => {
     );
     const details = detailsFor(overview(doc));
     for (const label of [
-      'di cui Imposte Versate',
+      'di cui imposte',
       'Imposte da Versare',
       'Versato oltre il totale previsto',
-      'Disponibilità Stimata',
+      'Netto Disponibile',
     ])
       expect(html).toContain(label);
     for (const label of [
@@ -265,7 +265,7 @@ describe('panoramica finanziaria unificata', () => {
     expect(html).not.toContain('<details');
     for (const label of [
       'Uscite dai Conti',
-      'Risultato di Cassa',
+      'Netto Disponibile',
       'Uscite Bancarie per Categoria',
       'Uscite per Conto',
     ])
@@ -412,9 +412,9 @@ describe('panoramica finanziaria unificata', () => {
       totalAdvances: '5600.00',
     });
     const html = htmlFor(result);
-    expect(html).toContain('Disponibilità Stimata');
+    expect(html).toContain('Netto Disponibile');
     expect(html).toContain('Non disponibile');
-    expect(html).toContain('Risultato di Cassa');
+    expect(html).toContain('Netto Disponibile');
     expect(html).toContain('30.000,00');
     expect(html).toContain('Imposte da Versare');
     const details = detailsFor(result);
@@ -469,7 +469,7 @@ describe('panoramica finanziaria unificata', () => {
     ).toBe(false);
     expectConservativeFlow(flow);
     const html = htmlFor(result);
-    expect(html).toContain('di cui Imposte Versate');
+    expect(html).toContain('di cui imposte');
     expect(html).toContain('7.000,03');
     expect(html).not.toContain('Versato oltre il totale previsto');
   });
@@ -504,7 +504,7 @@ describe('panoramica finanziaria unificata', () => {
     const result = overview(doc);
     expect(result.marginAfterOutflows).toBe('-2000.00');
     expect(result.estimatedAvailability).toBe('-5000.00');
-    expect(htmlFor(result)).toContain('Disponibilità Stimata');
+    expect(htmlFor(result)).toContain('Netto Disponibile');
     expect(htmlFor(result)).toContain('Disavanzo');
     expect(htmlFor(result)).toContain('nessuna ripartizione positiva');
     expect(htmlFor(result)).toContain('-5.000,00');
@@ -520,9 +520,9 @@ describe('panoramica finanziaria unificata', () => {
     expect(result.marginAfterOutflows).toBe('-2000.00');
     expect(result.estimatedAvailability).toBeUndefined();
     const html = htmlFor(result);
-    expect(html).toContain('Disponibilità Stimata');
+    expect(html).toContain('Netto Disponibile');
     expect(html).toContain('Non disponibile');
-    expect(html).toContain('Risultato di Cassa');
+    expect(html).toContain('Netto Disponibile');
     expect(html).toContain('-2.000,00');
     expect(buildFinancialOverviewFlow(result)).toMatchObject({
       nodes: [],
@@ -769,7 +769,7 @@ describe('panoramica finanziaria unificata', () => {
             (node) => node.key === 'fiscal' || node.key === 'available',
           ),
         ).toBe(false);
-        expect(flow.message).toContain('disavanzo');
+        expect(flow.message).toContain('negativo');
         expect(htmlFor(result)).toContain('Disavanzo');
       }
       expectConservativeFlow(flow);
@@ -932,6 +932,8 @@ describe('panoramica finanziaria unificata', () => {
       bankExpenses: result.bankExpenses,
       paidTaxes: result.fiscalSituation.paid,
       marginAfterOutflows: result.marginAfterOutflows,
+      taxesToPay: result.fiscalReserve,
+      net: result.estimatedAvailability,
     });
     expect(periodTotals(result, { from: 2, to: 3 })).toEqual({
       issuedRevenue: '0.00',
@@ -939,6 +941,9 @@ describe('panoramica finanziaria unificata', () => {
       bankExpenses: '11200.00',
       paidTaxes: '1200.00',
       marginAfterOutflows: '28800.00',
+      // A range never subtracts the annual taxes still to pay.
+      taxesToPay: undefined,
+      net: '28800.00',
     });
     expect(periodTotals(result, { from: 3, to: 3 })).toMatchObject({
       collectedRevenue: '0.00',
@@ -948,13 +953,7 @@ describe('panoramica finanziaria unificata', () => {
     expect(inMonthRange('2026-04-01', { from: 2, to: 3 })).toBe(false);
     expect(inMonthRange('2026-04-01')).toBe(true);
     const composition = detailsFor(result, 'composition');
-    for (const value of [
-      '40.000,00',
-      '11.200,00',
-      '28.800,00',
-      '1.800,00',
-      '27.000,00',
-    ])
+    for (const value of ['40.000,00', '11.200,00', '1.800,00', '27.000,00'])
       expect(composition).toContain(value);
     const outflows = detailsFor(result, 'outflows');
     expect(outflows).toContain('Totale 11.200,00');

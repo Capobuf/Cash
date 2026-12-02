@@ -1,6 +1,18 @@
 import type { ReactNode } from 'react';
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
-import type { FinancialAnalysis } from '../../domain/financial-analysis';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  LabelList,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  aggregateClients,
+  analyzeClientPayments,
+  type FinancialAnalysis,
+} from '../../domain/financial-analysis';
+import { inMonthRange, type MonthRange } from '../../domain/financial-overview';
 import {
   Card,
   CardContent,
@@ -26,7 +38,7 @@ const percentage = (value: string | undefined) =>
 const days = (value: number | undefined) =>
   value === undefined
     ? 'Non disponibile'
-    : `${formatNumber(String(value), 1)} gg`;
+    : `${formatNumber(String(Math.round(value)), 0)} gg`;
 const compactEuro = (value: number) =>
   new Intl.NumberFormat('it-IT', {
     style: 'currency',
@@ -78,11 +90,17 @@ function RankingChart({
               accessibilityLayer
               layout="vertical"
               data={chartData}
-              margin={{ left: 0, right: 12, top: 0, bottom: 0 }}
+              margin={{
+                left: 0,
+                right: dayValues ? 52 : 12,
+                top: 0,
+                bottom: 0,
+              }}
             >
               <CartesianGrid horizontal={false} />
               <XAxis
                 type="number"
+                hide={dayValues}
                 tickFormatter={(value) =>
                   dayValues
                     ? `${formatNumber(String(value), 0)} gg`
@@ -139,7 +157,18 @@ function RankingChart({
                   fill={`var(--color-${item.key})`}
                   radius={3}
                   maxBarSize={18}
-                />
+                >
+                  {dayValues ? (
+                    // Whole days read at a glance; the tooltip keeps the same rounding.
+                    <LabelList
+                      dataKey={item.key}
+                      position="right"
+                      className="fill-foreground"
+                      fontSize={12}
+                      formatter={(value) => days(Number(value))}
+                    />
+                  ) : null}
+                </Bar>
               ))}
             </BarChart>
           </ChartContainer>
@@ -159,10 +188,26 @@ function RankingChart({
 export function FinancialCharts({
   analysis: a,
   bankCategories,
+  range,
+  today,
 }: {
   analysis: FinancialAnalysis;
   bankCategories: { key: string; name: string; amount: string }[];
+  range?: MonthRange;
+  today: string;
 }) {
+  // A month range re-aggregates the invoices issued in it, with the same rules as the year.
+  const invoices = range
+    ? a.invoiceDetails
+        .map((detail) => detail.document)
+        .filter((document) => inMonthRange(document.date, range))
+    : undefined;
+  const clients = invoices
+    ? aggregateClients(invoices, today)
+    : a.clientAnalysis;
+  const payments = invoices
+    ? analyzeClientPayments(invoices, today)
+    : a.clientPaymentAnalysis;
   return (
     <section
       aria-label="Clienti e uscite"
@@ -170,8 +215,8 @@ export function FinancialCharts({
     >
       <RankingChart
         title="Clienti per Fatturato"
-        description="Top 10 · fatture dell’anno"
-        data={a.clientAnalysis.slice(0, 10).map((row) => ({
+        description="Top 10 · fatture del periodo"
+        data={clients.slice(0, 10).map((row) => ({
           key: row.key,
           label: row.name,
           values: {
@@ -192,8 +237,9 @@ export function FinancialCharts({
         title="Clienti con Maggior Ritardo Medio"
         description="Top 10 · giorni medi oltre la scadenza"
         dayValues
-        data={a.clientPaymentAnalysis
-          .filter((row) => row.analyzedPaymentCount > 0)
+        data={payments
+          // Rounded to whole days, clients paying on time are not late.
+          .filter((row) => Math.round(row.averageDelayDays ?? 0) > 0)
           .slice(0, 10)
           .map((row) => ({
             key: row.key,

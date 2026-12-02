@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { cn } from 'cn';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
@@ -13,11 +13,6 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { FinancialOverviewDashboard } from '@/components/FinancialOverviewDashboard';
 
 export function FinancialAnalysisView({
@@ -31,7 +26,6 @@ export function FinancialAnalysisView({
   hasToken: boolean;
   year: number | undefined;
 }) {
-  const statusId = useId();
   const snapshot = doc.financialSnapshot;
   const now = new Date();
   const currentYear = now.getFullYear();
@@ -78,54 +72,47 @@ export function FinancialAnalysisView({
               label: 'Nessuna sincronizzazione eseguita',
             };
 
+  const syncedAt = snapshot
+    ? new Date(snapshot.acquiredAt).toLocaleString('it-IT', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : undefined;
+  // Errors and successes arrive as notifications; here only the last sync.
   const title = (
-    <Tooltip>
-      <TooltipTrigger
-        aria-describedby={statusId}
-        className="flex min-w-0 items-center gap-2.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-      >
-        <span
-          role="img"
-          aria-label={status.label}
-          className={cn('size-2.5 shrink-0 rounded-full', status.tone)}
-        />
-        <span className="truncate text-lg font-semibold tracking-tight">
+    <div className="flex min-w-0 items-center gap-2.5">
+      <span
+        role="img"
+        aria-label={status.label}
+        className={cn('size-2.5 shrink-0 rounded-full', status.tone)}
+      />
+      <div className="min-w-0">
+        <p className="truncate text-lg leading-tight font-semibold tracking-tight">
           {company}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent id={statusId} role="tooltip" className="block">
-        <p>{status.label}</p>
-        <p>
-          {snapshot
-            ? `Ultima sincronizzazione riuscita: ${new Date(snapshot.acquiredAt).toLocaleString('it-IT')}`
-            : 'Nessun dato sincronizzato.'}
         </p>
-        <p>I dati si aggiornano solo con Sincronizza FIC.</p>
-      </TooltipContent>
-    </Tooltip>
+        <p className="truncate text-xs text-muted-foreground">
+          {syncedAt
+            ? `Sincronizzato il ${syncedAt}`
+            : (unavailable ?? 'Mai sincronizzato')}
+        </p>
+      </div>
+    </div>
   );
   const actions = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!canSync || appState.financialSyncing}
-            onClick={() => void appState.syncFinancialData()}
-          />
-        }
-      >
-        <RefreshCw
-          aria-hidden="true"
-          className={appState.financialSyncing ? 'animate-spin' : undefined}
-        />
-        {appState.financialSyncing ? 'Sincronizzazione…' : 'Sincronizza FIC'}
-      </TooltipTrigger>
-      <TooltipContent>
-        Scarica fatture e pagamenti da Fatture in Cloud
-      </TooltipContent>
-    </Tooltip>
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={!canSync || appState.financialSyncing}
+      onClick={() => void appState.syncFinancialData()}
+    >
+      <RefreshCw
+        aria-hidden="true"
+        className={appState.financialSyncing ? 'animate-spin' : undefined}
+      />
+      {appState.financialSyncing ? 'Sincronizzazione…' : 'Sincronizza FIC'}
+    </Button>
   );
   return (
     <div className="min-w-0 space-y-4">
@@ -209,11 +196,6 @@ export function FinancialAnalysisView({
           </AlertDescription>
         </Alert>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        Cash utilizza dati amministrativi provenienti da Fatture in Cloud per
-        analisi e pianificazione. I documenti si gestiscono in Fatture in Cloud;
-        Cash non è un software contabile e non sostituisce il commercialista.
-      </p>
     </div>
   );
 }
