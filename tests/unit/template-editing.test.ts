@@ -15,6 +15,7 @@ import {
   locateStep,
   moveStep,
   moveStepBy,
+  moveTargets,
   newStep,
   precedingQuestions,
   stepDependents,
@@ -109,6 +110,27 @@ describe('operazioni del template per ID', () => {
       condition.id,
     ]);
     expect(voceDependents(tpl, first.id)).toEqual([]);
+  });
+
+  it('lascia invariato il template se il blocco torna nella stessa posizione', () => {
+    const { tpl, first, setup } = scenario();
+    for (const index of [0, 1]) {
+      const same = moveStep(tpl, setup.id, { ownerId: first.id }, index);
+      expect(same.ok && same.value).toBe(tpl);
+    }
+  });
+
+  it('offre per “Sposta in” solo le altre liste valide, alla fine', () => {
+    const { tpl, setup, transfer, yes, condition } = scenario();
+    const no = transfer.options[1]!;
+    expect(moveTargets(tpl, setup.id)).toEqual([
+      { ref: { ownerId: yes.id }, index: 0 },
+      { ref: { ownerId: no.id }, index: 0 },
+      { ref: { ownerId: condition.id, branch: 'then' }, index: 1 },
+      { ref: { ownerId: condition.id, branch: 'otherwise' }, index: 0 },
+    ]);
+    // Inside its own options or after the condition reading it: never offered.
+    expect(moveTargets(tpl, transfer.id)).toEqual([]);
   });
 
   it('propone alle condizioni solo le scelte concluse prima', () => {

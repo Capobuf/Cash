@@ -1,0 +1,230 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { build } from 'esbuild';
+import { expect, it } from 'vitest';
+
+// Builder and Lista edit one draft: real React, React Flow and dnd-kit in Electron.
+it.skipIf(process.platform === 'linux' && !process.env.DISPLAY)(
+  'Builder e Lista modificano lo stesso draft, con selezione, storia e drag condivisi',
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cash-template-views-'));
+    try {
+      await build({
+        entryPoints: ['tests/fixtures/template-views-ui.tsx'],
+        outfile: join(directory, 'fixture.js'),
+        bundle: true,
+        platform: 'browser',
+        format: 'iife',
+        globalName: 'Checks',
+        jsx: 'automatic',
+        define: { 'process.env.NODE_ENV': '"development"' },
+      });
+      await writeFile(
+        join(directory, 'index.html'),
+        '<div id="root"></div><link rel="stylesheet" href="styles.css">',
+      );
+      await promisify(execFile)(
+        process.execPath,
+        [
+          resolve('node_modules/@tailwindcss/cli/dist/index.mjs'),
+          '-i',
+          'src/renderer/styles.css',
+          '-o',
+          join(directory, 'styles.css'),
+          '--minify',
+        ],
+        { windowsHide: true, timeout: 30000 },
+      );
+      await writeFile(
+        join(directory, 'runner.cjs'),
+        String.raw`
+const { app, BrowserWindow } = require('electron');
+const { readFileSync, writeFileSync, mkdirSync } = require('node:fs');
+const { join } = require('node:path');
+const assert = require('node:assert/strict');
+const profile = join(__dirname, 'electron-profile');
+mkdirSync(profile, { recursive: true });
+app.setPath('userData', profile);
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 1440, height: 1400, show: false, webPreferences: { contextIsolation: false, backgroundThrottling: false, offscreen: true } });
+  const js = (code) => win.webContents.executeJavaScript(code, true);
+  const call = (name, ...args) => js('Checks.' + name + '(' + args.map((arg) => JSON.stringify(arg)).join(',') + ')');
+  const info = () => call('info');
+  const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (code, label) => {
+    const deadline = Date.now() + 5000;
+    while (!(await js(code))) {
+      if (Date.now() > deadline) throw new Error('Timed out waiting for ' + label);
+      await wait(20);
+    }
+  };
+  const center = (selector) => js('(() => { const e = document.querySelector(' + JSON.stringify(selector) + '); if (!e) throw new Error("Missing " + ' + JSON.stringify(selector) + '); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()');
+  const handle = (id) => '[data-list-id="' + id + '"] [aria-label^="Trascina"]';
+  const gap = (id) => '[data-list-gap="' + id + '"]';
+  const drag = async (source, target) => {
+    const start = await center(source);
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...start });
+    win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...start });
+    win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: start.x, y: start.y + 10 });
+    await until('!!document.querySelector("[data-dnd-dragging]")', 'drag start');
+    let end = await center(target);
+    for (let i = 1; i <= 10; i++) {
+      win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: Math.round(start.x + (end.x - start.x) * i / 10), y: Math.round(start.y + (end.y - start.y) * i / 10) });
+      await wait(20);
+    }
+    // Auto-scroll may move the list under a still pointer: follow the gap and
+    // release only once it is the highlighted drop target and stays put.
+    const deadline = Date.now() + 5000;
+    let stable = 0;
+    let jitter = 0;
+    while (stable < 2) {
+      end = await center(target);
+      end.x += ++jitter % 2;
+      win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', ...end });
+      await wait(60);
+      const now = await center(target);
+      const active = await js('document.querySelector(' + JSON.stringify(target) + ').className.includes("before:bg-primary")');
+      stable = active && now.y === end.y ? stable + 1 : 0;
+      if (Date.now() > deadline) throw new Error('Timed out following drop target ' + target);
+    }
+    win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...end });
+    await until('!document.querySelector("[data-dnd-dragging], [data-dnd-dropping]")', 'drag end');
+    await call('settle');
+  };
+  const parent = (snapshot, id) => snapshot.tree.find(([entry]) => entry === id)?.[1];
+  try {
+    await win.loadFile(join(__dirname, 'index.html'));
+    await js(readFileSync(join(__dirname, 'fixture.js'), 'utf8'));
+    const ids = await call('setup');
+    const allIds = ids.outline.map(([id]) => id);
+
+    // Builder first: every block on the canvas, nothing changed yet.
+    let s = await info();
+    assert.equal(s.view, 'Builder', 'Builder is the default view');
+    assert.deepEqual([...s.nodes].sort(), [...allIds].sort(), 'builder shows every block');
+    assert.equal(s.dirty, false);
+
+    // Edit in the Builder, see it in the Lista with the same selection.
+    await call('press', '.react-flow__node[data-id="' + ids.config + '"] button[aria-pressed]');
+    await call('fill', '#step-description-' + ids.config, 'Configurazione PC');
+    await call('view', 'Lista');
+    s = await info();
+    assert.equal(s.view, 'Lista');
+    assert.deepEqual(s.tree, ids.outline, 'lista shows the same structure');
+    assert.equal(s.titles[ids.config], 'Configurazione PC', 'builder edit visible in lista');
+    assert.equal(s.selected, ids.config, 'selection survives the switch');
+    assert.equal(s.dirty, true);
+
+    // Edit in the Lista: duplicate, move into a group, insert in a branch.
+    await call('menu', ids.config, 'Duplica');
+    s = await info();
+    const copyId = s.tree[s.tree.findIndex(([id]) => id === ids.config) + 1][0];
+    assert.ok(!allIds.includes(copyId), 'duplicate has a new id');
+    assert.equal(s.titles[copyId], 'Configurazione PC');
+    await call('menu', ids.config, 'Sposta in', 'Preparazione');
+    s = await info();
+    assert.equal(parent(s, ids.config), ids.prep, 'moved into the group');
+    await call('insert', ids.condition + ':otherwise:0', 'Attività');
+    s = await info();
+    const added = s.tree.find(([id, owner]) => owner === ids.condition && id !== ids.copy)?.[0];
+    assert.ok(added, 'inserted in the Altrimenti branch');
+    assert.equal(s.selected, added, 'inserted block is selected');
+    const listed = s.tree;
+
+    // Back to the Builder: same blocks, same selection.
+    await call('view', 'Builder');
+    s = await info();
+    assert.deepEqual([...s.nodes].sort(), listed.map(([id]) => id).sort(), 'lista edits visible in builder');
+    assert.equal(s.selected, added);
+
+    // One shared history: undo in the Builder, check in the Lista, redo.
+    await call('press', '[aria-label="Annulla modifica"]');
+    assert.ok(!(await info()).nodes.includes(added), 'undo in builder');
+    await call('view', 'Lista');
+    assert.ok(!(await info()).tree.some(([id]) => id === added), 'undo visible in lista');
+    await call('press', '[aria-label="Ripeti modifica"]');
+    assert.deepEqual((await info()).tree, listed, 'redo');
+
+    // Switching views changes nothing and adds no history.
+    for (let i = 0; i < 4; i++) {
+      await call('view', 'Builder');
+      await call('view', 'Lista');
+    }
+    s = await info();
+    assert.deepEqual(s.tree, listed, 'repeated switches keep the draft');
+    assert.equal(s.dirty, true);
+    await call('press', '[aria-label="Annulla modifica"]');
+    assert.ok(!(await info()).tree.some(([id]) => id === added), 'switches left no undo step');
+    await call('press', '[aria-label="Ripeti modifica"]');
+
+    // Drag a block out of the group to the end of the main list.
+    const topLevel = listed.filter(([, owner]) => owner === null).length;
+    await drag(handle(ids.order), gap(ids.voce + '::' + topLevel));
+    s = await info();
+    assert.equal(parent(s, ids.order), null, 'dragged out of the group');
+    assert.equal(s.tree.filter(([, owner]) => owner === null).at(-1)[0], ids.order, 'dropped last');
+    const afterDrag = s.tree;
+
+    // A drop that would break a condition is refused with a message.
+    await drag(handle(ids.transfer), gap(ids.condition + ':then:1'));
+    s = await info();
+    assert.deepEqual(s.tree, afterDrag, 'invalid drop changes nothing');
+    assert.match(s.error ?? '', /Spostamento non valido/);
+    await call('clearError');
+
+    // The source template was never mutated; saving stores what the views show.
+    assert.equal(s.sourceUnchanged, true, 'source template not mutated');
+    await call('menu', added, 'Elimina');
+    s = await info();
+    assert.deepEqual(s.tree, afterDrag.filter(([id]) => id !== added), 'delete from lista');
+    await call('pressText', 'Salva template');
+    s = await info();
+    assert.equal(s.error, null, 'draft is valid');
+    assert.deepEqual(s.saved, s.tree, 'saved structure equals the lista');
+    assert.equal(s.dirty, false);
+    const screenshots = process.env.CASH_UI_SCREENSHOTS;
+    if (screenshots) {
+      mkdirSync(screenshots, { recursive: true });
+      for (const name of ['Lista', 'Builder']) {
+        await call('view', name);
+        for (const dark of [false, true]) {
+          await js('document.documentElement.classList.toggle("dark", ' + dark + '); Checks.settle()');
+          await wait(400); // let color transitions finish
+          writeFileSync(join(screenshots, 'template-' + name.toLowerCase() + '-' + (dark ? 'dark' : 'light') + '.png'), (await win.webContents.capturePage()).toPNG());
+        }
+      }
+    }
+    process.stdout.write('TEMPLATE_VIEWS_OK\n', () => app.exit(0));
+  } catch (error) {
+    process.stderr.write(String(error) + '\n' + JSON.stringify(await info().catch(() => ({}))) + '\n', () => app.exit(1));
+  }
+});
+`,
+      );
+      const electron = createRequire(import.meta.url)('electron') as string;
+      const { stdout } = await promisify(execFile)(
+        electron,
+        [join(directory, 'runner.cjs'), '--no-sandbox', '--disable-gpu'],
+        {
+          timeout: 60000,
+          windowsHide: true,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
+          maxBuffer: 1024 * 1024,
+        },
+      );
+      expect(stdout).toContain('TEMPLATE_VIEWS_OK');
+    } finally {
+      if (resolve(directory).startsWith(resolve(tmpdir()) + sep))
+        await rm(directory, { recursive: true, force: true });
+    }
+  },
+  90000,
+);

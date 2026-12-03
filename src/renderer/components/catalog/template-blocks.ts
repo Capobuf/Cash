@@ -8,8 +8,14 @@ import {
   ToggleRight,
   type LucideIcon,
 } from 'lucide-react';
-import type { Template, TemplateStep } from '../../../domain/model';
-import { isLeaf } from '../../../domain/template-steps';
+import type {
+  ChoiceOption,
+  ConditionRule,
+  Template,
+  TemplateStep,
+} from '../../../domain/model';
+import { findStep, type ListRef } from '../../../domain/template-editing';
+import { flattenSteps, isLeaf } from '../../../domain/template-steps';
 import { eur, hours } from '@/lib/format';
 
 export const blockKinds: Record<
@@ -28,6 +34,51 @@ export const blockKinds: Record<
 export const stepTitle = (step: TemplateStep) =>
   (isLeaf(step) ? step.description : step.name).trim() ||
   blockKinds[step.kind].label;
+
+export const optionName = (option: ChoiceOption, index: number) =>
+  option.name.trim() || `Opzione ${index + 1}`;
+
+/** A condition rule as text, e.g. “Trasferimento dati = Sì”. */
+function ruleText(template: Template, rule: ConditionRule) {
+  const step = findStep(
+    template,
+    rule.kind === 'choice' ? rule.choiceId : rule.optionalId,
+  );
+  const name = step ? stepTitle(step) : 'Domanda mancante';
+  if (rule.kind === 'optional')
+    return `${name} ${rule.included ? 'incluso' : 'escluso'}`;
+  const index =
+    step?.kind === 'choice'
+      ? step.options.findIndex((option) => option.id === rule.optionId)
+      : -1;
+  const option =
+    step?.kind === 'choice' && index >= 0
+      ? optionName(step.options[index]!, index)
+      : 'opzione mancante';
+  return `${name} ${rule.selected ? '=' : '≠'} ${option}`;
+}
+
+/** Where a step list sits, for “Sposta in”. */
+export function listLabel(template: Template, ref: ListRef): string {
+  const voce = template.items.find((item) => item.id === ref.ownerId);
+  if (voce)
+    return template.items.length > 1
+      ? `Voce “${voce.name.trim() || 'senza nome'}”`
+      : 'Livello principale';
+  for (const step of template.items.flatMap((item) =>
+    flattenSteps(item.steps),
+  )) {
+    if (step.id === ref.ownerId)
+      return step.kind === 'condition'
+        ? `${stepTitle(step)} › ${ref.branch === 'otherwise' ? 'Altrimenti' : 'Se vero'}`
+        : stepTitle(step);
+    if (step.kind !== 'choice') continue;
+    const index = step.options.findIndex((option) => option.id === ref.ownerId);
+    if (index >= 0)
+      return `${stepTitle(step)} › ${optionName(step.options[index]!, index)}`;
+  }
+  return 'Elenco';
+}
 
 const parameterLabel = (template: Template, id: string) =>
   template.parameters.find((entry) => entry.id === id)?.label.trim() ||
@@ -70,7 +121,11 @@ export function stepSummary(step: TemplateStep, template: Template): string {
         ? 'Incluso per impostazione predefinita'
         : 'Escluso per impostazione predefinita';
     case 'condition':
-      return `${step.rules.length} ${step.rules.length === 1 ? 'regola' : 'regole'} · ${step.match === 'all' ? 'tutte' : 'almeno una'}`;
+      return step.rules.length
+        ? `Se ${step.rules
+            .map((rule) => ruleText(template, rule))
+            .join(step.match === 'all' ? ' e ' : ' o ')}`
+        : 'Nessuna regola';
   }
 }
 

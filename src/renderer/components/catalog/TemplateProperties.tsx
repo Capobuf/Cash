@@ -72,7 +72,10 @@ export function Segmented({
   onChange,
   items,
   ...props
-}: Omit<ComponentProps<typeof ToggleGroup>, 'value' | 'onValueChange'> & {
+}: Omit<
+  ComponentProps<typeof ToggleGroup>,
+  'value' | 'onValueChange' | 'onChange'
+> & {
   value: string;
   onChange: (value: string) => void;
   items: { value: string; label: ReactNode; disabled?: boolean }[];
@@ -1438,7 +1441,7 @@ function ChoiceFields({
               ) : (
                 <p className="text-sm text-muted-foreground">
                   {flattenSteps(option.steps).length} passaggi: modificali nel
-                  Builder.
+                  Builder o nella Lista.
                 </p>
               )}
             </div>
@@ -1607,7 +1610,8 @@ function ConditionFields({
         )}
       </FieldSet>
       <FieldDescription>
-        I passaggi di “Se vero” e “Altrimenti” si modificano nel Builder.
+        I passaggi di “Se vero” e “Altrimenti” si modificano nel Builder o nella
+        Lista.
       </FieldDescription>
     </FieldGroup>
   );

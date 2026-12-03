@@ -16,11 +16,19 @@ import {
   CircleAlert,
   Copy,
   Ellipsis,
+  FolderInput,
   Plus,
   Trash2,
 } from 'lucide-react';
 import { cn } from 'cn';
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   ReusableSubItem,
   Site,
@@ -28,7 +36,7 @@ import type {
   Template,
   TemplateStep,
 } from '../../../domain/model';
-import type { ListRef } from '../../../domain/template-editing';
+import { moveTargets, type ListRef } from '../../../domain/template-editing';
 import { Button } from '@/components/ui/button';
 import {
   ComboboxCollection,
@@ -45,6 +53,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { matchesSelection } from '@/components/ui/selection-field';
@@ -57,6 +68,7 @@ import {
 } from './builder-layout';
 import {
   blockKinds,
+  listLabel,
   simpleOptionEffect,
   stepSummary,
   stepTitle,
@@ -66,22 +78,35 @@ import {
 export type InsertPick =
   { kind: TemplateStep['kind'] } | { reusable: ReusableSubItem };
 
-interface BuilderActions {
+/** Data and commands shared by Builder and Lista: both views call the same ones. */
+export interface BuilderActions {
   template: Template;
   sites: Site[];
   reusableItems: ReusableSubItem[];
   selectedId?: string;
   issues: Map<string, string[]>;
+  /** View state: containers the user opened or closed. */
+  toggled: Set<string>;
   select: (id?: string) => void;
   toggle: (id: string) => void;
   insert: (ref: ListRef, index: number, pick: InsertPick) => void;
   move: (id: string, delta: -1 | 1) => void;
+  moveTo: (id: string, ref: ListRef, index: number) => void;
   duplicate: (id: string) => void;
   remove: (id: string) => void;
 }
 
-const BuilderContext = createContext<BuilderActions | null>(null);
-const useBuilder = () => useContext(BuilderContext)!;
+export const BuilderContext = createContext<BuilderActions | null>(null);
+export const useBuilder = () => useContext(BuilderContext)!;
+
+export const toggleLabel = (open?: boolean, compact?: boolean) =>
+  compact
+    ? open
+      ? 'Compatta opzioni'
+      : 'Mostra rami delle opzioni'
+    : open
+      ? 'Comprimi'
+      : 'Espandi';
 
 type Props<K extends BuilderNodeData['kind']> = NodeProps<
   BuilderNode & { data: Extract<BuilderNodeData, { kind: K }> }
@@ -126,18 +151,22 @@ function siteLabel(
   );
 }
 
+/** The line under a block title, with travel endpoints when set. */
+export const blockSummary = (step: TemplateStep, builder: BuilderActions) =>
+  step.kind === 'travel' && (step.departure || step.destination)
+    ? `${siteLabel(step.departure, builder.template, builder.sites)} ${step.roundTrip ? '↔' : '→'} ${siteLabel(step.destination, builder.template, builder.sites)}`
+    : stepSummary(step, builder.template);
+
+export const isContainer = (step: TemplateStep) =>
+  step.kind !== 'time' && step.kind !== 'expense' && step.kind !== 'travel';
+
 function BlockNode({ data }: Props<'block'>) {
   const builder = useBuilder();
   const { step, open, compact } = data;
   const Icon = blockKinds[step.kind].icon;
   const selected = builder.selectedId === step.id;
   const issues = builder.issues.get(step.id);
-  const container =
-    step.kind !== 'time' && step.kind !== 'expense' && step.kind !== 'travel';
-  const summary =
-    step.kind === 'travel' && (step.departure || step.destination)
-      ? `${siteLabel(step.departure, builder.template, builder.sites)} ${step.roundTrip ? '↔' : '→'} ${siteLabel(step.destination, builder.template, builder.sites)}`
-      : stepSummary(step, builder.template);
+  const summary = blockSummary(step, builder);
   return (
     <div
       className={cn(
@@ -196,25 +225,34 @@ function BlockNode({ data }: Props<'block'>) {
         </ul>
       ) : null}
       <div className="nodrag absolute top-1.5 right-1.5">
-        <BlockMenu
-          step={step}
-          container={container}
-          open={open}
-          compact={compact}
-        />
+        <BlockMenu step={step} open={open} compact={compact} />
       </div>
     </div>
   );
 }
 
-function BlockMenu({
+/** Rendered only while the submenu is open: it tries every destination. */
+function MoveTargets({ id }: { id: string }) {
+  const builder = useBuilder();
+  const targets = moveTargets(builder.template, id);
+  if (!targets.length)
+    return <DropdownMenuItem disabled>Nessun’altra posizione</DropdownMenuItem>;
+  return targets.map(({ ref, index }) => (
+    <DropdownMenuItem
+      key={`${ref.ownerId}:${ref.branch ?? ''}`}
+      onClick={() => builder.moveTo(id, ref, index)}
+    >
+      {listLabel(builder.template, ref)}
+    </DropdownMenuItem>
+  ));
+}
+
+export function BlockMenu({
   step,
-  container,
   open,
   compact,
 }: {
   step: TemplateStep;
-  container: boolean;
   open?: boolean;
   compact?: boolean;
 }) {
@@ -234,16 +272,10 @@ function BlockMenu({
         <Ellipsis />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {container ? (
+        {isContainer(step) ? (
           <DropdownMenuItem onClick={() => builder.toggle(step.id)}>
             {open ? <ChevronDown /> : <ChevronRight />}
-            {compact
-              ? open
-                ? 'Compatta opzioni'
-                : 'Mostra rami delle opzioni'
-              : open
-                ? 'Comprimi'
-                : 'Espandi'}
+            {toggleLabel(open, compact)}
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuItem onClick={() => builder.move(step.id, -1)}>
@@ -254,6 +286,15 @@ function BlockMenu({
           <ArrowDown />
           Sposta giù
         </DropdownMenuItem>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <FolderInput />
+            Sposta in
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <MoveTargets id={step.id} />
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
         <DropdownMenuItem onClick={() => builder.duplicate(step.id)}>
           <Copy />
           Duplica
@@ -285,7 +326,14 @@ const kindOption = (kind: TemplateStep['kind']): InsertOption => ({
   pick: { kind },
 });
 
-function AddNode({ data }: Props<'add'>) {
+/** The searchable + menu: block kinds and independent copies of catalog elements. */
+export function InsertMenu({
+  listRef,
+  index,
+}: {
+  listRef: ListRef;
+  index: number;
+}) {
   const builder = useBuilder();
   const [open, setOpen] = useState(false);
   const groups: InsertGroup[] = [
@@ -317,75 +365,81 @@ function AddNode({ data }: Props<'add'>) {
       : []),
   ];
   return (
+    <ComboboxPrimitive.Root<InsertOption>
+      open={open}
+      onOpenChange={setOpen}
+      items={groups}
+      value={null}
+      autoHighlight
+      filter={(item, query) =>
+        matchesSelection({ ...item, searchText: item.detail }, query)
+      }
+      itemToStringLabel={(item) => item.label}
+      itemToStringValue={(item) => item.value}
+      onValueChange={(item) => {
+        if (!item) return;
+        setOpen(false);
+        builder.insert(listRef, index, item.pick);
+      }}
+    >
+      <ComboboxPrimitive.Trigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="outline"
+            className="nodrag rounded-full bg-background text-muted-foreground hover:text-foreground"
+            aria-label="Aggiungi un blocco qui"
+            title="Aggiungi un blocco qui"
+          />
+        }
+      >
+        <Plus />
+      </ComboboxPrimitive.Trigger>
+      <ComboboxContent className="w-72 min-w-72">
+        <ComboboxInput
+          showTrigger={false}
+          aria-label="Cerca un blocco"
+          placeholder="Cerca un blocco…"
+        />
+        <ComboboxEmpty>Nessun blocco corrisponde alla ricerca.</ComboboxEmpty>
+        <ComboboxList>
+          {(group: InsertGroup) => (
+            <ComboboxGroup key={group.label} items={group.items}>
+              <ComboboxLabel>{group.label}</ComboboxLabel>
+              <ComboboxCollection>
+                {(item: InsertOption) => {
+                  const Icon =
+                    'kind' in item.pick
+                      ? blockKinds[item.pick.kind].icon
+                      : blockKinds[item.pick.reusable.kind].icon;
+                  return (
+                    <ComboboxItem key={item.value} value={item}>
+                      <Icon className="text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {item.label}
+                      </span>
+                      {item.detail ? (
+                        <span className="truncate text-xs text-muted-foreground">
+                          {item.detail}
+                        </span>
+                      ) : null}
+                    </ComboboxItem>
+                  );
+                }}
+              </ComboboxCollection>
+            </ComboboxGroup>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </ComboboxPrimitive.Root>
+  );
+}
+
+function AddNode({ data }: Props<'add'>) {
+  return (
     <div className="grid size-full place-items-center">
       {handles()}
-      <ComboboxPrimitive.Root<InsertOption>
-        open={open}
-        onOpenChange={setOpen}
-        items={groups}
-        value={null}
-        autoHighlight
-        filter={(item, query) =>
-          matchesSelection({ ...item, searchText: item.detail }, query)
-        }
-        itemToStringLabel={(item) => item.label}
-        itemToStringValue={(item) => item.value}
-        onValueChange={(item) => {
-          if (!item) return;
-          setOpen(false);
-          builder.insert(data.ref, data.index, item.pick);
-        }}
-      >
-        <ComboboxPrimitive.Trigger
-          render={
-            <Button
-              size="icon-xs"
-              variant="outline"
-              className="nodrag rounded-full bg-background text-muted-foreground hover:text-foreground"
-              aria-label="Aggiungi un blocco qui"
-              title="Aggiungi un blocco qui"
-            />
-          }
-        >
-          <Plus />
-        </ComboboxPrimitive.Trigger>
-        <ComboboxContent className="w-72 min-w-72">
-          <ComboboxInput
-            showTrigger={false}
-            aria-label="Cerca un blocco"
-            placeholder="Cerca un blocco…"
-          />
-          <ComboboxEmpty>Nessun blocco corrisponde alla ricerca.</ComboboxEmpty>
-          <ComboboxList>
-            {(group: InsertGroup) => (
-              <ComboboxGroup key={group.label} items={group.items}>
-                <ComboboxLabel>{group.label}</ComboboxLabel>
-                <ComboboxCollection>
-                  {(item: InsertOption) => {
-                    const Icon =
-                      'kind' in item.pick
-                        ? blockKinds[item.pick.kind].icon
-                        : blockKinds[item.pick.reusable.kind].icon;
-                    return (
-                      <ComboboxItem key={item.value} value={item}>
-                        <Icon className="text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate">
-                          {item.label}
-                        </span>
-                        {item.detail ? (
-                          <span className="truncate text-xs text-muted-foreground">
-                            {item.detail}
-                          </span>
-                        ) : null}
-                      </ComboboxItem>
-                    );
-                  }}
-                </ComboboxCollection>
-              </ComboboxGroup>
-            )}
-          </ComboboxList>
-        </ComboboxContent>
-      </ComboboxPrimitive.Root>
+      <InsertMenu listRef={data.ref} index={data.index} />
     </div>
   );
 }
@@ -399,25 +453,37 @@ function TerminalNode({ id, data }: Props<'terminal'>) {
   );
 }
 
-function VoceNode({ data }: Props<'voce'>) {
+export function VoceButton({
+  voceId,
+  name,
+  className,
+  children,
+}: {
+  voceId: string;
+  name: string;
+  className?: string;
+  children?: ReactNode;
+}) {
   const builder = useBuilder();
-  const selected = builder.selectedId === data.voceId;
-  const issues = builder.issues.get(data.voceId);
+  const selected = builder.selectedId === voceId;
+  const issues = builder.issues.get(voceId);
   return (
     <button
       type="button"
+      data-list-id={voceId}
       className={cn(
-        'nodrag flex size-full items-center gap-2 rounded-lg border bg-secondary px-3 text-left text-sm font-medium text-secondary-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+        'nodrag flex items-center gap-2 rounded-lg border bg-secondary px-3 text-left text-sm font-medium text-secondary-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
         selected && 'border-primary ring-3 ring-primary/20',
         !selected && issues && 'border-destructive/60',
+        className,
       )}
       aria-pressed={selected}
-      onClick={() => builder.select(data.voceId)}
+      onClick={() => builder.select(voceId)}
     >
-      {handles()}
+      {children}
       <span className="text-xs text-muted-foreground">Voce</span>
       <span className="min-w-0 flex-1 truncate">
-        {data.name.trim() || 'Senza nome'}
+        {name.trim() || 'Senza nome'}
       </span>
       {issues ? (
         <CircleAlert
@@ -426,6 +492,14 @@ function VoceNode({ data }: Props<'voce'>) {
         />
       ) : null}
     </button>
+  );
+}
+
+function VoceNode({ data }: Props<'voce'>) {
+  return (
+    <VoceButton voceId={data.voceId} name={data.name} className="size-full">
+      {handles()}
+    </VoceButton>
   );
 }
 
@@ -471,14 +545,11 @@ const ariaLabelConfig = {
  * The guided canvas: nodes and edges are derived from the draft on every
  * change, so the canvas never owns data, order or links.
  */
-export function TemplateBuilder({
-  toggled,
-  ...actions
-}: BuilderActions & { toggled: Set<string> }) {
+export function TemplateBuilder(actions: BuilderActions) {
   const wrapper = useRef<HTMLDivElement>(null);
   const { nodes, edges } = useMemo(
-    () => layoutBuilder(actions.template, toggled),
-    [actions.template, toggled],
+    () => layoutBuilder(actions.template, actions.toggled),
+    [actions.template, actions.toggled],
   );
   return (
     <BuilderContext.Provider value={actions}>

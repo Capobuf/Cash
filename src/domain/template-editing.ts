@@ -210,6 +210,12 @@ export function moveStep(
   const found = locateStep(template, id);
   if (!found)
     return err({ code: 'VALIDATION', message: 'Blocco non trovato.' });
+  // Dropped next to itself: same template, so no undo step and no dirty state.
+  if (
+    sameList(found.ref, ref) &&
+    (index === found.index || index === found.index + 1)
+  )
+    return ok(template);
   if (subtreeIds(found.step).has(ref.ownerId))
     return err({
       code: 'VALIDATION',
@@ -228,6 +234,25 @@ export function moveStep(
   return added
     ? err({ code: 'VALIDATION', message: `Spostamento non valido. ${added}` })
     : ok(next);
+}
+
+/**
+ * Other lists the step can move to, at their end: never inside itself and
+ * never where a condition would break.
+ */
+export function moveTargets(
+  template: Template,
+  id: string,
+): { ref: ListRef; index: number }[] {
+  const found = locateStep(template, id);
+  if (!found) return [];
+  return stepLists(template)
+    .filter(
+      ({ ref, steps }) =>
+        !sameList(ref, found.ref) &&
+        moveStep(template, id, ref, steps.length).ok,
+    )
+    .map(({ ref, steps }) => ({ ref, index: steps.length }));
 }
 
 /** Moves a step one place up or down inside its own list. */

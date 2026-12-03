@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import {
   meta,
   touch,
+  type Result,
   type ReusableSubItem,
   type Site,
   type Template,
@@ -23,6 +24,7 @@ import {
   duplicateStep,
   findStep,
   insertStep,
+  moveStep,
   moveStepBy,
   newStep,
   stepDependents,
@@ -49,6 +51,7 @@ import { Button } from '@/components/ui/button';
 import { useTemplateEditor } from '@/hooks/use-template-editor';
 import type { AppState } from '../../state';
 import { TemplateBuilder, type InsertPick } from './TemplateBuilder';
+import { TemplateList } from './TemplateList';
 import {
   Segmented,
   TemplateProperties,
@@ -88,6 +91,7 @@ export function TemplateWorkspace({
   const editor = useTemplateEditor(initial);
   const { draft } = editor;
   // View state only: never part of the draft.
+  const [view, setView] = useState('builder');
   const [toggled, setToggled] = useState(() => new Set<string>());
   const [panelOpen, setPanelOpen] = useState(true);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest>();
@@ -121,8 +125,7 @@ export function TemplateWorkspace({
     setPanelOpen(true);
   };
 
-  const move = (id: string, delta: -1 | 1) => {
-    const moved = moveStepBy(draft, id, delta);
+  const applyMove = (moved: Result<Template>) => {
     if (moved.ok) editor.apply(() => moved.value);
     else appState.setError(moved.error);
   };
@@ -192,6 +195,36 @@ export function TemplateWorkspace({
     .flatMap((item) => flattenSteps(item.steps))
     .filter(isLeaf).length;
   const choices = choiceCount(draft.items);
+  const showTemplate = () => {
+    editor.select(undefined);
+    setPanelOpen(true);
+  };
+  // Builder and Lista get the same data and commands.
+  const viewProps = {
+    template: draft,
+    sites,
+    reusableItems,
+    selectedId: editor.selectedId,
+    issues: issueMap,
+    toggled,
+    select: (id?: string) => {
+      editor.select(id);
+      if (id) setPanelOpen(true);
+    },
+    toggle: (id: string) =>
+      setToggled((current) => {
+        const next = new Set(current);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      }),
+    insert,
+    move: (id: string, delta: -1 | 1) =>
+      applyMove(moveStepBy(draft, id, delta)),
+    moveTo: (id: string, ref: ListRef, index: number) =>
+      applyMove(moveStep(draft, id, ref, index)),
+    duplicate: (id: string) => editor.apply((t) => duplicateStep(t, id)),
+    remove,
+  };
 
   return (
     <div className="flex h-[calc(100svh-7.5rem)] min-h-[32rem] flex-col gap-3">
@@ -202,9 +235,14 @@ export function TemplateWorkspace({
         </Button>
         <div className="h-6 w-px bg-border" />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">
+          <button
+            type="button"
+            className="block max-w-full truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+            title="Proprietà del template"
+            onClick={showTemplate}
+          >
             {draft.name.trim() || (source ? 'Senza nome' : 'Nuovo template')}
-          </p>
+          </button>
           <p className="text-xs text-muted-foreground">
             {leaves} {leaves === 1 ? 'passaggio' : 'passaggi'} · {choices}{' '}
             {choices === 1 ? 'scelta' : 'scelte'} ·{' '}
@@ -213,8 +251,8 @@ export function TemplateWorkspace({
         </div>
         <Segmented
           aria-label="Vista"
-          value="builder"
-          onChange={() => undefined}
+          value={view}
+          onChange={setView}
           items={[
             {
               value: 'builder',
@@ -227,7 +265,6 @@ export function TemplateWorkspace({
             },
             {
               value: 'list',
-              disabled: true,
               label: (
                 <>
                   <ListTree />
@@ -290,36 +327,18 @@ export function TemplateWorkspace({
       </div>
 
       <div className="relative flex min-h-0 flex-1 gap-3">
-        <TemplateBuilder
-          template={draft}
-          sites={sites}
-          reusableItems={reusableItems}
-          selectedId={editor.selectedId}
-          issues={issueMap}
-          toggled={toggled}
-          select={(id) => {
-            editor.select(id);
-            if (id) setPanelOpen(true);
-          }}
-          toggle={(id) =>
-            setToggled((current) => {
-              const next = new Set(current);
-              if (!next.delete(id)) next.add(id);
-              return next;
-            })
-          }
-          insert={insert}
-          move={move}
-          duplicate={(id) => editor.apply((t) => duplicateStep(t, id))}
-          remove={remove}
-        />
+        {view === 'list' ? (
+          <TemplateList {...viewProps} />
+        ) : (
+          <TemplateBuilder {...viewProps} />
+        )}
         {panelOpen ? (
           <div className="flex w-[22rem] shrink-0 flex-col max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-[calc(100%-2rem)] max-lg:shadow-lg">
             <TemplateProperties
               editor={editor}
               sites={sites}
               vehicles={vehicles}
-              onDuplicate={(id) => editor.apply((t) => duplicateStep(t, id))}
+              onDuplicate={viewProps.duplicate}
               onDelete={remove}
               confirm={setConfirmRequest}
             />
