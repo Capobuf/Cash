@@ -1235,7 +1235,15 @@ export async function runOperationalChecks() {
   );
   await choose(variantSelector, 'Base');
   assert(
-    document.querySelector('[role=alertdialog]'),
+    document.querySelector('[data-quote-configure-editor]') &&
+      (variantTime() as { minutes?: number }).minutes === 150,
+    'Il configuratore si apre senza applicare nulla',
+  );
+  await click('Applica configurazione');
+  assert(
+    document
+      .querySelector('[role=alertdialog]')
+      ?.textContent?.includes('verrà persa'),
     'Conferma prima di sostituire modifiche manuali',
   );
   await click('Annulla');
@@ -1244,7 +1252,8 @@ export async function runOperationalChecks() {
     'Annullamento preserva le modifiche',
   );
   await choose(variantSelector, 'Base');
-  await click('Conferma cambio');
+  await click('Applica configurazione');
+  await click('Applica comunque');
   assert(
     (variantTime() as { minutes?: number }).minutes === 60 &&
       storage().subItems.some((sub) => sub.id === manualId),

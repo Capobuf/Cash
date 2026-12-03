@@ -535,6 +535,14 @@ const templateInstanceSchema = z
       optionals: z.record(uuid, z.boolean()),
       values: z.record(uuid, z.union([positiveMinutes, moneyInput])),
       references: z.record(uuid, uuid),
+      travel: z.record(
+        uuid,
+        z.object({
+          departureSiteId: uuid.optional(),
+          destinationSiteId: uuid.optional(),
+          vehicleId: uuid.optional(),
+        }),
+      ),
     }),
   })
   .superRefine((instance, ctx) => {

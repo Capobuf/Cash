@@ -46,6 +46,8 @@ import {
   leafSubItem,
   planReconfiguration,
   rowChoices,
+  travelDefaults,
+  travelLeafIds,
   type ResolvedLeaf,
 } from '../../domain/template-steps';
 import type { AppState } from '../state';
@@ -984,23 +986,17 @@ export function useQuoteController({
     context: TravelContext,
   ) => {
     const step = leaf.step as TravelStep;
-    const siteFor = (ref: ResolvedLeaf['departure']) => {
-      const id =
-        ref?.kind === 'site'
-          ? ref.siteId
-          : ref?.kind === 'quote_main_site'
-            ? targetQuote.mainSite?.sourceId
-            : doc.settings.defaultDepartureSiteId;
-      return id && doc.sites.some((site) => site.id === id) ? id : undefined;
-    };
-    const departureSiteId = leaf.departure && siteFor(leaf.departure);
-    const destinationSiteId = leaf.destination && siteFor(leaf.destination);
-    const vehicleId =
-      leaf.vehicle?.kind === 'vehicle' ? leaf.vehicle.vehicleId : undefined;
+    const ids = travelLeafIds(
+      leaf,
+      travelDefaults(doc.settings, targetQuote.mainSite?.sourceId, context),
+    );
+    const knownSite = (id?: string) => doc.sites.some((site) => site.id === id);
     if (
-      (leaf.departure && !departureSiteId) ||
-      (leaf.destination && !destinationSiteId) ||
-      (vehicleId && !doc.vehicles.some((vehicle) => vehicle.id === vehicleId))
+      ((leaf.departure || step.departure) && !knownSite(ids.departureSiteId)) ||
+      ((leaf.destination || step.destination) &&
+        !knownSite(ids.destinationSiteId)) ||
+      ((leaf.vehicle?.kind === 'vehicle' || (step.vehicle && !leaf.vehicle)) &&
+        !doc.vehicles.some((vehicle) => vehicle.id === ids.vehicleId))
     ) {
       appState.setError({
         code: 'MISSING_DATA',
@@ -1009,12 +1005,7 @@ export function useQuoteController({
       });
       return undefined;
     }
-    return materializeTravel(step, targetQuote, {
-      ...context,
-      ...(departureSiteId ? { departureSiteId } : {}),
-      ...(destinationSiteId ? { destinationSiteId } : {}),
-      ...(vehicleId ? { vehicleId } : {}),
-    });
+    return materializeTravel(step, targetQuote, ids);
   };
 
   /** Plans and materializes every row first: nothing is written on failure. */
@@ -1093,28 +1084,6 @@ export function useQuoteController({
           row,
         );
     });
-  };
-
-  const switchVariant = (
-    itemId: string,
-    choiceId: string,
-    optionId: string,
-    context: TravelContext,
-    force: boolean,
-  ) => {
-    const answers = quote?.items.find((entry) => entry.id === itemId)?.instance
-      ?.answers;
-    return answers
-      ? reconfigureItem(
-          itemId,
-          {
-            ...answers,
-            choices: { ...answers.choices, [choiceId]: [optionId] },
-          },
-          context,
-          force,
-        )
-      : Promise.resolve(false);
   };
 
   const insertTemplate = async (
@@ -1490,7 +1459,7 @@ export function useQuoteController({
     saveTravel,
     addReusable,
     saveSubToCatalog,
-    switchVariant,
+    reconfigureItem,
     insertTemplate,
     applyTemplateToItem,
     saveTemplate,

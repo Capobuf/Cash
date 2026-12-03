@@ -109,7 +109,7 @@ export function Segmented({
  * A text field holding a parsed value: the text is kept while it does not
  * parse, and replaced only when the value changes from outside (undo).
  */
-function CommitField<T>({
+export function CommitField<T>({
   id,
   label,
   value,
@@ -167,18 +167,20 @@ function CommitField<T>({
   );
 }
 
-const minutesField = {
+export const minutesField = {
   format: (minutes: number | undefined) =>
     minutes && minutes > 0 ? hours(minutes) : '',
   placeholder: 'es. 1h 30m',
 };
 const parseMinutes = (text: string): Result<number> =>
   text.trim() ? parseDuration(text) : ok(0);
-const parseOptionalMinutes = (text: string): Result<number | undefined> =>
+export const parseOptionalMinutes = (
+  text: string,
+): Result<number | undefined> =>
   text.trim() ? parseDuration(text) : ok(undefined);
 const parseMoney = (text: string): Result<string> =>
   text.trim() ? parseDecimalInput(decimalInputValue(text), 2) : ok('');
-const parseOptionalMoney = (text: string): Result<string | undefined> =>
+export const parseOptionalMoney = (text: string): Result<string | undefined> =>
   text.trim() ? parseDecimalInput(decimalInputValue(text), 2) : ok(undefined);
 const parseOptionalKm = (text: string): Result<string | undefined> =>
   text.trim() ? parseDecimalInput(decimalInputValue(text), 1) : ok(undefined);

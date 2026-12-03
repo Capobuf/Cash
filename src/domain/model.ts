@@ -372,6 +372,14 @@ export interface TemplateAnswers {
   values: Record<string, number | DecimalString>;
   /** Reference id → site or vehicle id. */
   references: Record<string, string>;
+  /** Travel step id → sites or vehicle chosen for that trip only. */
+  travel: Record<string, TravelOverride>;
+}
+/** Wins over the step's own rule and its shared reference. */
+export interface TravelOverride {
+  departureSiteId?: string;
+  destinationSiteId?: string;
+  vehicleId?: string;
 }
 /** The row's own copy of the template it came from: never linked to the catalog. */
 export interface TemplateInstance {

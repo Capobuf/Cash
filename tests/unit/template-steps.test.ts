@@ -22,6 +22,9 @@ import {
   renewIds,
   resolveTemplate,
   templateIssues,
+  travelDefaults,
+  travelLeafIds,
+  travelProblems,
   type ResolvedLeaf,
 } from '../../src/domain/template-steps';
 import {
@@ -369,6 +372,129 @@ describe('resolver dei template', () => {
       resolveTemplate(source([voce([inactive])], [], [supplier]), answers())
         .missing,
     ).toEqual([]);
+    // The override replaces the shared choice for that trip only.
+    const elsewhere = crypto.randomUUID();
+    const overridden = resolveTemplate(
+      source(items, [], [supplier]),
+      answers({
+        references: { [supplier.id]: siteId },
+        travel: { [returnTrip.id]: { destinationSiteId: elsewhere } },
+      }),
+    );
+    expect(overridden.leaves.map((leaf) => leaf.destination)).toEqual([
+      { kind: 'site', siteId },
+      { kind: 'site', siteId: elsewhere },
+      { kind: 'quote_main_site' },
+    ]);
+    // A reference only overridden trips use is not asked for.
+    expect(
+      resolveTemplate(
+        source([voce([pickup])], [], [supplier]),
+        answers({ travel: { [pickup.id]: { destinationSiteId: elsewhere } } }),
+      ).missing,
+    ).toEqual([]);
+  });
+
+  it('ricalcola soltanto le trasferte toccate dal riferimento o dall’override', () => {
+    const supplier: TemplateReference = {
+      ...meta(),
+      label: 'Fornitore',
+      kind: 'site',
+    };
+    const trip = (description: string): TravelStep => ({
+      ...meta(),
+      kind: 'travel',
+      description,
+      roundTrip: true,
+      occurrences: 1,
+      destination: { kind: 'reference', referenceId: supplier.id },
+    });
+    const pickup = trip('Ritiro');
+    const returnTrip = trip('Reso');
+    const [a, b, c] = [1, 2, 3].map(() => crypto.randomUUID());
+    const item = row(
+      [voce([pickup, returnTrip])],
+      answers({
+        references: { [supplier.id]: a! },
+        travel: { [returnTrip.id]: { destinationSiteId: c! } },
+      }),
+    );
+    item.instance!.references = [supplier];
+    item.subItems = [pickup, returnTrip].map((step) => ({
+      ...meta(),
+      kind: 'travel',
+      description: step.description,
+      roundTrip: true,
+      occurrences: 1,
+      origin: { stepId: step.id },
+    }));
+    const created = (next: Parameters<typeof planReconfiguration>[1]) =>
+      planReconfiguration(item, next).create.map(
+        (leaf) => leaf.step.description,
+      );
+    const given = item.instance!.answers;
+    expect(created({ ...given, references: { [supplier.id]: b! } })).toEqual([
+      'Ritiro',
+    ]);
+    expect(
+      created({
+        ...given,
+        travel: { [returnTrip.id]: { destinationSiteId: a! } },
+      }),
+    ).toEqual(['Reso']);
+    expect(created({ ...given, travel: {} })).toEqual(['Reso']);
+  });
+
+  it('risolve sedi e veicolo delle trasferte senza sostituire quelli mancanti', () => {
+    const [office, main, shared, van] = [1, 2, 3, 4].map(() =>
+      crypto.randomUUID(),
+    );
+    const leafOf = (extra: Partial<TravelStep> = {}) =>
+      resolveTemplate(
+        source([
+          voce([
+            {
+              ...meta(),
+              kind: 'travel',
+              description: 'Visita',
+              roundTrip: true,
+              occurrences: 1,
+              ...extra,
+            },
+          ]),
+        ]),
+        answers(),
+      ).leaves[0]!;
+    const settings = { defaultDepartureSiteId: office, defaultVehicleId: van };
+    const plain = leafOf();
+    expect(travelLeafIds(plain, travelDefaults(settings, main))).toEqual({
+      departureSiteId: office,
+      destinationSiteId: main,
+      vehicleId: van,
+    });
+    // The shared site only feeds trips without a rule of their own.
+    const toMain = leafOf({ destination: { kind: 'quote_main_site' } });
+    const defaults = travelDefaults(settings, main, { siteId: shared! });
+    expect(travelLeafIds(plain, defaults).destinationSiteId).toBe(shared);
+    expect(travelLeafIds(toMain, defaults).destinationSiteId).toBe(main);
+    const known = {
+      sites: [office, shared].map((id) => ({ id: id! })),
+      vehicles: [{ id: van! }],
+    };
+    expect(travelProblems([plain, toMain], defaults, known)).toEqual([
+      'Trasferta “Visita”: scegli la destinazione.',
+    ]);
+    expect(
+      travelProblems(
+        [leafOf({ departure: { kind: 'site', siteId: main! } })],
+        travelDefaults({}, undefined),
+        known,
+      ),
+    ).toEqual([
+      'Trasferta “Visita”: scegli la partenza.',
+      'Trasferta “Visita”: scegli la destinazione.',
+      'Trasferta “Visita”: scegli il veicolo.',
+    ]);
   });
 
   it('non ricrea sottovoci eliminate e lascia le righe manuali dopo la loro ancora', () => {

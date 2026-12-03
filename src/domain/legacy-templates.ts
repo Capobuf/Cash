@@ -151,6 +151,7 @@ export function convertLegacyQuoteItem(item: LegacyQuoteItem): QuoteItem {
         optionals: {},
         values: {},
         references: {},
+        travel: {},
       },
     },
   };

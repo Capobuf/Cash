@@ -77,6 +77,7 @@ export async function setup() {
         reusableItems={[]}
         sites={[]}
         vehicles={[]}
+        settings={{}}
         appState={state}
         onClose={() => undefined}
         onSave={(template) => {

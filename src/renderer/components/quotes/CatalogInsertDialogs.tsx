@@ -2,44 +2,20 @@ import { templateSearchText } from '@/lib/template-search';
 import { siteOptions } from '@/lib/site-options';
 import { Spinner } from '@/components/ui/spinner';
 import { SearchableSelect } from '@/components/ui/selection-field';
-import {
-  ListTree,
-  GitBranch,
-  ListChecks,
-  ReceiptEuro,
-  Route,
-  BookOpen,
-  Check,
-  X,
-} from 'lucide-react';
-import { calculateItem, calculateTravel } from '../../../domain/calculations';
-import {
-  quoteColumns,
-  QuoteTableHeader,
-  QuoteVariantRow,
-  QuoteVariantSelect,
-} from './QuoteItemRow';
+import { BookOpen, Check, X } from 'lucide-react';
+import { quoteColumns } from './QuoteItemRow';
 import { useState, type ComponentProps } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import {
-  type CashDocument,
-  type ChoiceStep,
-  type Quote,
-  type ReusableSubItem,
-  type TemplateAnswers,
-  type TemplateItem,
-  type TravelStep,
-  type QuoteSubItem,
+import type {
+  CashDocument,
+  Quote,
+  QuoteItem,
+  ReusableSubItem,
+  TemplateAnswers,
 } from '../../../domain/model';
 import {
   emptyAnswers,
-  flattenSteps,
-  leafChoices,
-  leafSubItem,
-  resolveTemplate,
-  selectedOptionIds,
-  type ResolvedLeaf,
-  type Resolution,
+  planReconfiguration,
 } from '../../../domain/template-steps';
 import {
   AlertDialog,
@@ -54,6 +30,12 @@ import {
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { eur, hours } from '@/lib/format';
+import {
+  configure,
+  TemplateConfigurator,
+  type SharedTravel,
+  type TravelEnv,
+} from './TemplateConfigurator';
 
 export function CatalogPickerEditor({
   itemId,
@@ -276,7 +258,7 @@ export function InsertTemplateEditor({
   onInsert: (
     templateId: string,
     answers: TemplateAnswers,
-    context: { siteId?: string; vehicleId?: string },
+    context: SharedTravel,
   ) => Promise<boolean>;
 }) {
   const [templateId, setTemplateId] = useState('');
@@ -284,18 +266,12 @@ export function InsertTemplateEditor({
     (entry) => entry.id === templateId,
   );
   const [answers, setAnswers] = useState<TemplateAnswers>(emptyAnswers);
-  const [siteId, setSiteId] = useState(quote.mainSite?.sourceId ?? '');
-  const [vehicleId, setVehicleId] = useState(
-    doc.settings.defaultVehicleId ?? '',
-  );
+  const [shared, setShared] = useState(() => quoteTravel(doc, quote));
   const [busy, setBusy] = useState(false);
-  const resolution = template ? resolveTemplate(template, answers) : undefined;
-  const hasTravel =
-    resolution?.leaves.some((leaf) => leaf.step.kind === 'travel') ?? false;
-  const complete =
-    resolution !== undefined &&
-    !resolution.missing.length &&
-    (!hasTravel || Boolean(siteId && vehicleId));
+  const env = quoteEnv(doc, quote);
+  const config = template && configure(template, answers, env, shared);
+  const problems = config?.problems() ?? [];
+  const complete = Boolean(template?.items.length) && !problems.length;
   return (
     <section
       data-quote-template-editor
@@ -349,79 +325,31 @@ export function InsertTemplateEditor({
           ]}
         />
       </div>
-      {template && resolution ? (
-        <>
-          <div role="table" aria-label={`Anteprima ${template.name}`}>
-            <QuoteTableHeader />
-            <div role="rowgroup">
-              {template.items.map((item) => (
-                <TemplatePreviewItem
-                  key={item.id}
-                  item={item}
-                  hourly={quote.profileSnapshot?.hourlyTarget}
-                  resolution={resolution}
-                  answers={answers}
-                  disabled={disabled || busy}
-                  onChoice={(choiceId, optionId) =>
-                    setAnswers((current) => ({
-                      ...current,
-                      choices: { ...current.choices, [choiceId]: [optionId] },
-                    }))
-                  }
-                />
-              ))}
-            </div>
-          </div>
-          {hasTravel ? (
-            <div className="grid gap-3 px-3 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="template-site">
-                  Sede per le trasferte
-                </FieldLabel>
-                <SearchableSelect
-                  id="template-site"
-                  disabled={disabled || busy}
-                  value={siteId}
-                  onValueChange={(value) => setSiteId(value)}
-                  options={[
-                    { value: '', label: 'Scegli sede' },
-                    ...siteOptions(doc.sites, quote.client),
-                  ]}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="template-vehicle">Veicolo</FieldLabel>
-                <SearchableSelect
-                  id="template-vehicle"
-                  disabled={disabled || busy}
-                  value={vehicleId}
-                  onValueChange={(value) => setVehicleId(value)}
-                  options={[
-                    { value: '', label: 'Scegli veicolo' },
-                    ...doc.vehicles.map((vehicle) => ({
-                      value: vehicle.id,
-                      label: vehicle.name,
-                    })),
-                  ]}
-                />
-              </Field>
-            </div>
-          ) : null}
-        </>
+      {template && config ? (
+        <TemplateConfigurator
+          source={template}
+          config={config}
+          answers={answers}
+          onAnswersChange={setAnswers}
+          shared={shared}
+          onSharedChange={setShared}
+          env={env}
+          hourly={quote.profileSnapshot?.hourlyTarget}
+          problems={problems}
+          disabled={disabled || busy}
+        />
       ) : null}
       <div className="flex justify-end gap-2 px-3">
         <Button variant="outline" disabled={busy} onClick={onClose}>
           Annulla
         </Button>
         <Button
-          disabled={disabled || !template?.items.length || !complete || busy}
+          disabled={disabled || !complete || busy}
           onClick={async () => {
-            if (!template?.items.length || !complete || disabled || busy)
-              return;
+            if (!template || !complete || disabled || busy) return;
             setBusy(true);
             try {
-              if (await onInsert(template.id, answers, { siteId, vehicleId }))
-                onClose();
+              if (await onInsert(template.id, answers, shared)) onClose();
             } finally {
               setBusy(false);
             }
@@ -445,267 +373,144 @@ export function InsertTemplateEditor({
   );
 }
 
-function TemplatePreviewItem({
-  item,
-  hourly,
-  resolution,
-  answers,
-  disabled,
-  onChoice,
-}: {
-  item: TemplateItem;
-  hourly?: string;
-  resolution: Resolution;
-  answers: TemplateAnswers;
-  disabled: boolean;
-  onChoice: (choiceId: string, optionId: string) => void;
-}) {
-  const owners = leafChoices([item]);
-  const leaves = resolution.leaves.filter((leaf) => leaf.itemId === item.id);
-  // shortcut: only single choices get a control, as in quote rows; multiple choices and optionals need the Fase 5 configurator.
-  const choices = flattenSteps(item.steps).filter(
-    (step): step is ChoiceStep =>
-      step.kind === 'choice' &&
-      step.mode === 'single' &&
-      resolution.questions.some((question) => question.id === step.id),
-  );
-  const value = (choice: ChoiceStep) =>
-    selectedOptionIds(choice, answers)[0] ?? '';
-  const ownerOf = (leaf: ResolvedLeaf) => owners.get(leaf.step.id)?.choice;
-  // UI-only projections for the existing calculators. No identifiers or rows are saved.
-  const projectSub = (leaf: ResolvedLeaf): QuoteSubItem => {
-    const sub = leafSubItem(leaf);
-    if (sub) return sub;
-    const {
-      departure: _departure,
-      destination: _destination,
-      vehicle: _vehicle,
-      ...travel
-    } = leaf.step as TravelStep;
-    const totals = calculateTravel(travel);
-    return { ...travel, ...(totals.ok ? totals.value : {}) };
-  };
-  const subItems = leaves.map(projectSub);
-  const preview = { ...item, subItems };
-  const analysis = calculateItem(preview, hourly);
-  const emptyChoices = choices.filter(
-    (choice) => !leaves.some((leaf) => ownerOf(leaf)?.id === choice.id),
-  );
-  return (
-    <>
-      <div
-        role="row"
-        className={`${quoteColumns} min-h-10 border-b text-sm ${subItems.length || choices.length ? 'bg-primary/8 ring-1 ring-inset ring-primary/20' : 'bg-muted/30'}`}
-      >
-        <div role="cell" className="flex justify-center">
-          <ListTree className="size-4 text-muted-foreground" />
-        </div>
-        <div role="cell" className="font-medium">
-          {item.name}
-        </div>
-        <div role="cell" className="text-right tabular-nums">
-          {analysis.minutes === undefined ? '' : hours(analysis.minutes)}
-        </div>
-        <div role="cell" className="text-right tabular-nums">
-          {analysis.expenses === undefined ? '' : eur(analysis.expenses)}
-        </div>
-        <div role="cell" className="text-right tabular-nums">
-          {analysis.theoreticalValue === undefined
-            ? ''
-            : eur(analysis.theoreticalValue)}
-          {analysis.theoreticalPartial ? (
-            <span className="ml-1 text-xs text-muted-foreground">parziale</span>
-          ) : null}
-        </div>
-        <div role="cell" className="text-right text-muted-foreground" />
-        <div role="cell" />
-      </div>
-      {emptyChoices.map((choice) => (
-        <QuoteVariantRow
-          key={choice.id}
-          group={choice}
-          id={`template-choice-${choice.id}`}
-          disabled={disabled}
-          value={value(choice)}
-          onValueChange={(id) => onChoice(choice.id, id)}
-        />
-      ))}
-      {leaves.map((leaf, index) => {
-        const sub = subItems[index]!;
-        const group = ownerOf(leaf);
-        const first =
-          group !== undefined &&
-          leaves.findIndex((entry) => ownerOf(entry)?.id === group.id) ===
-            index;
-        const subAnalysis = calculateItem(
-          { ...preview, subItems: [sub] },
-          hourly,
-        );
-        const Icon =
-          sub.kind === 'time'
-            ? ListChecks
-            : sub.kind === 'expense'
-              ? ReceiptEuro
-              : Route;
-        return (
-          <div
-            role="row"
-            key={leaf.step.id}
-            aria-describedby={
-              group ? `template-choice-${group.id}-label` : undefined
-            }
-            data-quote-variant-selector={first ? group.id : undefined}
-            className={`${quoteColumns} min-h-9 border-b text-sm`}
-          >
-            <div
-              role="cell"
-              className={`flex h-full items-center justify-end pr-3 ${group ? 'border-r-2 border-primary/40' : 'border-r'}`}
-            >
-              {group ? (
-                <GitBranch className="mr-2 size-3.5 text-muted-foreground" />
-              ) : null}
-              <Icon className="size-3.5 text-muted-foreground" />
-            </div>
-            <div role="cell" className="flex min-w-0 items-center gap-2 pl-2">
-              <span className="min-w-0 flex-1 truncate" title={sub.description}>
-                {sub.description}
-              </span>
-              {first ? (
-                <QuoteVariantSelect
-                  group={group}
-                  id={`template-choice-${group.id}`}
-                  disabled={disabled}
-                  value={value(group)}
-                  onValueChange={(id) => onChoice(group.id, id)}
-                />
-              ) : null}
-            </div>
-            <div role="cell" className="text-right tabular-nums">
-              {subAnalysis.minutes === undefined
-                ? ''
-                : hours(subAnalysis.minutes)}
-            </div>
-            <div role="cell" className="text-right tabular-nums">
-              {subAnalysis.expenses === undefined
-                ? ''
-                : eur(subAnalysis.expenses)}
-            </div>
-            <div role="cell" className="text-right tabular-nums">
-              {subAnalysis.theoreticalValue === undefined
-                ? ''
-                : eur(subAnalysis.theoreticalValue)}
-              {subAnalysis.theoreticalPartial ? (
-                <span className="ml-1 text-xs text-muted-foreground">
-                  parziale
-                </span>
-              ) : null}
-            </div>
-            <div role="cell" className="text-right text-muted-foreground" />
-            <div role="cell" />
-          </div>
-        );
-      })}
-    </>
-  );
-}
+const quoteEnv = (doc: CashDocument, quote: Quote): TravelEnv => ({
+  sites: doc.sites,
+  vehicles: doc.vehicles,
+  settings: doc.settings,
+  mainSiteId: quote.mainSite?.sourceId,
+  client: quote.client,
+});
+const quoteTravel = (doc: CashDocument, quote: Quote): SharedTravel => ({
+  siteId: quote.mainSite?.sourceId ?? '',
+  vehicleId: doc.settings.defaultVehicleId ?? '',
+});
 
-export function VariantChangeDialog({
-  group,
-  optionId,
+/**
+ * Reconfigures a row's own copy of its template, together with the rows
+ * inserted with it. Only trips that will be rebuilt need a site.
+ */
+export function ReconfigureEditor({
+  item,
+  rows,
+  initialAnswers,
   doc,
   quote,
-  needsTravel,
-  hasManualChanges,
+  disabled,
   onClose,
-  onChange,
+  onApply,
 }: {
-  group: ChoiceStep;
-  optionId: string;
+  item: QuoteItem;
+  rows: QuoteItem[];
+  initialAnswers: TemplateAnswers;
   doc: CashDocument;
   quote: Quote;
-  needsTravel: boolean;
-  hasManualChanges: boolean;
+  disabled: boolean;
   onClose: () => void;
-  onChange: (
-    context: { siteId?: string; vehicleId?: string },
+  onApply: (
+    answers: TemplateAnswers,
+    context: SharedTravel,
     force: boolean,
   ) => Promise<boolean>;
 }) {
-  const option = group.options.find((entry) => entry.id === optionId);
-  const [siteId, setSiteId] = useState(quote.mainSite?.sourceId ?? '');
-  const [vehicleId, setVehicleId] = useState(
-    doc.settings.defaultVehicleId ?? '',
-  );
+  const instance = item.instance!;
+  const [answers, setAnswers] = useState(initialAnswers);
+  const [shared, setShared] = useState(() => quoteTravel(doc, quote));
   const [busy, setBusy] = useState(false);
-  const apply = () => {
+  const [confirming, setConfirming] = useState(false);
+  const env = quoteEnv(doc, quote);
+  const config = configure(
+    instance,
+    answers,
+    env,
+    shared,
+    rows.flatMap((row) => row.instance!.itemIds),
+  );
+  const plans = rows.map((row) => planReconfiguration(row, answers));
+  const problems = config.problems(
+    plans.flatMap((plan) =>
+      plan.create.filter((leaf) => leaf.step.kind === 'travel'),
+    ),
+  );
+  const warnings = plans.flatMap((plan) => plan.warnings);
+  const changed = JSON.stringify(answers) !== JSON.stringify(instance.answers);
+  const apply = async () => {
     setBusy(true);
-    void onChange({ siteId, vehicleId }, hasManualChanges).then((ok) => {
+    try {
+      if (await onApply(answers, shared, true)) onClose();
+    } finally {
       setBusy(false);
-      if (ok) onClose();
-    });
+      setConfirming(false);
+    }
   };
   return (
-    <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+    <section
+      data-quote-configure-editor
+      aria-label={`Configura ${item.name || 'la voce'}`}
+      aria-busy={busy}
+      className="space-y-3 border-b bg-muted/10 py-3"
     >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {hasManualChanges
-              ? 'Sostituire le sottovoci modificate?'
-              : `Usare “${option?.name}”?`}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {hasManualChanges
-              ? 'Le modifiche manuali alle sottovoci prodotte da questa variante verranno perse. Le altre sottovoci resteranno invariate.'
-              : 'La selezione sostituirà soltanto le sottovoci prodotte da questa variante.'}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {needsTravel ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Field>
-              <FieldLabel htmlFor="change-site">Sede</FieldLabel>
-              <SearchableSelect
-                id="change-site"
-                value={siteId}
-                onValueChange={(value) => setSiteId(value)}
-                options={[
-                  { value: '', label: 'Scegli sede' },
-                  ...siteOptions(doc.sites, quote.client),
-                ]}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="change-vehicle">Veicolo</FieldLabel>
-              <SearchableSelect
-                id="change-vehicle"
-                value={vehicleId}
-                onValueChange={(value) => setVehicleId(value)}
-                options={[
-                  { value: '', label: 'Scegli veicolo' },
-                  ...doc.vehicles.map((vehicle) => ({
-                    value: vehicle.id,
-                    label: vehicle.name,
-                  })),
-                ]}
-              />
-            </Field>
-          </div>
-        ) : null}
-        <AlertDialogFooter>
-          <AlertDialogCancel>Annulla</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={busy || (needsTravel && (!siteId || !vehicleId))}
-            onClick={apply}
-          >
-            {busy ? <Spinner aria-hidden="true" /> : null}
-            {busy ? 'Applicazione…' : 'Conferma cambio'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      <div className="flex items-center gap-3 px-3">
+        <h4 className="shrink-0 text-sm font-medium">Configura</h4>
+        <span className="text-xs text-muted-foreground">
+          {rows.length > 1
+            ? `Vale per le ${rows.length} voci inserite insieme · `
+            : ''}
+          Si ricalcolano solo le sottovoci interessate
+        </span>
+      </div>
+      <TemplateConfigurator
+        source={instance}
+        config={config}
+        answers={answers}
+        onAnswersChange={setAnswers}
+        shared={shared}
+        onSharedChange={setShared}
+        env={env}
+        hourly={quote.profileSnapshot?.hourlyTarget}
+        problems={problems}
+        disabled={disabled || busy}
+      />
+      <div className="flex justify-end gap-2 px-3">
+        <Button variant="outline" disabled={busy} onClick={onClose}>
+          Annulla
+        </Button>
+        <Button
+          disabled={disabled || busy || !changed || problems.length > 0}
+          onClick={() => {
+            if (warnings.length) setConfirming(true);
+            else void apply();
+          }}
+        >
+          {busy ? <Spinner aria-hidden="true" /> : null}
+          {busy ? 'Applicazione…' : 'Applica configurazione'}
+        </Button>
+      </div>
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Perdere le modifiche manuali?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Queste sottovoci modificate a mano non servono più con la nuova
+              configurazione. Le altre restano invariate.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className="space-y-1 text-sm">
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annulla</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void apply()}
+            >
+              Applica comunque
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
   );
 }

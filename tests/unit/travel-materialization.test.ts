@@ -139,7 +139,12 @@ function setup() {
     editTravel: () => controller.saveTravel(item.id, travel, previous.id),
     addReusable: () => controller.addReusable(item.id, travel),
     switchVariant: () =>
-      controller.switchVariant(item.id, group.id, option.id, {}, true),
+      controller.reconfigureItem(
+        item.id,
+        answers({ choices: { [group.id]: [option.id] } }),
+        {},
+        true,
+      ),
     insertTemplate: () =>
       controller.insertTemplate(template.id, emptyAnswers(), {}),
     insertVariantTemplate: () =>

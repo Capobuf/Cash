@@ -24,8 +24,8 @@ import { quoteTitle } from '../../domain/quotes';
 import { defaultTravelName } from '../../domain/locations';
 import {
   type CashDocument,
-  type ChoiceStep,
   type QuoteItem,
+  type TemplateAnswers,
 } from '../../domain/model';
 import {
   planReconfiguration,
@@ -38,7 +38,7 @@ import {
   CatalogPickerEditor,
   CatalogRowEditor,
   InsertTemplateEditor,
-  VariantChangeDialog,
+  ReconfigureEditor,
 } from '@/components/quotes/CatalogInsertDialogs';
 import { CustomerDialog } from '@/components/quotes/CustomerDialog';
 import { ExportDialog } from '@/components/quotes/ExportDialog';
@@ -113,14 +113,7 @@ type Overlay =
       initialKind?: 'time' | 'expense' | 'travel';
     }
   | { kind: 'catalog'; itemId: string; replaceItem?: boolean }
-  | {
-      kind: 'variant-change';
-      itemId: string;
-      group: ChoiceStep;
-      optionId: string;
-      needsTravel: boolean;
-      hasManualChanges: boolean;
-    }
+  | { kind: 'configure'; itemId: string; answers?: TemplateAnswers }
   | ({
       kind: 'insert-template';
       slot?: string;
@@ -404,20 +397,23 @@ export function QuotesView({
       const plans = quote.items
         .filter((entry) => entry.instance?.id === instance.id)
         .map((entry) => planReconfiguration(entry, answers));
-      const needsTravel = plans.some((plan) =>
-        plan.create.some((leaf) => leaf.step.kind === 'travel'),
-      );
-      const hasManualChanges = plans.some((plan) => plan.warnings.length > 0);
-      if (needsTravel || hasManualChanges)
-        setOverlay({
-          kind: 'variant-change',
-          itemId,
-          group,
-          optionId,
-          needsTravel,
-          hasManualChanges,
-        });
-      else void controller.switchVariant(itemId, group.id, optionId, {}, true);
+      // Anything to ask or confirm goes through the configurator.
+      if (
+        plans.some(
+          (plan) =>
+            plan.missing.length ||
+            plan.warnings.length ||
+            plan.create.some((leaf) => leaf.step.kind === 'travel'),
+        )
+      ) {
+        expandItem(itemId);
+        setOverlay({ kind: 'configure', itemId, answers });
+      } else void controller.reconfigureItem(itemId, answers, {}, true);
+    },
+    configure: (itemId) => {
+      if (readOnly) return;
+      expandItem(itemId);
+      setOverlay({ kind: 'configure', itemId });
     },
     addSub: (itemId, initialKind) => {
       void appendSub(itemId, initialKind);
@@ -918,6 +914,30 @@ export function QuotesView({
                         return saved;
                       }}
                     />
+                  ) : overlay?.kind === 'configure' &&
+                    overlay.itemId === id &&
+                    item.instance ? (
+                    <ReconfigureEditor
+                      // A new variant picked on the row restarts the editor.
+                      key={`configure-${item.id}-${JSON.stringify(overlay.answers)}`}
+                      item={item}
+                      rows={quote.items.filter(
+                        (entry) => entry.instance?.id === item.instance!.id,
+                      )}
+                      initialAnswers={overlay.answers ?? item.instance.answers}
+                      disabled={readOnly}
+                      doc={doc}
+                      quote={quote}
+                      onClose={() => setOverlay(undefined)}
+                      onApply={(answers, context, force) =>
+                        controller.reconfigureItem(
+                          item.id,
+                          answers,
+                          context,
+                          force,
+                        )
+                      }
+                    />
                   ) : overlay?.kind === 'catalog' && overlay.itemId === id ? (
                     overlay.replaceItem ? (
                       <CatalogRowEditor
@@ -1008,26 +1028,6 @@ export function QuotesView({
           onLoadMore={controller.loadMoreClients}
           onSearch={controller.searchRemoteClients}
           onSelect={selectCustomer}
-        />
-      ) : null}
-      {overlay?.kind === 'variant-change' && overlayItem ? (
-        <VariantChangeDialog
-          group={overlay.group}
-          optionId={overlay.optionId}
-          doc={doc}
-          quote={quote}
-          needsTravel={overlay.needsTravel}
-          hasManualChanges={overlay.hasManualChanges}
-          onClose={() => setOverlay(undefined)}
-          onChange={(context, force) =>
-            controller.switchVariant(
-              overlay.itemId,
-              overlay.group.id,
-              overlay.optionId,
-              context,
-              force,
-            )
-          }
         />
       ) : null}
       {overlay?.kind === 'export' && ficReady ? (

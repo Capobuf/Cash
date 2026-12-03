@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   CircleAlert,
+  FlaskConical,
   ListTree,
   PanelRight,
   Redo2,
@@ -58,6 +59,7 @@ import {
   type ConfirmRequest,
 } from './TemplateProperties';
 import { stepTitle } from './template-blocks';
+import { TemplateSimulation } from './TemplateSimulation';
 
 const emptyTemplate = (): Template => ({
   ...meta(),
@@ -72,6 +74,7 @@ export function TemplateWorkspace({
   reusableItems,
   sites,
   vehicles,
+  settings,
   appState,
   onClose,
   onSave,
@@ -80,6 +83,7 @@ export function TemplateWorkspace({
   reusableItems: ReusableSubItem[];
   sites: Site[];
   vehicles: Vehicle[];
+  settings: { defaultDepartureSiteId?: string; defaultVehicleId?: string };
   appState: AppState;
   onClose: () => void;
   /** Returns whether the template was stored. */
@@ -94,6 +98,7 @@ export function TemplateWorkspace({
   const [view, setView] = useState('builder');
   const [toggled, setToggled] = useState(() => new Set<string>());
   const [panelOpen, setPanelOpen] = useState(true);
+  const [simulating, setSimulating] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest>();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
@@ -195,9 +200,11 @@ export function TemplateWorkspace({
     .flatMap((item) => flattenSteps(item.steps))
     .filter(isLeaf).length;
   const choices = choiceCount(draft.items);
+  // Going back to editing leaves the simulation.
   const showTemplate = () => {
     editor.select(undefined);
     setPanelOpen(true);
+    setSimulating(false);
   };
   // Builder and Lista get the same data and commands.
   const viewProps = {
@@ -252,7 +259,10 @@ export function TemplateWorkspace({
         <Segmented
           aria-label="Vista"
           value={view}
-          onChange={setView}
+          onChange={(next) => {
+            setView(next);
+            setSimulating(false);
+          }}
           items={[
             {
               value: 'builder',
@@ -306,6 +316,16 @@ export function TemplateWorkspace({
             <PanelRight />
           </Button>
         </div>
+        <Button
+          size="sm"
+          variant={simulating ? 'secondary' : 'outline'}
+          aria-pressed={simulating}
+          title="Prova le scelte del template senza salvare"
+          onClick={() => setSimulating(!simulating)}
+        >
+          <FlaskConical />
+          Simula
+        </Button>
         {editor.issues.length ? (
           <Button
             size="sm"
@@ -314,6 +334,7 @@ export function TemplateWorkspace({
             onClick={() => {
               editor.select(editor.issues[0]!.id);
               setPanelOpen(true);
+              setSimulating(false);
             }}
           >
             <CircleAlert />
@@ -327,12 +348,19 @@ export function TemplateWorkspace({
       </div>
 
       <div className="relative flex min-h-0 flex-1 gap-3">
-        {view === 'list' ? (
+        {simulating ? (
+          <TemplateSimulation
+            template={draft}
+            sites={sites}
+            vehicles={vehicles}
+            settings={settings}
+          />
+        ) : view === 'list' ? (
           <TemplateList {...viewProps} />
         ) : (
           <TemplateBuilder {...viewProps} />
         )}
-        {panelOpen ? (
+        {panelOpen && !simulating ? (
           <div className="flex w-[22rem] shrink-0 flex-col max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-[calc(100%-2rem)] max-lg:shadow-lg">
             <TemplateProperties
               editor={editor}

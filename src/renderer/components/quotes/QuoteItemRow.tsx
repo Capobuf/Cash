@@ -14,6 +14,7 @@ import {
   GitBranch,
   Text,
   AlertCircle,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useState, type ReactNode, type ComponentProps } from 'react';
 import { calculateItem } from '../../../domain/calculations';
@@ -196,6 +197,8 @@ export interface QuoteItemActions {
   editSub: (itemId: string, subId?: string) => void;
   saveSub: (itemId: string, subId: string) => void;
   changeVariant: (itemId: string, group: ChoiceStep, optionId: string) => void;
+  /** Reopens the configurator of a row's own template copy. */
+  configure: (itemId: string) => void;
   addSub: (itemId: string, kind: 'time' | 'expense' | 'travel') => void;
   addCatalog: (itemId: string) => void;
   duplicate: (itemId: string) => void;
@@ -610,6 +613,16 @@ export function QuoteItemRow({
                   onClick={onInsertTemplateAfter}
                 >
                   <BookOpen />
+                </DropdownMenuItem>
+              ) : null}
+              {item.instance ? (
+                <DropdownMenuItem
+                  className="size-8 justify-center p-0"
+                  aria-label={`Configura ${displayName}`}
+                  title="Configura scelte, valori e trasferte"
+                  onClick={() => actions.configure(item.id)}
+                >
+                  <SlidersHorizontal />
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuSeparator />

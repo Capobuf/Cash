@@ -21,6 +21,7 @@ import {
   type TemplateParameter,
   type TemplateReference,
   type TemplateStep,
+  type TravelStep,
   type ValueSource,
   type VehicleRef,
 } from './model';
@@ -37,6 +38,7 @@ export const emptyAnswers = (): TemplateAnswers => ({
   optionals: {},
   values: {},
   references: {},
+  travel: {},
 });
 
 const normalize = (value: string) => value.trim().toLocaleLowerCase('it');
@@ -351,9 +353,17 @@ export function resolveTemplate(
       else if (step.kind === 'expense')
         result.leaves.push({ itemId, step, amount: value(step.amount) });
       else if (step.kind === 'travel') {
-        const departure = site(step.departure);
-        const destination = site(step.destination);
-        const chosenVehicle = vehicle(step.vehicle);
+        // An override replaces the rule, so its reference is not asked for.
+        const override = answers.travel[step.id];
+        const departure = override?.departureSiteId
+          ? { kind: 'site' as const, siteId: override.departureSiteId }
+          : site(step.departure);
+        const destination = override?.destinationSiteId
+          ? { kind: 'site' as const, siteId: override.destinationSiteId }
+          : site(step.destination);
+        const chosenVehicle = override?.vehicleId
+          ? { kind: 'vehicle' as const, vehicleId: override.vehicleId }
+          : vehicle(step.vehicle);
         result.leaves.push({
           itemId,
           step,
@@ -430,6 +440,85 @@ export function leafSubItem(
       ...(leaf.amount !== undefined ? { amount: leaf.amount } : {}),
     };
   return undefined;
+}
+
+/** Where a travel leaf without a rule of its own goes, and what the rules point to. */
+export interface TravelDefaults {
+  /** The settings' departure site. */
+  departureSiteId?: string;
+  mainSiteId?: string;
+  /** The shared travel site, else the main site. */
+  destinationSiteId?: string;
+  /** The shared vehicle, else the settings' one. */
+  vehicleId?: string;
+}
+
+export const travelDefaults = (
+  settings: { defaultDepartureSiteId?: string; defaultVehicleId?: string },
+  mainSiteId: string | undefined,
+  shared: { siteId?: string; vehicleId?: string } = {},
+): TravelDefaults => ({
+  departureSiteId: settings.defaultDepartureSiteId,
+  mainSiteId,
+  destinationSiteId: shared.siteId || mainSiteId,
+  vehicleId: shared.vehicleId || settings.defaultVehicleId,
+});
+
+/**
+ * Site and vehicle ids a travel leaf uses. An explicit rule that cannot be
+ * resolved gives undefined: callers report it, never replace it.
+ */
+export function travelLeafIds(leaf: ResolvedLeaf, defaults: TravelDefaults) {
+  const step = leaf.step as TravelStep;
+  const siteId = (ref: NonNullable<ResolvedLeaf['departure']>) =>
+    ref.kind === 'site'
+      ? ref.siteId
+      : ref.kind === 'quote_main_site'
+        ? defaults.mainSiteId
+        : defaults.departureSiteId;
+  // A rule still unresolved (a reference with nothing chosen) never falls back.
+  return {
+    departureSiteId: leaf.departure
+      ? siteId(leaf.departure)
+      : step.departure
+        ? undefined
+        : defaults.departureSiteId,
+    destinationSiteId: leaf.destination
+      ? siteId(leaf.destination)
+      : step.destination
+        ? undefined
+        : defaults.destinationSiteId,
+    vehicleId:
+      leaf.vehicle?.kind === 'vehicle'
+        ? leaf.vehicle.vehicleId
+        : leaf.vehicle || !step.vehicle
+          ? defaults.vehicleId
+          : undefined,
+  };
+}
+
+/** Active trips missing a known destination or vehicle, or whose own departure rule is unknown. */
+export function travelProblems(
+  leaves: ResolvedLeaf[],
+  defaults: TravelDefaults,
+  known: { sites: { id: string }[]; vehicles: { id: string }[] },
+): string[] {
+  return leaves.flatMap((leaf) => {
+    const step = leaf.step;
+    if (step.kind !== 'travel') return [];
+    const ids = travelLeafIds(leaf, defaults);
+    const name = `Trasferta “${step.description || 'senza nome'}”`;
+    const site = (id?: string) => known.sites.some((entry) => entry.id === id);
+    return [
+      (leaf.departure || step.departure) && !site(ids.departureSiteId)
+        ? `${name}: scegli la partenza.`
+        : '',
+      site(ids.destinationSiteId) ? '' : `${name}: scegli la destinazione.`,
+      known.vehicles.some((entry) => entry.id === ids.vehicleId)
+        ? ''
+        : `${name}: scegli il veicolo.`,
+    ].filter(Boolean);
+  });
 }
 
 export interface ReconfigurationPlan {

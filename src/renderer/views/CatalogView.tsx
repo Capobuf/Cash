@@ -198,6 +198,7 @@ export function CatalogView({
           reusableItems={doc.catalog.subItems}
           sites={doc.sites}
           vehicles={doc.vehicles}
+          settings={doc.settings}
           appState={appState}
           onClose={() => setEditingTemplateId(undefined)}
           onSave={(value) =>

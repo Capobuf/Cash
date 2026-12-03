@@ -1,11 +1,18 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { createEmptyDocument, meta, type Quote } from '../../src/domain/model';
+import {
+  createEmptyDocument,
+  meta,
+  newId,
+  type Quote,
+  type QuoteItem,
+} from '../../src/domain/model';
+import { emptyAnswers } from '../../src/domain/template-steps';
 import { SubItemDialog } from '../../src/renderer/components/quotes/SubItemDialog';
 import {
   InsertTemplateEditor,
-  VariantChangeDialog,
+  ReconfigureEditor,
 } from '../../src/renderer/components/quotes/CatalogInsertDialogs';
 import { AppState } from '../../src/renderer/state';
 
@@ -98,23 +105,20 @@ describe('destinazioni delle trasferte', () => {
         roundTrip: true,
         occurrences: 1,
       };
-      const option = { ...meta(), name: 'Visita', steps: [travel] };
-      const group = {
+      const voce = { ...meta(), name: 'Lavoro', steps: [travel] };
+      const item: QuoteItem = {
         ...meta(),
-        kind: 'choice' as const,
-        name: 'Modalita',
-        mode: 'single' as const,
-        required: true,
-        defaultOptionIds: [],
-        options: [option],
+        name: 'Lavoro',
+        subItems: [],
+        instance: {
+          id: newId(),
+          parameters: [],
+          references: [],
+          items: [voce],
+          itemIds: [voce.id],
+          answers: emptyAnswers(),
+        },
       };
-      doc.catalog.templates.push({
-        ...meta(),
-        name: 'Template',
-        parameters: [],
-        references: [],
-        items: [{ ...meta(), name: 'Lavoro', steps: [travel] }],
-      });
       const close = () => undefined;
       const views = [
         [
@@ -131,17 +135,17 @@ describe('destinazioni delle trasferte', () => {
           'travel-destination',
         ],
         [
-          createElement(VariantChangeDialog, {
+          createElement(ReconfigureEditor, {
+            item,
+            rows: [item],
+            initialAnswers: emptyAnswers(),
             doc,
             quote,
-            group,
-            optionId: option.id,
-            needsTravel: true,
-            hasManualChanges: false,
+            disabled: false,
             onClose: close,
-            onChange: async () => true,
+            onApply: async () => true,
           }),
-          'change-site',
+          'template-site',
         ],
       ] as const;
       for (const [element, id] of views) {
