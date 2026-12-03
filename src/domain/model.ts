@@ -42,7 +42,6 @@ export interface CashError {
     | 'backup'
     | 'archive'
     | 'MIMIT'
-    | 'ISTAT'
     | 'FattureInCloud'
     | 'OpenRouteService'
     | 'credentials';
@@ -179,19 +178,6 @@ export interface FuelEvidence {
   price: DecimalString;
   priceUnit: 'EUR/l' | 'EUR/kg';
   referenceDate: string;
-  acquiredAt: string;
-}
-
-export interface FoiEvidence {
-  fromPeriod: string;
-  toPeriod: string;
-  fromIndex: DecimalString;
-  toIndex: DecimalString;
-  fromBase: string;
-  toBase: string;
-  fromLinkFactor: DecimalString;
-  toLinkFactor: DecimalString;
-  revaluedAmount: DecimalString;
   acquiredAt: string;
 }
 
@@ -348,14 +334,8 @@ export type TemplateReference = EntityMeta & { label: string } & (
       }
   );
 
-export interface PriceReference {
-  amount: DecimalString;
-  period: string;
-  foiEvidence?: FoiEvidence;
-}
 export interface TemplateItem extends EntityMeta {
   name: string;
-  referencePrice?: { amount: DecimalString; period: string };
   steps: TemplateStep[];
 }
 export interface Template extends EntityMeta {
@@ -414,7 +394,6 @@ export interface QuoteItem extends EntityMeta {
   name: string;
   subItems: QuoteSubItem[];
   instance?: TemplateInstance;
-  referencePrice?: PriceReference;
   chosenPrice?: DecimalString;
 }
 

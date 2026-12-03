@@ -498,14 +498,6 @@ function VoceFields({
 }) {
   const set = (next: TemplateItem, key?: string) =>
     editor.apply((t) => updateVoce(t, next), key);
-  const price = voce.referencePrice;
-  const setPrice = (amount = '', period = '') =>
-    set(
-      amount || period
-        ? { ...voce, referencePrice: { amount, period } }
-        : (({ referencePrice: _, ...rest }) => rest)(voce),
-      `${voce.id}:price`,
-    );
   return (
     <FieldGroup>
       <TextField
@@ -520,28 +512,6 @@ function VoceFields({
         }
         onChange={(name) => set({ ...voce, name }, `${voce.id}:name`)}
       />
-      <FieldSet>
-        <FieldLegend variant="label">Prezzo storico di riferimento</FieldLegend>
-        <div className="grid grid-cols-2 gap-3">
-          <CommitField
-            id={`voce-price-${voce.id}`}
-            label="Importo"
-            inputMode="decimal"
-            placeholder="0,00"
-            value={price?.amount || undefined}
-            format={(amount) => moneyInputValue(amount)}
-            parse={parseOptionalMoney}
-            onCommit={(amount) => setPrice(amount, price?.period)}
-          />
-          <TextField
-            id={`voce-period-${voce.id}`}
-            label="Mese"
-            type="month"
-            value={price?.period ?? ''}
-            onChange={(period) => setPrice(price?.amount, period)}
-          />
-        </div>
-      </FieldSet>
       {onDelete ? (
         <Button
           variant="outline"

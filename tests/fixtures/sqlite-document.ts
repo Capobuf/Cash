@@ -125,7 +125,6 @@ export function comprehensiveDocument(): CashDocument {
         convertLegacyTemplateItem({
           ...meta(),
           name: 'Attività',
-          referencePrice: { amount: '200.00', period: '2025-01' },
           subItems: [
             { ...meta(), kind: 'time', description: 'Lavoro', minutes: 60 },
           ],
@@ -197,22 +196,6 @@ export function comprehensiveDocument(): CashDocument {
         },
       },
     ],
-    referencePrice: {
-      amount: '900.00',
-      period: '2025-01',
-      foiEvidence: {
-        fromPeriod: '2025-01',
-        toPeriod: '2026-01',
-        fromIndex: '120.00',
-        toIndex: '121.00',
-        fromBase: '2015',
-        toBase: '2015',
-        fromLinkFactor: '1',
-        toLinkFactor: '1',
-        revaluedAmount: '907.50',
-        acquiredAt: document.createdAt,
-      },
-    },
   });
   document.nextQuoteNumber = 2;
   document.quotes = [

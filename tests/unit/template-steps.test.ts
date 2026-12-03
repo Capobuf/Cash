@@ -580,7 +580,7 @@ describe('conversione dei template dello schema 13', () => {
     defaultOptionId: optionA.id,
   };
 
-  it('conserva ordine, id, default e prezzo di riferimento', () => {
+  it('conserva ordine, id e default; scarta il prezzo di riferimento', () => {
     const base = {
       ...meta(),
       kind: 'time' as const,
@@ -594,10 +594,7 @@ describe('conversione dei template dello schema 13', () => {
       subItems: [base],
       variantGroups: [group],
     });
-    expect(converted.referencePrice).toEqual({
-      amount: '100.00',
-      period: '2026-01',
-    });
+    expect(converted).not.toHaveProperty('referencePrice');
     expect(converted.steps[0]).toMatchObject({
       id: base.id,
       minutes: { value: 60 },

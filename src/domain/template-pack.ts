@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { isYearMonth } from './calendar';
 import {
   err,
   meta,
@@ -21,7 +20,6 @@ const nonNegativeDecimal = (maxDecimals: number) =>
       new RegExp(`^(?:0|[1-9]\\d*)(?:\\.\\d{1,${maxDecimals}})?$`),
       `decimale non negativo con massimo ${maxDecimals} decimali richiesto`,
     );
-const period = z.string().refine(isYearMonth, 'periodo YYYY-MM non valido');
 
 const timeDefinitionSchema = z
   .object({
@@ -100,10 +98,6 @@ const groupSchema = z
 const itemSchema = z
   .object({
     name: nonEmptyString,
-    referencePrice: z
-      .object({ amount: nonNegativeDecimal(2), period })
-      .strict()
-      .optional(),
     subItems: z.array(definitionSchema),
     variantGroups: z.array(groupSchema),
   })
@@ -245,9 +239,6 @@ export function materializeTemplatePack(
         convertLegacyTemplateItem({
           ...meta(),
           name: item.name,
-          ...(item.referencePrice
-            ? { referencePrice: structuredClone(item.referencePrice) }
-            : {}),
           subItems: item.subItems.map((subItem) => ({
             ...meta(),
             ...materializeDefinition(subItem),

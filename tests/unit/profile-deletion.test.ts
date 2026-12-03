@@ -107,7 +107,6 @@ it('elimina il profilo sorgente conservando calcoli storici e diagnosi di aggior
         costs: [],
         vehicleById: unused,
         fuel: unused,
-        foi: unused,
       }),
     ).toMatchObject({
       ok: false,

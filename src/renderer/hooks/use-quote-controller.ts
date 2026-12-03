@@ -1,5 +1,4 @@
 import { useFicClients } from './use-fic-clients';
-import { isYearMonth } from '../../domain/calendar';
 import { parseDecimalInput } from '../../domain/decimal';
 import {
   calculateTravel,
@@ -529,57 +528,6 @@ export function useQuoteController({
         ).items.find((entry) => entry.id === itemId)!,
       );
       item.chosenPrice = value?.ok ? value.value : undefined;
-    });
-  };
-
-  const updateReferencePrice = (
-    itemId: string,
-    referenceAmount?: string,
-    referencePeriod?: string,
-  ) => {
-    if (!quote) return false;
-    if (!referenceAmount && !referencePeriod) {
-      return appState.mutate((document) => {
-        delete touch(
-          touch(
-            document.quotes.find((entry) => entry.id === quote.id)!,
-          ).items.find((entry) => entry.id === itemId)!,
-        ).referencePrice;
-      });
-    }
-    const amount = parseDecimalInput(
-      decimalInputValue(referenceAmount ?? ''),
-      2,
-    );
-    if (!amount.ok) {
-      appState.setError({ ...amount.error, field: 'referencePrice' });
-      return false;
-    }
-    if (!referenceAmount || !referencePeriod || !isYearMonth(referencePeriod)) {
-      appState.setError({
-        code: 'VALIDATION',
-        field: 'referencePrice',
-        message:
-          'Completa importo e mese/anno del Prezzo di riferimento, oppure rimuovilo.',
-      });
-      return false;
-    }
-    const normalizedAmount = amount.value;
-    return appState.mutate((document) => {
-      const item = touch(
-        touch(
-          document.quotes.find((entry) => entry.id === quote.id)!,
-        ).items.find((entry) => entry.id === itemId)!,
-      );
-      if (
-        item.referencePrice?.amount === normalizedAmount &&
-        item.referencePrice.period === referencePeriod
-      )
-        return;
-      item.referencePrice = {
-        amount: normalizedAmount,
-        period: referencePeriod,
-      };
     });
   };
 
@@ -1133,9 +1081,6 @@ export function useQuoteController({
       ...meta(),
       name: merged ? source.name : voci[0]!.name,
       subItems: [],
-      ...(!merged && voci[0]!.referencePrice
-        ? { referencePrice: { ...voci[0]!.referencePrice } }
-        : {}),
       instance: structuredClone({
         id: instanceId,
         parameters: source.parameters,
@@ -1219,8 +1164,6 @@ export function useQuoteController({
                 message: 'Regione MIMIT non configurata.',
               },
             }),
-      foi: (amount, period) =>
-        window.cash.istat.revalue({ amount, fromPeriod: period }),
     });
     if (!isCurrent()) return false;
     if (!result.ok) {
@@ -1450,7 +1393,6 @@ export function useQuoteController({
     saveLayout,
     renameItem,
     updateChosenPrice,
-    updateReferencePrice,
     saveSimpleSub,
     changeItemKind,
     changeItemType,

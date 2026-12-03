@@ -10,7 +10,6 @@ import {
   touch,
   type BusinessCost,
   type EconomicProfile,
-  type FoiEvidence,
   type FuelEvidence,
   type Quote,
   type Result,
@@ -22,7 +21,6 @@ export interface RefreshSources {
   costs: BusinessCost[];
   vehicleById(id: string): Vehicle | undefined;
   fuel(vehicle: Vehicle): Promise<Result<FuelEvidence>>;
-  foi(amount: string, period: string): Promise<Result<FoiEvidence>>;
 }
 
 export function snapshotProfile(
@@ -66,15 +64,6 @@ export async function refreshQuote(
   if (!profileSnapshot.ok) return profileSnapshot;
   next.profileSnapshot = profileSnapshot.value;
   for (const item of next.items) {
-    if (item.referencePrice) {
-      const evidence = await sources.foi(
-        item.referencePrice.amount,
-        item.referencePrice.period,
-      );
-      if (!evidence.ok) return evidence;
-      item.referencePrice.foiEvidence = evidence.value;
-      touch(item);
-    }
     for (const sub of item.subItems) {
       if (sub.kind !== 'travel') continue;
       if (!sub.vehicleId)

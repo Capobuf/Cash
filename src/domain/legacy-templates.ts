@@ -2,7 +2,6 @@ import {
   newId,
   type ChoiceStep,
   type EntityMeta,
-  type PriceReference,
   type QuoteItem,
   type QuoteSubItem,
   type ReusableSubItem,
@@ -19,7 +18,8 @@ export interface LegacyVariantGroup extends EntityMeta {
 }
 export interface LegacyTemplateItem extends EntityMeta {
   name: string;
-  referencePrice?: { amount: string; period: string };
+  /** Dropped on conversion: the feature no longer exists. */
+  referencePrice?: unknown;
   subItems: ReusableSubItem[];
   variantGroups: LegacyVariantGroup[];
 }
@@ -35,7 +35,8 @@ export interface LegacyQuoteItem extends EntityMeta {
   subItems: LegacySubItem[];
   variantGroups: LegacyVariantGroup[];
   variantSelections: { groupId: string; optionId: string }[];
-  referencePrice?: PriceReference;
+  /** Dropped on conversion: the feature no longer exists. */
+  referencePrice?: unknown;
   chosenPrice?: string;
 }
 
@@ -83,7 +84,6 @@ export function convertLegacyTemplateItem(
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     name: item.name,
-    ...(item.referencePrice ? { referencePrice: item.referencePrice } : {}),
     steps: [
       ...item.subItems.map(({ id, createdAt, updatedAt, ...definition }) =>
         leafFromDefinition(definition as SubItemDefinition, {
@@ -106,6 +106,7 @@ export function convertLegacyQuoteItem(item: LegacyQuoteItem): QuoteItem {
     variantGroups,
     variantSelections,
     subItems: legacySubs,
+    referencePrice: _dropped,
     ...rest
   } = item;
   const strip = ({ variantOwner: _owner, ...sub }: LegacySubItem) =>

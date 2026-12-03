@@ -6,10 +6,6 @@ import {
 import { meta } from '../../src/domain/model';
 import { parseMimitCsv } from '../../src/native/integrations/mimit';
 import {
-  parseFoiSdmxCsv,
-  revalueFromSeries,
-} from '../../src/native/integrations/foi';
-import {
   exportQuote,
   getClientDetails,
   listCompanies,
@@ -86,31 +82,6 @@ describe('fonti ufficiali', () => {
       'Aggiornamento 07-09-2026\nREGIONE;TIPOLOGIA;EROGAZIONE;PREZZO MEDIO\nLazio;Benzina;SELF;1.900\n';
     const result = parseMimitCsv(csv, 'Lazio', 'GPL');
     expect(result.ok).toBe(false);
-  });
-  it('calcola FOI solo da osservazioni valide e confrontabili', () => {
-    const parsed = parseFoiSdmxCsv(
-      'TIME_PERIOD,OBS_VALUE,BASE_PER\n2024-01,100.0,2015=100\n2026-07,110.0,2015=100',
-    );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
-    const result = revalueFromSeries(
-      '100.00',
-      '2024-01',
-      parsed.value,
-      '2026-09-08T00:00:00.000Z',
-    );
-    expect(result.ok && result.value.revaluedAmount).toBe('110.00');
-  });
-  it('filtra FOI generale senza tabacchi, scarta provvisori e applica il raccordo 1,214', () => {
-    const csv =
-      'E_COICOP_REV_ISTAT,TIME_PERIOD,OBS_VALUE,OBS_STATUS,BASE_PER\n00,2025-12,999,,2015=100\n00ST,2025-12,122.6,,2015=100\n00ST,2026-01,100.4,,2025=100\n00ST,2026-02,101.0,P,2025=100';
-    const parsed = parseFoiSdmxCsv(csv);
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
-    expect(parsed.value).toHaveLength(2);
-    const result = revalueFromSeries('100.00', '2025-12', parsed.value);
-    expect(result.ok && result.value.toPeriod).toBe('2026-01');
-    expect(result.ok && result.value.toLinkFactor).toBe('1.214');
   });
   it('verifica token, azienda, fiscalità e prodotto Consulenza sugli endpoint ufficiali', async () => {
     const fetcher = vi.fn(async (input: string | URL | Request) => {

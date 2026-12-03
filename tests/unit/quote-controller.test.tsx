@@ -996,9 +996,6 @@ describe('esito delle modifiche ai preventivi', () => {
       const mutate = vi.spyOn(state, 'mutate');
       expect(controller.updateQuote({ commission: amount })).toBe('invalid');
       expect(controller.updateChosenPrice(item.id, amount)).toBe(false);
-      expect(controller.updateReferencePrice(item.id, amount, '2026-01')).toBe(
-        false,
-      );
       expect(
         controller.saveSimpleSub(item.id, {
           kind: 'expense',
@@ -1017,9 +1014,6 @@ describe('esito delle modifiche ai preventivi', () => {
     expect(controller.updateQuote({ commission: '10,9' })).toBe('updated');
     expect(controller.updateChosenPrice(item.id, '100.2')).toBe(true);
     expect(
-      controller.updateReferencePrice(item.id, '1.234,56', '2026-01'),
-    ).toBe(true);
-    expect(
       controller.saveSimpleSub(item.id, {
         kind: 'expense',
         description: 'Spesa',
@@ -1029,10 +1023,6 @@ describe('esito delle modifiche ai preventivi', () => {
     const quote = state.document!.quotes[0]!;
     expect(quote.commission).toBe('10.90');
     expect(quote.items[0]?.chosenPrice).toBe('100.20');
-    expect(quote.items[0]?.referencePrice).toEqual({
-      amount: '1234.56',
-      period: '2026-01',
-    });
     const expense = quote.items[0]!.subItems.find(
       (sub) => sub.kind === 'expense',
     )!;
@@ -1107,8 +1097,6 @@ describe('esito delle modifiche ai preventivi', () => {
       () => controller.addItem('Nuova voce'),
       () => controller.renameItem(item.id, 'Nome aggiornato'),
       () => controller.updateChosenPrice(item.id, '200'),
-      () => controller.updateReferencePrice(item.id),
-      () => controller.updateReferencePrice(item.id, '100', '2026-01'),
       () =>
         controller.saveSimpleSub(item.id, {
           kind: 'time',

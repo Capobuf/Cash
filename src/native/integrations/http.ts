@@ -2,7 +2,6 @@ import { err, ok, type Result } from '../../domain/model';
 
 export const ALLOWED_HOSTS = new Set([
   'www.mimit.gov.it',
-  'esploradati.istat.it',
   'api-v2.fattureincloud.it',
   'api.heigit.org',
 ]);

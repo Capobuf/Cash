@@ -377,14 +377,6 @@ export function draftIssues(template: Template): TemplateIssue[] {
         item.id,
         `${label}serve almeno un’attività o una trasferta, anche dentro una scelta.`,
       );
-    if (
-      item.referencePrice &&
-      (!item.referencePrice.amount || !item.referencePrice.period)
-    )
-      add(
-        item.id,
-        `${label}completa importo e mese del prezzo di riferimento, oppure rimuovilo.`,
-      );
     for (const step of flattenSteps(item.steps)) {
       if (isLeaf(step)) {
         if (step.kind !== 'travel' && blank(step.description))

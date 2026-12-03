@@ -95,9 +95,6 @@ describe('snapshot e aggiornamento atomico', () => {
       costs: [],
       vehicleById: () => vehicle,
       fuel: fuelSource,
-      foi: async () => {
-        throw new Error('unused');
-      },
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -119,9 +116,6 @@ describe('snapshot e aggiornamento atomico', () => {
       costs: [],
       vehicleById: () => undefined,
       fuel: async () => ({ ok: true, value: fuel }),
-      foi: async () => {
-        throw new Error('unused');
-      },
     });
     expect(result.ok).toBe(false);
     expect(JSON.stringify(quote)).toBe(before);

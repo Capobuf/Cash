@@ -1,6 +1,5 @@
 import Decimal from 'decimal.js';
 import { z } from 'zod';
-import { isYearMonth } from './calendar';
 import { calculateProfile } from './calculations';
 import {
   bankNames,
@@ -100,7 +99,6 @@ export function validationErrorFromIssues(
 
 const uuid = z.string().uuid();
 const iso = z.string().datetime({ offset: true });
-const period = z.string().refine(isYearMonth, 'periodo YYYY-MM non valido');
 const decimal = z
   .string()
   .regex(/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/, 'decimale non valido');
@@ -181,18 +179,6 @@ export const fuelEvidenceSchema = z.object({
   price: boundedDecimal(3, '0', undefined, true),
   priceUnit: z.enum(['EUR/l', 'EUR/kg']),
   referenceDate: z.string().date(),
-  acquiredAt: iso,
-});
-export const foiEvidenceSchema = z.object({
-  fromPeriod: period,
-  toPeriod: period,
-  fromIndex: decimal,
-  toIndex: decimal,
-  fromBase: z.string().min(1),
-  toBase: z.string().min(1),
-  fromLinkFactor: decimal,
-  toLinkFactor: decimal,
-  revaluedAmount: decimal,
   acquiredAt: iso,
 });
 
@@ -512,15 +498,9 @@ const profileSnapshotSchema = z.object({
   hourlyTarget: decimal,
   fiscal: fiscalSchema,
 });
-const priceReferenceSchema = z.object({
-  amount: moneyInput,
-  period,
-  foiEvidence: foiEvidenceSchema.optional(),
-});
 const templateItemSchema = z.object({
   ...entity,
   name: nonBlank,
-  referencePrice: z.object({ amount: moneyInput, period }).optional(),
   steps: z.array(stepSchema),
 });
 const templateInstanceSchema = z
@@ -564,7 +544,6 @@ const quoteItemSchema = z
     name: z.string(),
     subItems: z.array(quoteSubItemSchema),
     instance: templateInstanceSchema.optional(),
-    referencePrice: priceReferenceSchema.optional(),
     chosenPrice: moneyInput.optional(),
   })
   .superRefine((item, ctx) => {

@@ -49,7 +49,6 @@ const variantPack = (): unknown => ({
       items: [
         {
           name: 'RAID',
-          referencePrice: { amount: '150.00', period: '2026-09' },
           subItems: [{ kind: 'time', description: 'Preparazione', minutes: 5 }],
           variantGroups: [
             {

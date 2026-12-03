@@ -214,14 +214,6 @@ export function templateFromQuote(
       items: rows.map((item): TemplateItem => ({
         ...meta(),
         name: item.name,
-        ...(item.referencePrice
-          ? {
-              referencePrice: {
-                amount: item.referencePrice.amount,
-                period: item.referencePrice.period,
-              },
-            }
-          : {}),
         steps: stepsFromRow(item),
       })),
     });

@@ -26,7 +26,6 @@ import type {
   FicClientDetails,
   Fuel,
   FuelEvidence,
-  FoiEvidence,
   GeocodingResult,
   Result,
   RouteResult,
@@ -57,7 +56,6 @@ export const IPC = {
   archiveInspect: 'cash:archive:inspect',
   tokenHas: 'cash:token:has',
   mimitFuel: 'cash:mimit:fuel',
-  foiRevalue: 'cash:foi:revalue',
   ficQuota: 'cash:fic:quota',
   ficQuotaChanged: 'cash:fic:quota-changed',
   ficClients: 'cash:fic:clients',
@@ -139,12 +137,6 @@ export interface CashNativeApi {
       territory: string;
       fuel: Fuel;
     }): Promise<Result<FuelEvidence>>;
-  };
-  istat: {
-    revalue(input: {
-      amount: string;
-      fromPeriod: string;
-    }): Promise<Result<FoiEvidence>>;
   };
   ors: {
     hasApiKey(): Promise<Result<boolean>>;

@@ -54,7 +54,6 @@ const api: CashNativeApi = {
   mimit: {
     latestFuelPrice: (input) => ipcRenderer.invoke(IPC.mimitFuel, input),
   },
-  istat: { revalue: (input) => ipcRenderer.invoke(IPC.foiRevalue, input) },
   ors: {
     hasApiKey: () => ipcRenderer.invoke(IPC.orsHasKey),
     setApiKey: (apiKey) => ipcRenderer.invoke(IPC.orsSetKey, apiKey),

@@ -41,7 +41,6 @@ import {
   setOrsApiKey,
 } from './credentials';
 import { latestFuelPrice } from './integrations/mimit';
-import { revalueFoi } from './integrations/foi';
 import {
   exportQuote,
   createClient,
@@ -457,11 +456,6 @@ function registerHandlers(): void {
     IPC.mimitFuel,
     (_event, input: { territory: string; fuel: Fuel }) =>
       latestFuelPrice(input.territory, input.fuel),
-  );
-  ipcMain.handle(
-    IPC.foiRevalue,
-    (_event, input: { amount: string; fromPeriod: string }) =>
-      revalueFoi(input.amount, input.fromPeriod),
   );
   ipcMain.handle(IPC.orsHasKey, () => hasOrsApiKey());
   ipcMain.handle(IPC.orsSetKey, (_event, value: unknown) =>
