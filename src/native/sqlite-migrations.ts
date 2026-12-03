@@ -193,9 +193,8 @@ function rowCounts(db: DatabaseSync): Map<string, number> {
 }
 
 /**
- * Migrates in place inside one SQLite transaction (see
- * docs/architettura-persistenza.md, D2): an interruption leaves the original
- * schema. Returns the verified safety copy taken before the first step.
+ * Migrates in place inside one SQLite transaction: an interruption leaves the
+ * original schema. Returns the verified safety copy taken before the first step.
  */
 export async function runSchemaMigrations(
   path: string,

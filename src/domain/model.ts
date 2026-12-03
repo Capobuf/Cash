@@ -22,7 +22,7 @@ export type CashErrorCode =
   | 'RATE_LIMIT'
   | 'FILE_NOT_FOUND'
   | 'IO'
-  // Database lifecycle (see docs/architettura-persistenza.md, D6).
+  // Database lifecycle.
   | 'DB_BUSY'
   | 'DB_CORRUPT'
   | 'SCHEMA_UNSUPPORTED'

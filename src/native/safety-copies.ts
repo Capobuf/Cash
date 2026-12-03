@@ -22,7 +22,7 @@ import {
 
 // Local copies that protect operations on the active archive. They live next
 // to it (the active archive is always on a local disk), so they work even when
-// the backup destination is offline. See docs/architettura-persistenza.md, D4.
+// the backup destination is offline.
 
 export type SafetyReason = 'session' | 'migration' | 'restore';
 export const safetyName =

@@ -1,6 +1,6 @@
 import type { CashError, Result } from '../domain/model';
 
-/** Lifecycle of the active archive (docs/architettura-persistenza.md, D1). */
+/** Lifecycle of the active archive. */
 export type DatabasePhase =
   | 'initializing'
   | 'no-archive'

@@ -14,10 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Capobuf/Cash/releases">Scarica per Windows</a> ·
-  <a href="docs/installazione.md">Installazione</a> ·
-  <a href="docs/configurazione-iniziale.md">Configurazione</a> ·
-  <a href="docs/utilizzo.md">Guida all'utilizzo</a>
+  <a href="https://github.com/Capobuf/Cash/releases">Scarica per Windows</a>
 </p>
 
 ![Panoramica di Cash con valore orario obiettivo, KPI e preventivi recenti](docs/images/screenshots/dashboard.webp)
@@ -39,7 +36,7 @@ Cash è quindi uno **strumento di calcolo e analisi interno**. Propone riferimen
 - **Preventivi:** componi un lavoro con attività, spese e trasferte; confronta il valore teorico con il prezzo che decidi di proporre.
 - **Tempi e spostamenti:** considera sedi, veicoli, consumi, costi e durata dei viaggi. Con OpenRouteService puoi calcolare i percorsi; distanza e tempo possono anche essere inseriti manualmente.
 - **Obiettivi e sostenibilità:** definisci profili annuali con fatturato obiettivo, capacità lavorativa, costi e parametri fiscali per ricavare un valore orario di riferimento.
-- **Spese bancarie:** importa i movimenti dagli estratti Fineco (XLSX) e Revolut (CSV) con la copertura dei periodi per conto, organizza categorie e sottocategorie, crea regole di classificazione basate sulle descrizioni ed escludi movimenti dai conteggi quando necessario.
+- **Spese bancarie:** importa i movimenti dei conti **Fineco** (estratto XLSX) e **Revolut** (estratto CSV), le uniche banche supportate, con la copertura dei periodi per conto, organizza categorie e sottocategorie, crea regole di classificazione basate sulle descrizioni ed escludi movimenti dai conteggi quando necessario.
 - **Analisi finanziaria:** consulta fatturato, incassi, importi da incassare, spese e flussi. Con Fatture in Cloud configurato puoi aggiornare i dati amministrativi e consultarne l'ultima copia locale anche offline.
 - **Dati e backup:** i dati di Cash restano in un archivio SQLite locale. Backup verificati, programmati e manuali, copie di sicurezza automatiche prima di aggiornamenti e ripristini, e un unico ripristino che funziona anche quando l'archivio non si apre.
 
@@ -51,7 +48,7 @@ Ogni preventivo può contenere più sezioni. Per ciascuna puoi inserire le attiv
 
 ### Capire dove vanno i soldi
 
-![Riepilogo delle spese con indicatori e flusso tra categorie e sottocategorie](docs/images/screenshots/bank-summary.webp)
+![Riepilogo delle spese con indicatori, andamento mensile e spese per conto](docs/images/screenshots/bank-summary.webp)
 
 L'importazione dei movimenti riduce il lavoro manuale dopo la configurazione iniziale delle categorie. Il riepilogo permette di vedere come si distribuiscono le uscite, comprese quelle personali quando sono rilevanti per la propria sostenibilità economica.
 
@@ -71,17 +68,14 @@ Cash è sviluppato per **Windows x64**. Non richiede un server web.
 
 Dalla pagina [GitHub Releases](https://github.com/Capobuf/Cash/releases) puoi scegliere tra l'installer `Cash-Setup-<versione>.exe` e la versione portabile `Cash.exe`.
 
-Per avviare il progetto dai sorgenti, compilarlo e verificare i prerequisiti, consulta la [guida all'installazione](docs/installazione.md).
+Per avviare il progetto dai sorgenti servono **Git, Node.js 24 e npm**:
 
-## Documentazione
-
-| Guida | Contenuto |
-| --- | --- |
-| [Installazione](docs/installazione.md) | Installer, versione portabile, avvio dai sorgenti e archivio locale |
-| [Configurazione iniziale](docs/configurazione-iniziale.md) | Profili, costi, sedi, veicoli, integrazioni, dati e backup |
-| [Utilizzo](docs/utilizzo.md) | Preventivi, catalogo, clienti, analisi finanziaria, movimenti e categorie |
-
-Le guide includono altri [screenshot reali dell'applicazione](docs/images/screenshots/), tutti acquisiti con dati dimostrativi e tema scuro.
+```powershell
+git clone https://github.com/Capobuf/Cash.git
+cd Cash
+npm ci
+npm run dev
+```
 
 ## Note sul progetto
 

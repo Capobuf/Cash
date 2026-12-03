@@ -8,7 +8,7 @@ export interface BackupConfig {
   intervalHours: 6 | 12 | 24 | 168;
   retention: 5 | 10 | 20 | 30;
 }
-/** Classification of a copy (docs/architettura-persistenza.md, D4). */
+/** Classification of a copy. */
 export type CopyStatus =
   | 'ready'
   | 'needs-migration'

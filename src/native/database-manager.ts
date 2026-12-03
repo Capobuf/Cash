@@ -43,7 +43,7 @@ export interface RestorePreview {
 }
 
 /**
- * The single coordinator of the database lifecycle (docs/architettura-persistenza.md, D1):
+ * The single coordinator of the database lifecycle:
  * it owns the active archive, the lifecycle phase and the exclusive operations;
  * persistence, migrations, safety copies and backups stay in their modules.
  */

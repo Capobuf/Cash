@@ -1,5 +1,4 @@
-// Compatibility with distributed releases and the database lifecycle guarantees
-// (docs/architettura-persistenza.md, D1-D6).
+// Compatibility with distributed releases and the database lifecycle guarantees.
 import {
   copyFile,
   mkdir,
