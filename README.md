@@ -39,9 +39,9 @@ Cash è quindi uno **strumento di calcolo e analisi interno**. Propone riferimen
 - **Preventivi:** componi un lavoro con attività, spese e trasferte; confronta il valore teorico con il prezzo che decidi di proporre.
 - **Tempi e spostamenti:** considera sedi, veicoli, consumi, costi e durata dei viaggi. Con OpenRouteService puoi calcolare i percorsi; distanza e tempo possono anche essere inseriti manualmente.
 - **Obiettivi e sostenibilità:** definisci profili annuali con fatturato obiettivo, capacità lavorativa, costi e parametri fiscali per ricavare un valore orario di riferimento.
-- **Spese bancarie:** importa le uscite da file XLSX e CSV, organizza categorie e sottocategorie, crea regole di classificazione basate sulle descrizioni ed escludi movimenti dai conteggi quando necessario.
+- **Spese bancarie:** importa i movimenti dagli estratti Fineco (XLSX) e Revolut (CSV) con la copertura dei periodi per conto, organizza categorie e sottocategorie, crea regole di classificazione basate sulle descrizioni ed escludi movimenti dai conteggi quando necessario.
 - **Analisi finanziaria:** consulta fatturato, incassi, importi da incassare, spese e flussi. Con Fatture in Cloud configurato puoi aggiornare i dati amministrativi e consultarne l'ultima copia locale anche offline.
-- **Archivio e backup:** i dati di Cash restano in un archivio SQLite locale; sono disponibili copie di sicurezza verificate, backup programmati e gestione delle copie precedenti.
+- **Dati e backup:** i dati di Cash restano in un archivio SQLite locale. Backup verificati, programmati e manuali, copie di sicurezza automatiche prima di aggiornamenti e ripristini, e un unico ripristino che funziona anche quando l'archivio non si apre.
 
 ### Dentro un preventivo
 
@@ -78,7 +78,7 @@ Per avviare il progetto dai sorgenti, compilarlo e verificare i prerequisiti, co
 | Guida | Contenuto |
 | --- | --- |
 | [Installazione](docs/installazione.md) | Installer, versione portabile, avvio dai sorgenti e archivio locale |
-| [Configurazione iniziale](docs/configurazione-iniziale.md) | Profili, costi, sedi, veicoli, integrazioni e backup |
+| [Configurazione iniziale](docs/configurazione-iniziale.md) | Profili, costi, sedi, veicoli, integrazioni, dati e backup |
 | [Utilizzo](docs/utilizzo.md) | Preventivi, catalogo, clienti, analisi finanziaria, movimenti e categorie |
 
 Le guide includono altri [screenshot reali dell'applicazione](docs/images/screenshots/), tutti acquisiti con dati dimostrativi e tema scuro.

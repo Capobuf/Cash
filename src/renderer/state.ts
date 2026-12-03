@@ -4,18 +4,27 @@ import {
   createEmptyDocument,
   touch,
   type BankExpenseImportSummary,
+  type BankStatement,
   type CashDocument,
+  type DateRange,
   type CashError,
 } from '../domain/model';
 import {
-  bankExpenseImportSchema,
+  bankStatementSchema,
   cashDocumentSchema,
   validationErrorFromIssues,
 } from '../domain/schema';
 import type { ArchiveSession } from '../shared/archive';
 import type { BackupState } from '../shared/backup';
-import { deduplicateBankExpenses } from '../domain/bank-expenses';
-import { applyBankImport } from '../domain/bank-accounts';
+import type { DatabaseState } from '../shared/database';
+import {
+  applyBankImport,
+  bankAccountLabel,
+  bankPeriodProblem,
+  planBankImport,
+  type BankImportPlan,
+} from '../domain/bank-accounts';
+import { localDate } from '../domain/calendar';
 import { quoteNumberingError } from '../domain/quotes';
 
 export type SaveStatus =
@@ -27,11 +36,23 @@ export type SaveStatus =
   | 'Errore di salvataggio'
   | 'Conflitto esterno'
   | 'Sola lettura';
+/** A statement read from a file, waiting for the user to confirm its summary. */
+export interface BankImportPreview {
+  accountId: string;
+  statement: BankStatement;
+  plan: BankImportPlan;
+  context: number;
+  documentId: string;
+  path?: string;
+}
 export type ArchiveDecision = 'save' | 'recovery' | 'discard' | 'cancel';
 type Listener = () => void;
 
 export class AppState {
   backup: BackupState | null = null;
+  /** Lifecycle of the active archive, as the native coordinator reports it. */
+  database: DatabaseState | null = null;
+  private unsubscribeDatabase?: () => void;
   backupLoading = false;
   backupError: CashError | null = null;
   private notifiedBackupProblem: string | null = null;
@@ -57,7 +78,7 @@ export class AppState {
       toast.add({
         type: 'error',
         title: 'Backup da verificare',
-        description: `${problem.message} Consulta Impostazioni → Backup.`,
+        description: `${problem.message} Consulta Impostazioni → Dati e backup.`,
       });
     if (key !== null || !next.running) this.notifiedBackupProblem = key;
     this.emit();
@@ -99,6 +120,7 @@ export class AppState {
   financialSyncing = false;
   bankExpenseImporting = false;
   bankExpenseImportSummary: BankExpenseImportSummary | null = null;
+  bankImportPreview: BankImportPreview | null = null;
   private archiveContextVersion = 0;
   financialSyncError: CashError | null = null;
   private restoringBackup = false;
@@ -125,6 +147,11 @@ export class AppState {
     this.unsubscribeBackup = window.cash.backup.onState((next) =>
       this.acceptBackupState(next),
     );
+    this.unsubscribeDatabase?.();
+    this.unsubscribeDatabase = window.cash.database.onState((next) => {
+      this.database = next;
+      this.emit();
+    });
     window.cash.onExternalChange((error) => {
       this.error = error;
       this.status = 'Conflitto esterno';
@@ -172,6 +199,7 @@ export class AppState {
     ) {
       this.financialSyncError = null;
       this.bankExpenseImportSummary = null;
+      this.bankImportPreview = null;
       this.archiveContextVersion++;
     }
     this.session = session;
@@ -204,6 +232,7 @@ export class AppState {
   acceptNativeSession(session: ArchiveSession): void {
     this.accept(session);
   }
+  /** Reads the account's bank file and prepares its summary; nothing changes until confirmed. */
   async importBankExpenses(accountId: string): Promise<void> {
     if (
       this.bankExpenseImporting ||
@@ -215,11 +244,11 @@ export class AppState {
     const account = this.document.bankAccounts.find(
       (entry) => entry.id === accountId,
     );
-    if (!account?.importConfig) {
+    if (!account?.bank) {
       this.setError({
         code: 'VALIDATION',
         message: account
-          ? 'Scegli prima il formato del file per questo conto.'
+          ? 'Scegli prima la banca del conto in Impostazioni → Conti bancari.'
           : 'Scegli un conto esistente prima di importare.',
       });
       return;
@@ -229,11 +258,10 @@ export class AppState {
     const path = this.session?.path;
     this.bankExpenseImporting = true;
     this.bankExpenseImportSummary = null;
+    this.bankImportPreview = null;
     this.emit();
     try {
-      const result = await window.cash.bankExpenses.importFile(
-        account.importConfig,
-      );
+      const result = await window.cash.bankExpenses.importFile(account.bank);
       if (
         context !== this.archiveContextVersion ||
         this.document?.documentId !== documentId ||
@@ -256,37 +284,29 @@ export class AppState {
         this.hasExternalConflict()
       )
         return;
-      const parsed = bankExpenseImportSchema.safeParse(result.value);
+      const parsed = bankStatementSchema.safeParse(result.value);
       if (!parsed.success) {
         this.setError(validationErrorFromIssues(parsed.error.issues));
         return;
       }
-      const { added, duplicates, repeatedInFile } = deduplicateBankExpenses(
-        this.document.bankExpenses,
-        parsed.data.rows,
-      );
-      const pendingSince = (document: CashDocument) =>
-        document.bankAccounts.find((entry) => entry.id === accountId)
-          ?.pendingSince;
-      const preview = structuredClone(this.document);
-      applyBankImport(preview, accountId, added, parsed.data);
-      if (
-        added.length ||
-        pendingSince(preview) !== pendingSince(this.document)
-      ) {
-        const before = this.mutationVersion;
-        this.mutate((document) =>
-          applyBankImport(document, accountId, added, parsed.data),
-        );
-        if (before === this.mutationVersion) return;
+      if (parsed.data.bank !== account.bank) {
+        this.setError({
+          code: 'VALIDATION',
+          message: `Il file non è un estratto ${account.bank}.`,
+        });
+        return;
       }
-      this.bankExpenseImportSummary = {
-        accountName: account.name,
-        imported: added.length,
-        duplicates,
-        repeatedInFile,
-        ignoredIncome: parsed.data.ignoredIncome,
-        skippedPending: parsed.data.skippedPending,
+      this.bankImportPreview = {
+        accountId,
+        statement: parsed.data,
+        plan: planBankImport(
+          this.document.bankExpenses,
+          accountId,
+          parsed.data.rows,
+        ),
+        context,
+        documentId,
+        path,
       };
     } catch {
       this.setError({
@@ -298,6 +318,107 @@ export class AppState {
       this.bankExpenseImporting = false;
       this.emit();
     }
+  }
+
+  /** Applies the confirmed summary in one mutation; succeeds only once it is saved. */
+  async confirmBankImport(covered?: DateRange): Promise<boolean> {
+    const preview = this.bankImportPreview;
+    if (!preview || !this.document) return false;
+    this.bankImportPreview = null;
+    const { accountId, statement } = preview;
+    const account = this.document.bankAccounts.find(
+      (entry) => entry.id === accountId,
+    );
+    if (
+      preview.context !== this.archiveContextVersion ||
+      this.document.documentId !== preview.documentId ||
+      this.session?.path !== preview.path ||
+      !account
+    ) {
+      this.setError({
+        code: 'CONFLICT',
+        message:
+          'Archivio cambiato durante l’importazione. Ripeti la selezione del file.',
+      });
+      return false;
+    }
+    // The commit must compare the same rows with the same movements the summary showed.
+    const plan = planBankImport(
+      this.document.bankExpenses,
+      accountId,
+      statement.rows,
+    );
+    if (JSON.stringify(plan) !== JSON.stringify(preview.plan)) {
+      this.setError({
+        code: 'CONFLICT',
+        message:
+          'I movimenti sono cambiati durante il riepilogo. Ripeti l’importazione.',
+      });
+      return false;
+    }
+    const problem =
+      covered && bankPeriodProblem(statement.rows, covered, localDate());
+    if (problem) {
+      this.setError({ code: 'VALIDATION', message: problem });
+      return false;
+    }
+    const pending = Object.values(statement.skipped).reduce((a, b) => a + b, 0);
+    let result: ReturnType<typeof applyBankImport> | undefined;
+    try {
+      if (
+        !this.mutate((document) => {
+          result = applyBankImport(document, accountId, plan, pending, covered);
+        })
+      )
+        return false;
+    } catch (cause) {
+      this.setError({
+        code: 'VALIDATION',
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+      return false;
+    }
+    await this.save();
+    // An archive opened meanwhile already cleared the summary: report nothing for it.
+    if (preview.context !== this.archiveContextVersion) return false;
+    // shortcut: an edit made while saving also reads as unsaved, until that edit is saved too.
+    const saved = this.isSaved();
+    this.bankExpenseImportSummary = {
+      status: saved ? 'saved' : 'unsaved',
+      accountName: bankAccountLabel(account),
+      ...result!,
+      present: plan.present,
+      skipped: statement.skipped,
+      ...(covered ? { covered } : {}),
+    };
+    const pendingText = pending ? ` · ${pending} non definitivi` : '';
+    toast.add({
+      type: saved ? 'success' : 'error',
+      title: `${saved ? 'Importazione completata' : 'Importazione non salvata'} · ${bankAccountLabel(account)}`,
+      description: `${result!.added} movimenti importati · ${plan.present} già presenti${pendingText}.${saved ? '' : ' Risolvi l’errore di salvataggio prima di chiudere l’archivio.'}`,
+    });
+    this.emit();
+    return saved;
+  }
+
+  cancelBankImport(): void {
+    const preview = this.bankImportPreview;
+    this.bankImportPreview = null;
+    const account = this.document?.bankAccounts.find(
+      (entry) => entry.id === preview?.accountId,
+    );
+    if (account) {
+      this.bankExpenseImportSummary = {
+        status: 'cancelled',
+        accountName: bankAccountLabel(account),
+      };
+      toast.add({
+        type: 'info',
+        title: `Importazione annullata · ${bankAccountLabel(account)}`,
+        description: 'Nessun movimento importato.',
+      });
+    }
+    this.emit();
   }
   private hasExternalConflict(): boolean {
     return this.status === 'Conflitto esterno';
@@ -543,59 +664,6 @@ export class AppState {
     window.cash.setDirty(true);
     this.emit();
     return true;
-  }
-
-  async restoreBackup(): Promise<void> {
-    if (!this.session || this.restoringBackup) return;
-    this.restoringBackup = true;
-    const context = this.archiveContextVersion;
-    try {
-      // A save already sent must finish before selecting the backup to restore.
-      await this.savePromise;
-      if (this.archiveContextVersion !== context) {
-        this.setError({
-          code: 'CONFLICT',
-          message:
-            'Archivio cambiato prima del ripristino. Ripeti l’operazione.',
-        });
-        return;
-      }
-      const session = this.session;
-      if (!(await this.mayReplaceSession(false))) return;
-      if (this.session !== session) {
-        this.setError({
-          code: 'CONFLICT',
-          message:
-            'Archivio cambiato durante la scelta di ripristino. Ripeti l’operazione.',
-        });
-        return;
-      }
-      const result = await window.cash.archive.restoreBackup(
-        session.path,
-        session.token,
-      );
-      if (this.session !== session) {
-        this.setError({
-          code: 'CONFLICT',
-          message:
-            'Archivio cambiato durante il ripristino. Riapri l’archivio ripristinato.',
-        });
-        return;
-      }
-      if (result.ok) this.accept(result.value);
-      else if (result.error.code !== 'CANCELLED') this.setError(result.error);
-    } catch (cause) {
-      this.setError({
-        code: 'IO',
-        source: 'archive',
-        message:
-          'Esito del ripristino non disponibile. Riapri l’archivio per verificarlo.',
-        details: [String(cause)],
-      });
-    } finally {
-      this.restoringBackup = false;
-      if (this.status === 'Modifiche non salvate') void this.save();
-    }
   }
 
   async restoreFromBackup(id?: string): Promise<void> {

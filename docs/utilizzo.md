@@ -112,22 +112,33 @@ La sezione **Spese** comprende **Riepilogo**, **Movimenti** e **Categorie**.
 
 ### Importare i movimenti
 
-Apri **Spese → Movimenti** e seleziona **Importa XLSX / CSV**.
+Ogni movimento appartiene a un conto, creato in **Impostazioni → Conti bancari** scegliendo la banca: Fineco o Revolut (vedi [Configurazione iniziale → Conti bancari](configurazione-iniziale.md#conti-bancari)). In **Spese → Movimenti** ogni conto mostra:
+
+- i **periodi importati**, cioè la copertura: i giorni per cui hai confermato di aver importato l'estratto completo;
+- le eventuali **lacune** fra un periodo e l'altro;
+- la data da cui **scaricare il prossimo file**, fino a oggi: l'inizio della prima lacuna oppure l'ultimo giorno coperto, incluso, perché quel giorno poteva essere ancora incompleto al momento dell'esportazione;
+- la data dell'**ultimo import riuscito** e l'avviso sui movimenti non definitivi rimasti fuori.
+
+Esempio: con i periodi 01/02–10/02 e 15/02–20/02 manca 11/02–14/02, e Cash propone di esportare dal 11/02 a oggi. Se il conto è coperto fino al 20/02 senza lacune, propone dal 20/02 a oggi. La copertura non dipende dalla data dell'ultima spesa: per un conto con movimenti importati prima di questa versione il periodo non è noto, e Cash lo dice finché non importi un estratto indicandone il periodo.
 
 ![Elenco e importazione dei movimenti](images/screenshots/bank-movements.webp)
 
-L'importazione è pensata per specifici tracciati bancari:
+Per importare seleziona **Importa file** sul conto e scegli l'estratto esportato dalla banca, completo e senza filtri:
 
-- **XLSX Fineco:** richiede le colonne del tracciato supportato, tra cui `Data_Valuta`, `Entrate`, `Uscite` e `Descrizione`.
-- **CSV Revolut:** richiede l'intestazione del tracciato supportato e gestisce le uscite in **EUR**.
+- **Fineco, file XLSX:** il foglio Movimenti con il periodo dichiarato nell'intestazione. La data del movimento è `Data_Operazione`; si importano solo i movimenti contabilizzati.
+- **Revolut, file CSV:** il file esportato dall'app, con l'intestazione originale. La data è quella di completamento, l'importo è al netto della commissione, solo in EUR; si importano solo i movimenti completati. Il periodo è proposto dal nome del file: se lo hai rinominato, indicalo tu.
 
-Non tutti i file Excel o CSV generici sono compatibili. Se la struttura è diversa, l'app segnala le colonne richieste. Vengono considerate le **uscite**; le entrate sono ignorate. I movimenti già importati vengono riconosciuti come duplicati, e al termine è mostrato il riepilogo dell'operazione.
+Cash mostra un solo riepilogo, in tabella: movimenti nel file, già presenti, nuovi da importare (divisi in uscite ed entrate, con il totale) e non definitivi esclusi; sotto, il periodo esportato. Confermi una volta; **Importazione completata** compare solo quando l'archivio è salvato. Se annulli, o se il salvataggio non riesce, Cash lo dice e la copertura non avanza come salvata. Dopo l'import puoi mostrare **solo i nuovi movimenti** per categorizzarli, e tornare a tutti con **Mostra tutti**.
 
-I movimenti importati sono disponibili nei rispettivi anni senza dover ripetere l'importazione cambiando il selettore **Anno**.
+Le esportazioni **sovrapposte** sono normali: puoi importare lo stesso periodo o lo stesso file più volte. I movimenti già importati da file sullo stesso conto sono riconosciuti e restano come li hai classificati; quelli nuovi, anche se cadono in un periodo già coperto, vengono importati. Il confronto avviene solo con i movimenti importati da file in quel conto: le spese inserite a mano o importate da una versione precedente senza riferimento al file non vengono confrontate. Se ti ritrovi dei doppioni, elimina i movimenti del conto e reimporta gli estratti. I giorni con movimenti **non ancora contabilizzati** (Fineco) o non completati (Revolut) entrano con un import successivo: per questo conviene riscaricare dall'ultimo giorno coperto.
+
+Se il file non è della banca del conto, manca l'intestazione o contiene date, importi o valute non supportati, l'import si ferma indicando il problema; nessun movimento viene salvato. I movimenti sono disponibili nei rispettivi anni senza ripetere l'importazione cambiando il selettore **Anno**.
 
 ### Correggere una spesa
 
-Dalla pagina **Movimenti** puoi cercare, filtrare, creare una spesa manuale, modificarla e gestire le categorie associate. È possibile selezionare più movimenti per operazioni di categorizzazione.
+Dalla pagina **Movimenti** puoi cercare, filtrare per categoria, **conto** e **tipo** (Uscite, Entrate o Tutti; di norma Uscite), creare una spesa manuale, modificarla e gestire le categorie associate. Gli importi hanno il segno: negativi le uscite, positivi le entrate. È possibile selezionare più movimenti per operazioni di categorizzazione. La descrizione originale del file resta memorizzata anche se modifichi quella mostrata.
+
+Le entrate restano consultabili e categorizzabili, ma non sono spese: non entrano nel riepilogo delle uscite né negli incassi di Fatture in Cloud.
 
 ![Modifica di un movimento e assegnazione delle categorie](images/screenshots/bank-movement-dialog.webp)
 
@@ -151,12 +162,11 @@ Apri **Spese → Riepilogo** per controllare il totale delle spese incluse, quan
 
 ## Archivio, backup e aggiornamenti
 
-- Controlla lo stato **Salvato** prima di chiudere l'app o cambiare archivio.
-- Apri **Impostazioni → Archivio** per vedere il file corrente o creare una copia di recupero.
-- In **Impostazioni → Backup** puoi eseguire, verificare e ripristinare copie di sicurezza.
+- Controlla lo stato **Salvato**, in alto a destra, prima di chiudere l'app o cambiare archivio. Accanto compare un avviso solo quando i dati richiedono attenzione.
+- **Impostazioni → Dati e backup** raccoglie tutto il resto: archivio in uso, apertura di un altro archivio, copia di recupero, backup, cronologia, ripristino e diagnostica.
 - In **Impostazioni → Applicazione** trovi le informazioni sulla versione e sugli aggiornamenti disponibili per la modalità di esecuzione.
 
-Per i dettagli sulla protezione dei file e su Google Drive, vedi [Configurazione iniziale → Backup](configurazione-iniziale.md#6-backup).
+Quando una nuova versione di Cash apre un archivio creato da una versione precedente, lo aggiorna in automatico dopo averne creato una copia di sicurezza verificata; se l'aggiornamento non riesce, l'archivio resta com'era. Per i dettagli vedi [Configurazione iniziale → Dati e backup](configurazione-iniziale.md#6-dati-e-backup).
 
 ## Un flusso pratico
 

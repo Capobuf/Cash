@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { financialPaymentSummary } from '../../domain/financial-analysis';
+import { inMonthRange, type MonthRange } from '../../domain/financial-overview';
 import { d, sumMoney } from '../../domain/decimal';
 import type {
+  FicFinancialPayment,
   FicFinancialSnapshot,
   FicIssuedDocument,
   FicReceivedDocument,
@@ -9,13 +11,7 @@ import type {
 } from '../../domain/model';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import {
@@ -56,14 +52,21 @@ const statusOf = (document: RegisteredDocument, today: string) => {
     : status;
 };
 
+const totalOf = (amounts: string[]) => `Totale ${eur(sumMoney(amounts))}`;
+
 export function FinancialDocuments({
   snapshot,
   year,
+  range,
   today,
+  initialTab = 'invoices',
 }: {
   snapshot: FicFinancialSnapshot;
   year?: number;
+  /** Narrows period documents and collections; open balances stay annual, like their KPI. */
+  range?: MonthRange;
   today: string;
+  initialTab?: string;
 }) {
   const [selection, setSelection] = useState<SelectionKey>();
   const setSelected = (value: Selection | undefined) =>
@@ -99,15 +102,55 @@ export function FinancialDocuments({
   })();
   const annual = (document: RegisteredDocument) =>
     document.date.slice(0, 4) === String(year);
-  const invoices = snapshot.issuedDocuments.filter(
-    (document) => document.type === 'invoice' && annual(document),
+  const inPeriod = (date: string | undefined) =>
+    date?.slice(0, 4) === String(year) && inMonthRange(date, range);
+  const periodic = (document: RegisteredDocument) => inPeriod(document.date);
+  const allInvoices = snapshot.issuedDocuments.filter(
+    (document) => document.type === 'invoice',
   );
+  const invoices = allInvoices.filter(annual);
+  // Same rule as the Incassato KPI: payments dated in the period, on invoices of any year.
+  const collections = allInvoices.flatMap((document) =>
+    document.payments
+      .filter(
+        (payment) => payment.status === 'paid' && inPeriod(payment.paidDate),
+      )
+      .map((payment, index) => ({ document, payment, index })),
+  );
+  const outstandingByClient = [
+    ...invoices
+      .reduce((clients, document) => {
+        const summary = financialPaymentSummary(document, today);
+        if (!d(summary.outstanding).gt(0)) return clients;
+        const name = document.entityName ?? 'Cliente non indicato';
+        const row = clients.get(name) ?? {
+          name,
+          count: 0,
+          outstanding: [] as string[],
+          overdue: [] as string[],
+        };
+        row.count += 1;
+        row.outstanding.push(summary.outstanding);
+        row.overdue.push(summary.overdue);
+        return clients.set(name, row);
+      }, new Map<string, { name: string; count: number; outstanding: string[]; overdue: string[] }>())
+      .values(),
+  ].map((row) => ({
+    name: row.name,
+    count: row.count,
+    outstanding: sumMoney(row.outstanding),
+    overdue: sumMoney(row.overdue),
+  }));
   const groups: Array<{
     id: string;
     label: string;
     documents: RegisteredDocument[];
   }> = [
-    { id: 'invoices', label: 'Fatture emesse', documents: invoices },
+    {
+      id: 'invoices',
+      label: 'Fatture emesse',
+      documents: invoices.filter(periodic),
+    },
     {
       id: 'outstanding',
       label: 'Da incassare',
@@ -126,7 +169,7 @@ export function FinancialDocuments({
       id: 'costs',
       label: 'Costi registrati',
       documents: snapshot.receivedDocuments.filter(
-        (document) => document.type === 'expense' && annual(document),
+        (document) => document.type === 'expense' && periodic(document),
       ),
     },
     {
@@ -139,7 +182,7 @@ export function FinancialDocuments({
         (document) =>
           (document.type === 'credit_note' ||
             document.type === 'passive_credit_note') &&
-          annual(document),
+          periodic(document),
       ),
     },
   ];
@@ -346,23 +389,68 @@ export function FinancialDocuments({
       ),
     },
   ];
+  type CollectionRow = {
+    document: RegisteredDocument;
+    payment: FicFinancialPayment;
+    index: number;
+  };
+  const collectionColumns: DataTableColumn<CollectionRow>[] = [
+    {
+      id: 'paidDate',
+      header: 'Data pagamento',
+      value: (row) => row.payment.paidDate,
+      cell: (row) =>
+        row.payment.paidDate ? dateIt(row.payment.paidDate) : '—',
+    },
+    {
+      id: 'document',
+      header: 'Fattura',
+      value: (row) =>
+        `${numberOf(row.document) ?? ''} ${row.document.date}`.trim(),
+      cell: (row) => (
+        <>
+          {numberOf(row.document) ?? '—'}
+          <p className="text-xs text-muted-foreground">
+            {dateIt(row.document.date)}
+          </p>
+        </>
+      ),
+    },
+    {
+      id: 'entity',
+      header: 'Cliente',
+      value: (row) => row.document.entityName,
+      cell: (row) => row.document.entityName ?? '—',
+      className: 'max-w-60 whitespace-normal',
+    },
+    {
+      id: 'amount',
+      header: 'Importo',
+      value: (row) => Number(row.payment.amount),
+      cell: (row) => eur(row.payment.amount),
+      className: 'text-right tabular-nums',
+      headClassName: 'text-right',
+    },
+  ];
   return (
     <>
       <Card>
         <CardHeader>
-          <CardTitle>Documenti {year ? `· ${year}` : ''}</CardTitle>
-          <CardDescription>
-            Pagato e residuo includono tutti i pagamenti dello snapshot. In
-            ingresso raccoglie i documenti da registrare di tutti gli anni.
-          </CardDescription>
+          <CardTitle>Documenti Fatture in Cloud</CardTitle>
         </CardHeader>
         <CardContent>
-          <Tabs defaultValue="invoices">
+          <Tabs defaultValue={initialTab}>
             <TabsList
               variant="line"
               className="h-auto max-w-full flex-wrap justify-start"
             >
-              {groups.slice(0, 4).map((group) => (
+              <TabsTrigger value="invoices">
+                {groups[0]!.label} ({groups[0]!.documents.length})
+              </TabsTrigger>
+              <TabsTrigger value="collections">
+                Incassi ({collections.length})
+              </TabsTrigger>
+              {groups.slice(1, 4).map((group) => (
                 <TabsTrigger key={group.id} value={group.id}>
                   {group.label} ({group.documents.length})
                 </TabsTrigger>
@@ -374,8 +462,79 @@ export function FinancialDocuments({
                 Note di credito ({groups[4]!.documents.length})
               </TabsTrigger>
             </TabsList>
+            <TabsContent value="collections">
+              {collections.length ? (
+                <DataTable
+                  preferencesKey="financial-collections"
+                  data={collections}
+                  columns={collectionColumns}
+                  getRowKey={(row) =>
+                    `${row.document.id}:${row.index}:${row.payment.paidDate}`
+                  }
+                  emptyMessage="Nessun incasso nel periodo."
+                  searchPlaceholder="Cerca incassi…"
+                  initialSort={{ id: 'paidDate', direction: 'desc' }}
+                  summary={(rows) =>
+                    totalOf(rows.map((row) => row.payment.amount))
+                  }
+                  onRowClick={(row) =>
+                    setSelected({ kind: 'registered', document: row.document })
+                  }
+                  getRowAriaLabel={(row) =>
+                    `Apri documento ${numberOf(row.document) ?? dateIt(row.document.date)}`
+                  }
+                />
+              ) : (
+                <p className="py-6 text-sm text-muted-foreground">
+                  Nessun incasso nel periodo selezionato.
+                </p>
+              )}
+            </TabsContent>
             {groups.map((group) => (
               <TabsContent key={group.id} value={group.id}>
+                {group.id === 'outstanding' && outstandingByClient.length ? (
+                  <section className="mb-4 space-y-2">
+                    <h3 className="text-sm font-semibold">Per Cliente</h3>
+                    <DataTable
+                      preferencesKey="financial-outstanding-clients"
+                      data={outstandingByClient}
+                      columns={[
+                        {
+                          id: 'name',
+                          header: 'Cliente',
+                          value: (row) => row.name,
+                          className: 'max-w-60 whitespace-normal',
+                        },
+                        {
+                          id: 'count',
+                          header: 'Fatture aperte',
+                          value: (row) => row.count,
+                          className: 'text-right tabular-nums',
+                          headClassName: 'text-right',
+                        },
+                        {
+                          id: 'outstanding',
+                          header: 'Residuo',
+                          value: (row) => Number(row.outstanding),
+                          cell: (row) => eur(row.outstanding),
+                          className: 'text-right tabular-nums',
+                          headClassName: 'text-right',
+                        },
+                        {
+                          id: 'overdue',
+                          header: 'Di cui scaduto',
+                          value: (row) => Number(row.overdue),
+                          cell: (row) => eur(row.overdue),
+                          className: 'text-right tabular-nums',
+                          headClassName: 'text-right',
+                        },
+                      ]}
+                      getRowKey={(row) => row.name}
+                      emptyMessage="Nessun credito aperto."
+                      initialSort={{ id: 'outstanding', direction: 'desc' }}
+                    />
+                  </section>
+                ) : null}
                 {group.documents.length ? (
                   <DataTable
                     preferencesKey={`financial-documents:${group.id}`}
@@ -385,6 +544,26 @@ export function FinancialDocuments({
                     emptyMessage="Nessun documento in questa sezione per l’anno selezionato."
                     searchPlaceholder="Cerca documenti…"
                     initialSort={{ id: 'date', direction: 'desc' }}
+                    summary={(documents) =>
+                      totalOf(
+                        documents.map((document) => {
+                          const summary = financialPaymentSummary(
+                            document,
+                            today,
+                          );
+                          return group.id === 'outstanding'
+                            ? summary.outstanding
+                            : group.id === 'overdue'
+                              ? summary.overdue
+                              : document.amountGross;
+                        }),
+                      ) +
+                      (group.id === 'outstanding'
+                        ? ' residuo'
+                        : group.id === 'overdue'
+                          ? ' scaduto'
+                          : '')
+                    }
                     onRowClick={(document) =>
                       setSelected({ kind: 'registered', document })
                     }
@@ -394,7 +573,8 @@ export function FinancialDocuments({
                   />
                 ) : (
                   <p className="py-6 text-sm text-muted-foreground">
-                    Nessun documento in questa sezione per l’anno selezionato.
+                    Nessun documento in questa sezione per il periodo
+                    selezionato.
                   </p>
                 )}
               </TabsContent>

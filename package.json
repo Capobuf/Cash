@@ -1,6 +1,6 @@
 {
   "name": "cash-desktop",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "description": "Assistente desktop locale per la preventivazione professionale",
   "author": "Cash",
@@ -22,6 +22,7 @@
     "package:win": "npm run build && electron-builder --win nsis portable --x64 --publish never",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,html}\" \"tests/**/*.{ts,tsx}\" \"scripts/*.mjs\" \"*.config.{js,ts}\" \"*.json\" \".prettierrc.json\" \".github/workflows/*.{yml,yaml}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,html}\" \"tests/**/*.{ts,tsx}\" \"scripts/*.mjs\" \"*.config.{js,ts}\" \"*.json\" \".prettierrc.json\" \".github/workflows/*.{yml,yaml}\"",
+    "test:compatibility": "vitest run --dir tests tests/integration/database-regressions.test.ts tests/integration/database-lifecycle.test.ts",
     "test:sqlite:electron": "node scripts/sqlite-smoke.mjs",
     "test:sqlite:portable": "node scripts/sqlite-smoke.mjs --packaged",
     "test:sqlite:installed": "node scripts/sqlite-smoke.mjs --installed"
@@ -45,6 +46,7 @@
     "decimal.js": "10.6.0",
     "electron": "^44.5.1",
     "electron-builder": "26.15.3",
+    "electron-window-state": "5.0.3",
     "esbuild": "0.28.2",
     "eslint": "10.11.0",
     "exceljs": "4.4.0",

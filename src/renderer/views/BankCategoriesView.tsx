@@ -27,6 +27,7 @@ import {
   AlertDialogAction,
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
+import { IconAction } from '@/components/IconAction';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -120,42 +121,29 @@ export function BankCategoriesView({
       doc.bankExpenseRules,
     );
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 items-center">
         {!category.parentId && category.systemRole !== 'vat_taxes' ? (
-          <Button
-            variant="outline"
-            size="sm"
+          <IconAction
+            label={`Nuova sottocategoria in ${category.name}`}
+            icon={Plus}
             disabled={readOnly}
             onClick={() => openEditor({ parentId: category.id, name: '' })}
-          >
-            <Plus />
-            Nuova sottocategoria
-          </Button>
+          />
         ) : null}
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Modifica ${category.name}`}
+        <IconAction
+          label={`Modifica ${category.name}`}
+          icon={Pencil}
           disabled={readOnly}
           onClick={() => openEditor(category)}
-        >
-          <Pencil />
-          Modifica
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Elimina ${category.name}`}
-          disabled={readOnly || Boolean(blocker)}
-          title={blocker}
+        />
+        <IconAction
+          label={`Elimina ${category.name}`}
+          icon={Trash2}
+          destructive
+          disabled={readOnly}
+          disabledReason={blocker}
           onClick={() => setDeleting(category)}
-        >
-          <Trash2 />
-          Elimina
-        </Button>
-        {blocker ? (
-          <span className="text-xs text-muted-foreground">{blocker}</span>
-        ) : null}
+        />
       </div>
     );
   };
@@ -200,43 +188,56 @@ export function BankCategoriesView({
           </CardContent>
         </Card>
       ) : null}
-      {tree.map((category) => (
-        <Card key={category.id}>
-          <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-            <CardTitle>
-              {category.name}{' '}
-              {category.systemRole ? (
-                <Badge variant="secondary">Sistema · Imposte P.IVA</Badge>
-              ) : null}
-              {category.excludedFromCalculations ? (
-                <Badge variant="secondary">Esclusa dai conteggi</Badge>
-              ) : null}
-            </CardTitle>
-            {actions(category)}
-          </CardHeader>
-          {category.children.length ? (
-            <CardContent className="space-y-2">
-              {category.children.map((child) => (
-                <div
-                  key={child.id}
-                  className="ml-4 flex flex-wrap items-center justify-between gap-3 border-l-2 py-2 pl-4"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span>{child.name}</span>
-                    <Badge variant="outline">Sottocategoria</Badge>
-                    {child.excludedFromCalculations ? (
-                      <Badge variant="secondary">Esclusa dai conteggi</Badge>
-                    ) : category.excludedFromCalculations ? (
-                      <Badge variant="outline">Esclusa dal padre</Badge>
-                    ) : null}
-                  </div>
-                  {actions(child)}
+      <div className="gap-4 lg:columns-2 2xl:columns-3">
+        {tree.map((category) => (
+          <Card key={category.id} className="mb-4 gap-2 break-inside-avoid">
+            <CardHeader className="flex items-start justify-between gap-2">
+              <div className="min-w-0 space-y-1.5">
+                <CardTitle className="leading-8">{category.name}</CardTitle>
+                <div className="flex flex-wrap gap-1.5">
+                  <Badge variant="outline">
+                    {category.children.length}{' '}
+                    {category.children.length === 1
+                      ? 'sottocategoria'
+                      : 'sottocategorie'}
+                  </Badge>
+                  {category.systemRole ? (
+                    <Badge variant="secondary">Sistema · Imposte P.IVA</Badge>
+                  ) : null}
+                  {category.excludedFromCalculations ? (
+                    <Badge variant="secondary">Esclusa dai conteggi</Badge>
+                  ) : null}
                 </div>
-              ))}
-            </CardContent>
-          ) : null}
-        </Card>
-      ))}
+              </div>
+              {actions(category)}
+            </CardHeader>
+            {category.children.length ? (
+              <CardContent>
+                <ul className="divide-y rounded-lg border">
+                  {category.children.map((child) => (
+                    <li
+                      key={child.id}
+                      className="flex items-center justify-between gap-2 py-1 pr-1 pl-3"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                        <span className="truncate">{child.name}</span>
+                        {child.excludedFromCalculations ? (
+                          <Badge variant="secondary">
+                            Esclusa dai conteggi
+                          </Badge>
+                        ) : category.excludedFromCalculations ? (
+                          <Badge variant="outline">Esclusa dal padre</Badge>
+                        ) : null}
+                      </div>
+                      {actions(child)}
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            ) : null}
+          </Card>
+        ))}
+      </div>
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Regole automatiche</CardTitle>

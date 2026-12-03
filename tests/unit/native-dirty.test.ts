@@ -20,7 +20,6 @@ const native = vi.hoisted(() => ({
   importJsonArchive: vi.fn(),
   showMessageBox: vi.fn(),
   saveArchive: vi.fn(),
-  restoreBackup: vi.fn(),
   inspectArchive: vi.fn(),
   readPreferences: vi.fn(),
   rememberArchive: vi.fn(),
@@ -54,6 +53,7 @@ vi.mock('../../src/native/backups', () => ({
     finish = native.backupFinish;
     stageRestore = native.backupStage;
     releaseRestore = native.backupRelease;
+    knownRevision = () => 0;
   },
 }));
 vi.mock('electron', () => ({
@@ -62,6 +62,7 @@ vi.mock('electron', () => ({
     requestSingleInstanceLock: () => true,
     setAppUserModelId: vi.fn(),
     getPath: () => 'C:/Cash',
+    getVersion: () => '0.0.0-test',
     whenReady: () => Promise.resolve(),
     on: vi.fn(),
     quit: vi.fn(),
@@ -97,6 +98,17 @@ vi.mock('electron', () => ({
     }
   },
 }));
+// The real module requires electron itself, outside the mock above.
+vi.mock('electron-window-state', () => ({
+  default: () => ({
+    x: 0,
+    y: 0,
+    width: 1360,
+    height: 900,
+    isMaximized: false,
+    manage: vi.fn(),
+  }),
+}));
 vi.mock('../../src/native/persistence', () => ({
   archiveStorage: {
     open: native.openArchive,
@@ -105,9 +117,9 @@ vi.mock('../../src/native/persistence', () => ({
     inspect: native.inspectArchive,
     importJson: native.importJsonArchive,
     close: vi.fn(),
-    restore: native.restoreBackup,
     recovery: vi.fn(),
   },
+  archiveWarnings: vi.fn(() => []),
   closeAllArchives: vi.fn(),
   waitForArchiveSaves: vi.fn(async () => {}),
   restoreArchiveCopy: native.restoreArchiveCopy,
@@ -124,7 +136,7 @@ vi.mock('../../src/native/updates', () => ({
   installCashUpdate: vi.fn(),
 }));
 vi.mock('../../src/native/bank-expense-import', () => ({
-  readBankExpenseFile: vi.fn(),
+  readBankStatement: vi.fn(),
 }));
 vi.mock('../../src/native/preferences', () => ({
   readPreferences: native.readPreferences,
@@ -158,6 +170,11 @@ beforeEach(() => {
     ok({ lastArchivePath: 'Cash.sqlite' }),
   );
   native.rememberArchive.mockResolvedValue(ok(undefined));
+  // The coordinator inspects before opening to tell a migration apart.
+  native.inspectArchive.mockResolvedValue({
+    ok: false,
+    error: { code: 'FILE_NOT_FOUND', message: 'Archivio assente.' },
+  });
   native.setFicClientId.mockResolvedValue(ok(undefined));
   native.showSaveDialog.mockResolvedValue({
     canceled: false,
@@ -325,7 +342,11 @@ it.each(['cancel', 'invalid', 'success'] as const)(
       token: { documentId: document.documentId, revision: 1 },
       readOnly: false,
     };
-    const restored = { ...original, path: join('C:/Cash', 'Cash.sqlite') };
+    // The restore writes into the open archive: it is never moved elsewhere.
+    const restored = {
+      ...original,
+      token: { ...original.token, revision: 2 },
+    };
     native.openArchive.mockResolvedValue(ok(original));
     native.showOpenDialog.mockResolvedValue({
       canceled: false,
@@ -352,7 +373,6 @@ it.each(['cancel', 'invalid', 'success'] as const)(
     native.rememberArchive.mockClear();
     const result = await native.handlers.get(IPC.backupRestore)!({});
     expect(result.ok).toBe(outcome === 'success');
-    expect(native.restoreBackup).not.toHaveBeenCalled();
     expect(native.showSaveDialog).not.toHaveBeenCalled();
     if (outcome === 'success') {
       expect(native.showMessageBox).toHaveBeenCalledWith(
@@ -361,10 +381,12 @@ it.each(['cancel', 'invalid', 'success'] as const)(
           detail: expect.stringContaining(restored.path),
         }),
       );
+      // Above every revision already used for this archive.
       expect(native.restoreArchiveCopy).toHaveBeenCalledWith(
         'private-staging.sqlite',
-        restored.path,
+        original.path,
         true,
+        original.token.revision,
       );
       expect(native.rememberArchive).toHaveBeenCalledWith(restored.path);
     } else {
@@ -484,6 +506,56 @@ it('uses the last backup archive folder when restoring without an open archive',
   );
 });
 
+it('restores into the last archive when it does not open, never into another file', async () => {
+  const document = createEmptyDocument();
+  const last = join('D:/', 'Lavoro', 'Cash.sqlite');
+  native.readPreferences.mockResolvedValue(ok({ lastArchivePath: last }));
+  native.openArchive.mockResolvedValue({
+    ok: false,
+    error: { code: 'DB_CORRUPT', message: 'Archivio danneggiato.' },
+  });
+  native.showOpenDialog.mockResolvedValue({
+    canceled: false,
+    filePaths: ['selected.sqlite'],
+  });
+  native.showMessageBox.mockResolvedValue({ response: 1 });
+  native.backupStage.mockResolvedValue(
+    ok({
+      path: 'private-staging.sqlite',
+      inspection: { header: document, storageVersion: 7, size: 4096 },
+    }),
+  );
+  const restored: ArchiveSession = {
+    path: last,
+    document,
+    readOnly: false,
+    token: { documentId: document.documentId, revision: 2 },
+  };
+  native.restoreArchiveCopy.mockResolvedValue(ok(restored));
+  await import('../../src/native/main');
+  expect((await native.handlers.get(IPC.archiveOpenLast)!()).ok).toBe(false);
+  expect(await native.handlers.get(IPC.databaseState)!()).toMatchObject({
+    value: { phase: 'blocking-error', error: { code: 'DB_CORRUPT' } },
+  });
+  expect(await native.handlers.get(IPC.backupRestore)!({})).toEqual(
+    ok(restored),
+  );
+  expect(native.showMessageBox).toHaveBeenCalledWith(
+    expect.objectContaining({
+      detail: expect.stringContaining('quarantena'),
+    }),
+  );
+  expect(native.restoreArchiveCopy).toHaveBeenCalledWith(
+    'private-staging.sqlite',
+    last,
+    true,
+    0,
+  );
+  expect(await native.handlers.get(IPC.databaseState)!()).toMatchObject({
+    value: { phase: 'ready', error: null },
+  });
+});
+
 it('reports unreadable backup preferences before opening the restore picker', async () => {
   const failure = {
     ok: false,
@@ -547,71 +619,59 @@ it('keeps the restored default archive session usable if saving preferences fail
   ).toEqual(ok(restored));
 });
 
-it.each(['save', 'restore'] as const)(
-  'keeps the replacement archive current when an earlier %s finishes',
-  async (operation) => {
-    const document = createEmptyDocument();
-    const session: ArchiveSession = {
-      path: 'A.sqlite',
+it('keeps the replacement archive current when an earlier save finishes', async () => {
+  const document = createEmptyDocument();
+  const session: ArchiveSession = {
+    path: 'A.sqlite',
+    document,
+    readOnly: false,
+    token: { documentId: document.documentId, revision: 1 },
+  };
+  const replacement = { ...session, path: 'B.sqlite' };
+  native.openArchive
+    .mockResolvedValueOnce(ok(session))
+    .mockResolvedValueOnce(ok(replacement));
+  let finish!: (value: ReturnType<typeof ok<ArchiveSession>>) => void;
+  native.saveArchive.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  native.inspectArchive.mockResolvedValue(ok({}));
+  await import('../../src/native/main');
+  await native.handlers.get(IPC.archiveOpenLast)!();
+  native.showMessageBox.mockResolvedValue({ response: 1 });
+  const saving = native.handlers.get(IPC.archiveSave)!(
+    {},
+    session.path,
+    document,
+    session.token,
+  );
+  await Promise.resolve();
+  await native.handlers.get(IPC.archiveOpenLast)!();
+  finish(ok({ ...session, token: { ...session.token, revision: 2 } }));
+  expect((await saving).ok).toBe(true);
+  expect(
+    (await native.handlers.get(IPC.archiveInspect)!({}, replacement.path)).ok,
+  ).toBe(true);
+  expect(
+    (await native.handlers.get(IPC.archiveInspect)!({}, session.path)).ok,
+  ).toBe(false);
+  const saved = {
+    ...replacement,
+    token: { ...replacement.token, revision: 2 },
+  };
+  native.saveArchive.mockResolvedValueOnce(ok(saved));
+  expect(
+    await native.handlers.get(IPC.archiveSave)!(
+      {},
+      replacement.path,
       document,
-      readOnly: false,
-      token: { documentId: document.documentId, revision: 1 },
-    };
-    const replacement = { ...session, path: 'B.sqlite' };
-    native.openArchive
-      .mockResolvedValueOnce(ok(session))
-      .mockResolvedValueOnce(ok(replacement));
-    let finish!: (value: ReturnType<typeof ok<ArchiveSession>>) => void;
-    const action =
-      operation === 'save' ? native.saveArchive : native.restoreBackup;
-    action.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    native.inspectArchive.mockResolvedValue(ok({}));
-    await import('../../src/native/main');
-    await native.handlers.get(IPC.archiveOpenLast)!();
-    native.showMessageBox.mockResolvedValue({ response: 1 });
-    const saving =
-      operation === 'save'
-        ? native.handlers.get(IPC.archiveSave)!(
-            {},
-            session.path,
-            document,
-            session.token,
-          )
-        : native.handlers.get(IPC.archiveRestore)!(
-            {},
-            session.path,
-            session.token,
-          );
-    await Promise.resolve();
-    await native.handlers.get(IPC.archiveOpenLast)!();
-    finish(ok({ ...session, token: { ...session.token, revision: 2 } }));
-    expect((await saving).ok).toBe(true);
-    expect(
-      (await native.handlers.get(IPC.archiveInspect)!({}, replacement.path)).ok,
-    ).toBe(true);
-    expect(
-      (await native.handlers.get(IPC.archiveInspect)!({}, session.path)).ok,
-    ).toBe(false);
-    const saved = {
-      ...replacement,
-      token: { ...replacement.token, revision: 2 },
-    };
-    native.saveArchive.mockResolvedValueOnce(ok(saved));
-    expect(
-      await native.handlers.get(IPC.archiveSave)!(
-        {},
-        replacement.path,
-        document,
-        replacement.token,
-      ),
-    ).toEqual(ok(saved));
-  },
-);
+      replacement.token,
+    ),
+  ).toEqual(ok(saved));
+});
 
 it.each([false, true])(
   'mantiene la chiusura protetta fino alla conferma renderer (seconda mutazione: %s)',
@@ -915,17 +975,37 @@ async function prepareFicExport() {
   return { input, document };
 }
 
+const remoteClient = (url: string) =>
+  url.includes('/entities/clients/3?')
+    ? new Response(
+        JSON.stringify({
+          data: {
+            id: 3,
+            name: 'Cliente Srl',
+            vat_number: '01234567890',
+            address_city: 'Roma',
+            notes: 'nota interna',
+          },
+        }),
+      )
+    : undefined;
+
 it('esporta con una sola verifica prodotto e una POST, con IVA corrente', async () => {
   const { input } = await prepareFicExport();
-  const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
     if (init?.method === 'POST') {
+      // FIC does not fill the entity from its id: the current details are sent.
       expect(JSON.parse(String(init.body)).data.entity).toEqual({
         id: 3,
-        name: 'Cliente',
+        name: 'Cliente Srl',
+        vat_number: '01234567890',
+        address_city: 'Roma',
       });
       expect(JSON.parse(String(init.body)).data.items_list[0].vat.id).toBe(8);
       return new Response(JSON.stringify({ data: { id: 90 } }));
     }
+    const client = remoteClient(String(url));
+    if (client) return client;
     return new Response(
       JSON.stringify({
         data: { id: 2, name: 'Consulenza', default_vat: { id: 8 } },
@@ -937,7 +1017,28 @@ it('esporta con una sola verifica prodotto e una POST, con IVA corrente', async 
     ok: true,
     value: { outcome: 'success', remoteDocumentId: '90' },
   });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('non crea il documento se l’anagrafica cliente non è leggibile', async () => {
+  const { input } = await prepareFicExport();
+  const fetcher = vi.fn<typeof fetch>(async (url) =>
+    String(url).includes('/entities/clients/')
+      ? new Response('', { status: 404 })
+      : new Response(
+          JSON.stringify({
+            data: { id: 2, name: 'Consulenza', default_vat: { id: 8 } },
+          }),
+        ),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  expect(await native.handlers.get(IPC.ficExport)!({}, input)).toMatchObject({
+    ok: true,
+    value: { outcome: 'rejected', requestSent: false },
+  });
+  expect(
+    fetcher.mock.calls.filter(([, init]) => init?.method === 'POST'),
+  ).toHaveLength(0);
 });
 
 it('verifica ciascun prodotto distinto e invia le righe con nome e IVA correnti', async () => {
@@ -979,6 +1080,8 @@ it('verifica ciascun prodotto distinto e invia le righe con nome e IVA correnti'
       ]);
       return new Response(JSON.stringify({ data: { id: 91 } }));
     }
+    const client = remoteClient(String(url));
+    if (client) return client;
     const second = String(url).includes('/products/11?');
     return new Response(
       JSON.stringify({
@@ -995,7 +1098,7 @@ it('verifica ciascun prodotto distinto e invia le righe con nome e IVA correnti'
     ok: true,
     value: { outcome: 'success' },
   });
-  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher).toHaveBeenCalledTimes(4);
 });
 
 it('non invia nessuna riga se un prodotto del gruppo non è più disponibile', async () => {

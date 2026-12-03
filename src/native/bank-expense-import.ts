@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import Decimal from 'decimal.js';
-import { extname } from 'node:path';
+import { basename, extname } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { normalizeBankDescription } from '../domain/bank-expenses';
@@ -8,19 +8,34 @@ import { bankExpenseRowSchema } from '../domain/schema';
 import {
   err,
   ok,
-  type BankExpenseImport,
-  type BankExpensePreview,
-  type BankImportConfig,
-  type BankRowOutcome,
+  type BankName,
+  type BankStatement,
+  type BankStatementRow,
+  type DateRange,
   type Result,
 } from '../domain/model';
 
-interface Sheet {
-  sheet: ExcelJS.Worksheet;
-  date1904: boolean;
-  /** CSV rows must have as many fields as the header. */
-  csv: boolean;
-}
+const finecoHeaders = [
+  'Data_Operazione',
+  'Data_Valuta',
+  'Entrate',
+  'Uscite',
+  'Descrizione',
+  'Descrizione_Completa',
+  'Stato',
+] as const;
+const revolutHeaders = [
+  'Tipo',
+  'Prodotto',
+  'Data di inizio',
+  'Data di completamento',
+  'Descrizione',
+  'Importo',
+  'Costo',
+  'Valuta',
+  'State',
+  'Saldo',
+] as const;
 
 const blank = (value: unknown) =>
   value === null ||
@@ -38,146 +53,148 @@ function cellValue(value: ExcelJS.CellValue): unknown {
   return value;
 }
 
-const hhmm = (hours: number, minutes: number) =>
-  `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+/** A real calendar day as YYYY-MM-DD, or an error. */
+function isoDate(year: number, month: number, day: number): string {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  )
+    throw new Error('Data inesistente.');
+  return date.toISOString().slice(0, 10);
+}
+const italianDate = (text: string) => {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim());
+  if (!match) throw new Error('Data non valida.');
+  return isoDate(Number(match[3]), Number(match[2]), Number(match[1]));
+};
 
-function expenseMoment(
-  value: unknown,
-  date1904: boolean,
-): { date: string; time?: string } {
-  if (value instanceof Date) {
-    if (!Number.isFinite(value.getTime())) throw new Error('Data non valida.');
-    const hours = value.getUTCHours();
-    const minutes = value.getUTCMinutes();
-    // Midnight is how date-only cells arrive: no time to show.
-    return {
-      date: value.toISOString().slice(0, 10),
-      ...(hours || minutes || value.getUTCSeconds()
-        ? { time: hhmm(hours, minutes) }
-        : {}),
-    };
+// Fineco dates are day-only Excel cells; any time part is not structured data.
+function excelDay(value: unknown, date1904: boolean, column: string): string {
+  try {
+    if (value instanceof Date) {
+      if (!Number.isFinite(value.getTime())) throw new Error();
+      return value.toISOString().slice(0, 10);
+    }
+    if (typeof value === 'number') {
+      const days = Math.floor(value);
+      // Excel's 1900 calendar has a fictitious 29/02/1900 (serial 60).
+      if (!Number.isFinite(value) || days < 1 || (!date1904 && days === 60))
+        throw new Error();
+      const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31);
+      const offset = !date1904 && days > 60 ? days - 1 : days;
+      return new Date(epoch + offset * 86400000).toISOString().slice(0, 10);
+    }
+    if (typeof value === 'string') return italianDate(value);
+  } catch {
+    // Reported below with the column name.
   }
-  if (typeof value === 'number') {
-    if (
-      !Number.isFinite(value) ||
-      value < 0 ||
-      (!date1904 && Math.floor(value) === 60)
-    )
-      throw new Error('Data non valida.');
-    // Excel's 1900 calendar contains a fictitious leap day; 1904 workbooks use another epoch.
-    const days = Math.floor(value);
-    const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31);
-    const seconds = Math.round((value - days) * 86400);
-    return expenseMoment(
-      new Date(
-        epoch +
-          (days - (!date1904 && days > 60 ? 1 : 0)) * 86400000 +
-          seconds * 1000,
-      ),
-      date1904,
-    );
-  }
-  if (typeof value !== 'string')
-    throw new Error('Data del movimento assente o non valida.');
-  const text = value.trim();
-  const italian = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
-  if (italian)
-    return {
-      date: `${italian[3]}-${italian[2]!.padStart(2, '0')}-${italian[1]!.padStart(2, '0')}`,
-    };
-  // Keep the bank's calendar date without applying the computer's timezone.
-  const withTime = /^(\d{4}-\d{2}-\d{2}) (\d{1,2}):([0-5]\d):([0-5]\d)$/.exec(
-    text,
-  );
-  if (withTime && Number(withTime[2]) > 23)
-    throw new Error('Data del movimento assente o non valida.');
-  return withTime
-    ? {
-        date: withTime[1]!,
-        time: hhmm(Number(withTime[2]), Number(withTime[3])),
-      }
-    : { date: text };
+  throw new Error(`${column}: data non valida.`);
 }
 
-// A dedicated time column: text H:MM[:SS], or an Excel time cell.
-function timeOf(value: unknown): string | undefined {
-  if (blank(value)) return undefined;
-  if (value instanceof Date && Number.isFinite(value.getTime()))
-    return hhmm(value.getUTCHours(), value.getUTCMinutes());
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-    const seconds = Math.round((value - Math.floor(value)) * 86400) % 86400;
-    return hhmm(Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60));
-  }
-  const match =
-    typeof value === 'string' &&
-    /^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/.exec(value.trim());
-  if (!match || Number(match[1]) > 23) throw new Error('Ora non valida.');
-  return hhmm(Number(match[1]), Number(match[2]));
-}
-
-function amountOf(
-  value: unknown,
-  decimal: BankImportConfig['decimal'],
-  column: string,
-): Decimal {
-  let text: string;
+function finecoAmount(value: unknown, column: string): Decimal {
+  let text: string | undefined;
   if (typeof value === 'number' && Number.isFinite(value)) text = String(value);
-  else if (typeof value === 'string') {
-    text = value.trim();
-    // Italian decimals and grouping, or a plain dot decimal, without ambiguous coercion.
-    if (
-      decimal === ',' &&
-      /^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(text)
-    )
-      text = text.replace(/\./g, '').replace(',', '.');
-    else if (
-      !(
-        decimal === ',' ? /^[+-]?\d+\.\d{1,2}$/ : /^[+-]?\d+(?:\.\d{1,2})?$/
-      ).test(text)
-    )
-      throw new Error(`${column}: importo non valido (massimo due decimali).`);
-  } else throw new Error(`${column}: importo non valido.`);
-  const amount = new Decimal(text);
-  if (!amount.isFinite()) throw new Error(`${column}: importo non valido.`);
+  else if (
+    typeof value === 'string' &&
+    /^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value.trim())
+  )
+    text = value.trim().replace(/\./g, '').replace(',', '.');
+  const amount = text === undefined ? undefined : new Decimal(text);
+  if (!amount?.isFinite() || amount.decimalPlaces() > 2)
+    throw new Error(`${column}: importo non valido (massimo due decimali).`);
   return amount;
 }
 
-// Only booked movements are imported: pending ones change date or description
-// when the bank books them, so they would be imported twice.
-function keepBooked(
-  result: BankExpenseImport,
-  row: BankExpenseImport['rows'][number],
-  state: unknown,
-  booked: string[] | undefined,
-): boolean {
-  if (!booked || (typeof state === 'string' && booked.includes(state.trim()))) {
-    result.rows.push(row);
-    return true;
-  }
-  result.skippedPending++;
-  if (!result.pendingFrom || row.date < result.pendingFrom)
-    result.pendingFrom = row.date;
-  return false;
+function revolutAmount(value: unknown, column: string): Decimal {
+  if (typeof value !== 'string' || !/^[+-]?\d+(?:\.\d{1,2})?$/.test(value))
+    throw new Error(`${column}: importo non valido (massimo due decimali).`);
+  return new Decimal(value);
 }
 
-function parseSheet(
-  { sheet, date1904, csv }: Sheet,
-  config: BankImportConfig,
-  outcomes?: BankRowOutcome[],
-): Result<BankExpenseImport> {
+function statementRow(fields: {
+  date: string;
+  time?: string;
+  description: unknown;
+  amount: Decimal;
+}): BankStatementRow {
+  if (typeof fields.description !== 'string' || blank(fields.description))
+    throw new Error('Descrizione assente.');
+  const row = {
+    date: fields.date,
+    description: normalizeBankDescription(fields.description),
+    amount: fields.amount.toFixed(2),
+    ...(fields.time ? { time: fields.time } : {}),
+  };
+  const parsed = bankExpenseRowSchema.safeParse(row);
+  if (!parsed.success)
+    throw new Error(
+      parsed.error.issues
+        .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+        .join('; '),
+    );
+  return parsed.data;
+}
+
+const invalid = (message: string, details?: string[]) =>
+  err({
+    code: 'SOURCE_INVALID',
+    message,
+    action:
+      'Controlla di aver scelto l’esportazione originale della banca. Nessun movimento è stato importato.',
+    ...(details ? { details } : {}),
+  });
+const rowError = (index: number, cause: unknown) =>
+  invalid(`Importazione annullata: riga ${index} non valida.`, [
+    cause instanceof Error ? cause.message : String(cause),
+  ]);
+
+const count = (skipped: Record<string, number>, state: string) => {
+  const key = state || '(stato vuoto)';
+  skipped[key] = (skipped[key] ?? 0) + 1;
+};
+
+export function parseFinecoWorkbook(
+  workbook: ExcelJS.Workbook,
+  fileName: string,
+): Result<BankStatement> {
+  const sheet = workbook.getWorksheet('Movimenti');
+  if (!sheet) return invalid('Foglio Movimenti non trovato nel file Fineco.');
+  const date1904 = Boolean(workbook.properties.date1904);
   let header: ExcelJS.Row | undefined;
+  let period: DateRange | undefined;
   sheet.eachRow((row) => {
     if (header) return;
-    const labels = new Set<string>();
-    row.eachCell((cell) => void labels.add(cell.text.trim()));
-    if (config.headers.every((label) => labels.has(label))) header = row;
+    const labels: string[] = [];
+    row.eachCell((cell) => void labels.push(cell.text.trim()));
+    if (finecoHeaders.every((label) => labels.includes(label))) {
+      header = row;
+      return;
+    }
+    const declared = labels
+      .map((text) =>
+        /^Periodo Dal: (\d{2}\/\d{2}\/\d{4}) Al: (\d{2}\/\d{2}\/\d{4})$/.exec(
+          text,
+        ),
+      )
+      .find(Boolean);
+    if (declared)
+      try {
+        const range = {
+          from: italianDate(declared[1]!),
+          to: italianDate(declared[2]!),
+        };
+        // An inconsistent period is left for the user to state.
+        period = range.from <= range.to ? range : undefined;
+      } catch {
+        period = undefined;
+      }
   });
   if (!header)
-    return err({
-      code: 'SOURCE_INVALID',
-      message: 'Intestazione bancaria non trovata nel primo foglio.',
-      details: [`Colonne richieste: ${config.headers.join(', ')}.`],
-    });
+    return invalid('Intestazione Fineco non trovata nel foglio Movimenti.', [
+      `Colonne richieste: ${finecoHeaders.join(', ')}.`,
+    ]);
   const columns = new Map<string, number>();
   const repeated = new Set<string>();
   header.eachCell((cell, column) => {
@@ -185,242 +202,195 @@ function parseSheet(
     if (columns.has(label)) repeated.add(label);
     else columns.set(label, column);
   });
-  const ambiguous = config.headers.filter((label) => repeated.has(label));
+  const ambiguous = finecoHeaders.filter((label) => repeated.has(label));
   if (ambiguous.length)
-    return err({
-      code: 'SOURCE_INVALID',
-      message: 'Intestazione bancaria con colonne ripetute.',
-      details: [`Colonne ripetute: ${ambiguous.join(', ')}.`],
-    });
-  const result: BankExpenseImport = {
+    return invalid('Intestazione Fineco con colonne ripetute.', [
+      `Colonne ripetute: ${ambiguous.join(', ')}.`,
+    ]);
+  const statement: BankStatement = {
+    bank: 'Fineco',
+    fileName,
     rows: [],
-    ignoredIncome: 0,
-    skippedPending: 0,
+    ...(period ? { period } : {}),
+    skipped: {},
   };
   for (let index = header.number + 1; index <= sheet.rowCount; index++) {
     const row = sheet.getRow(index);
-    if (
-      !row.hasValues ||
-      (row.values instanceof Array && row.values.every((value) => blank(value)))
-    )
-      continue;
-    const raw = (column: string) => row.getCell(columns.get(column)!).value;
-    const value = (column: string) => cellValue(raw(column));
-    const pick = (column: string, fallback?: string) => {
-      const first = value(column);
-      return blank(first) && fallback ? value(fallback) : first;
-    };
     try {
-      if (csv && row.cellCount !== header.cellCount)
-        throw new Error('Numero di colonne diverso dall’intestazione.');
-      let debit: Decimal;
-      // Income rows are outside scope; their dates and descriptions are deliberately not parsed.
-      if (config.amount.kind === 'debit') {
-        const { debit: column, credit } = config.amount;
-        const outflow = blank(raw(column))
-          ? undefined
-          : amountOf(value(column), config.decimal, column);
-        if (!outflow?.lt(0)) {
-          if (credit && !blank(raw(credit))) {
-            result.ignoredIncome++;
-            outcomes?.push({ row: index, kind: 'income' });
-          }
-          continue;
-        }
-        debit = outflow.neg();
-      } else {
-        const { amount: column, fee: feeColumn } = config.amount;
-        const amount = amountOf(value(column), config.decimal, column);
-        const fee = feeColumn
-          ? amountOf(value(feeColumn), config.decimal, feeColumn)
-          : new Decimal(0);
-        if (fee.lt(0))
-          throw new Error(
-            `${feeColumn}: la commissione non può essere negativa.`,
-          );
-        debit = fee.minus(amount);
-        if (debit.lte(0)) {
-          if (amount.gt(0)) {
-            result.ignoredIncome++;
-            outcomes?.push({ row: index, kind: 'income' });
-          }
-          continue;
-        }
+      const value = (column: (typeof finecoHeaders)[number]) =>
+        cellValue(row.getCell(columns.get(column)!).value);
+      if (finecoHeaders.every((column) => blank(value(column)))) continue;
+      const state = value('Stato');
+      const status = typeof state === 'string' ? state.trim() : '';
+      // Pending rows have "-" as their operation date: skip before reading it.
+      if (status !== 'Contabilizzato') {
+        count(statement.skipped, status);
+        continue;
       }
-      if (debit.decimalPlaces() > 2)
-        throw new Error('Importo: massimo due decimali.');
-      if (config.currency) {
-        const currency = value(config.currency.column);
-        if (
-          typeof currency !== 'string' ||
-          currency.trim() !== config.currency.value
-        )
-          throw new Error(
-            `Valuta non supportata: sono ammesse solo uscite in ${config.currency.value}.`,
-          );
-      }
-      const description = pick(config.description, config.descriptionFallback);
-      if (typeof description !== 'string')
-        throw new Error('Descrizione assente o non valida.');
-      const moment = expenseMoment(
-        pick(config.date, config.dateFallback),
-        date1904,
-      );
-      const time = config.time ? timeOf(value(config.time)) : moment.time;
-      const parsed = bankExpenseRowSchema.safeParse({
-        date: moment.date,
-        description: normalizeBankDescription(description),
-        amount: debit.toFixed(2),
-        ...(time ? { time } : {}),
-      });
-      if (!parsed.success)
+      const income = value('Entrate');
+      const outflow = value('Uscite');
+      if (blank(income) === blank(outflow))
+        throw new Error('Serve un importo in Entrate oppure in Uscite.');
+      const amount = blank(income)
+        ? finecoAmount(outflow, 'Uscite')
+        : finecoAmount(income, 'Entrate');
+      if (blank(income) ? !amount.lt(0) : !amount.gt(0))
         throw new Error(
-          parsed.error.issues
-            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-            .join('; '),
+          blank(income)
+            ? 'Uscite: l’importo deve essere negativo.'
+            : 'Entrate: l’importo deve essere positivo.',
         );
-      const booked = keepBooked(
-        result,
-        parsed.data,
-        config.status && value(config.status.column),
-        config.status?.booked,
+      const full = value('Descrizione_Completa');
+      statement.rows.push(
+        statementRow({
+          date: excelDay(value('Data_Operazione'), date1904, 'Data_Operazione'),
+          description: blank(full) ? value('Descrizione') : full,
+          amount,
+        }),
       );
-      outcomes?.push({
-        row: index,
-        kind: booked ? 'expense' : 'pending',
-        expense: parsed.data,
-      });
     } catch (cause) {
-      return err({
-        code: 'SOURCE_INVALID',
-        message: `Importazione annullata: uscita non valida alla riga ${index}.`,
-        action:
-          'Correggi il file e ripeti l’importazione. Nessun movimento è stato importato.',
-        details: [cause instanceof Error ? cause.message : String(cause)],
-      });
+      return rowError(index, cause);
     }
   }
-  return ok(result);
+  return ok(statement);
 }
 
-function workbookSheet(workbook: ExcelJS.Workbook): Result<Sheet> {
-  const sheet = workbook.worksheets[0];
-  return sheet
-    ? ok({ sheet, date1904: Boolean(workbook.properties.date1904), csv: false })
-    : err({
-        code: 'SOURCE_INVALID',
-        message: 'Il file XLSX non contiene fogli.',
-      });
+function revolutMoment(value: unknown): { date: string; time: string } {
+  const match =
+    typeof value === 'string' &&
+    /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(value);
+  if (
+    !match ||
+    Number(match[4]) > 23 ||
+    Number(match[5]) > 59 ||
+    Number(match[6]) > 59
+  )
+    throw new Error('Data di completamento non valida.');
+  return {
+    date: isoDate(Number(match[1]), Number(match[2]), Number(match[3])),
+    // Seconds are truncated, never rounded; no timezone conversion.
+    time: `${match[4]}:${match[5]}`,
+  };
 }
 
-async function csvSheet(text: string): Promise<Result<Sheet>> {
+/** The period in Revolut's file name: a proposal the user confirms. */
+export function revolutPeriodFromName(fileName: string): DateRange | undefined {
+  const match =
+    /^account-statement_(\d{4})-(\d{2})-(\d{2})_(\d{4})-(\d{2})-(\d{2})_/.exec(
+      fileName,
+    );
+  if (!match) return undefined;
   try {
-    // Reuse ExcelJS's CSV parser for quoted commas, escaped quotes, BOM and multiline fields.
-    // Keep all cells as text: dates and monetary values must not be coerced by ExcelJS.
-    const sheet = await new ExcelJS.Workbook().csv.read(Readable.from([text]), {
-      map: (value) => value,
-    });
-    return ok({ sheet, date1904: false, csv: true });
+    const [from, to] = [match.slice(1, 4), match.slice(4, 7)].map((parts) =>
+      isoDate(Number(parts[0]), Number(parts[1]), Number(parts[2])),
+    ) as [string, string];
+    return from <= to ? { from, to } : undefined;
   } catch {
-    return err({
-      code: 'SOURCE_INVALID',
-      message: 'Impossibile leggere il CSV: struttura o virgolette non valide.',
-    });
+    return undefined;
   }
 }
 
-async function readSheet(path: string): Promise<Result<Sheet>> {
-  const extension = extname(path).toLowerCase();
-  if (extension === '.xlsx') {
+export async function parseRevolutCsv(
+  text: string,
+  fileName: string,
+): Promise<Result<BankStatement>> {
+  let sheet: ExcelJS.Worksheet;
+  try {
+    // ExcelJS's CSV reader handles quoted commas, escaped quotes and CRLF.
+    // Every cell stays text: dates and amounts must not be coerced.
+    sheet = await new ExcelJS.Workbook().csv.read(
+      Readable.from([text.charCodeAt(0) === 0xfeff ? text.slice(1) : text]),
+      { map: (value) => value },
+    );
+  } catch {
+    return invalid(
+      'Impossibile leggere il CSV: struttura o virgolette non valide.',
+    );
+  }
+  // Trailing empty fields are kept as '', so a short row has fewer cells.
+  const fields = (row: ExcelJS.Row) =>
+    Array.from({ length: row.cellCount }, (_, i) => {
+      const value = row.getCell(i + 1).value;
+      return typeof value === 'string' ? value : String(value ?? '');
+    });
+  const header = fields(sheet.getRow(1));
+  if (
+    header.length !== revolutHeaders.length ||
+    revolutHeaders.some((label, i) => header[i]?.trim() !== label)
+  )
+    return invalid('Intestazione Revolut non riconosciuta.', [
+      `Intestazione attesa: ${revolutHeaders.join(',')}.`,
+    ]);
+  const period = revolutPeriodFromName(fileName);
+  const statement: BankStatement = {
+    bank: 'Revolut',
+    fileName,
+    rows: [],
+    ...(period ? { period } : {}),
+    skipped: {},
+  };
+  for (let index = 2; index <= sheet.rowCount; index++) {
+    const cells = fields(sheet.getRow(index));
+    if (cells.every((cell) => blank(cell))) continue;
     try {
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.readFile(path);
-      return workbookSheet(workbook);
-    } catch {
-      return err({
-        code: 'SOURCE_INVALID',
-        message: 'Impossibile leggere il file XLSX.',
-        action:
-          'Verifica che il file sia accessibile e sia un XLSX valido non protetto da password.',
-      });
+      if (cells.length !== revolutHeaders.length)
+        throw new Error('Numero di colonne diverso dall’intestazione.');
+      const value = (column: (typeof revolutHeaders)[number]) =>
+        cells[revolutHeaders.indexOf(column)]!.trim();
+      if (value('State') !== 'COMPLETATO') {
+        count(statement.skipped, value('State'));
+        continue;
+      }
+      if (value('Valuta') !== 'EUR')
+        throw new Error(
+          `Valuta non supportata: ${value('Valuta') || '(vuota)'}. Cash importa solo movimenti in EUR.`,
+        );
+      const fee = revolutAmount(value('Costo'), 'Costo');
+      if (fee.lt(0))
+        throw new Error('Costo: la commissione non può essere negativa.');
+      const amount = revolutAmount(value('Importo'), 'Importo').minus(fee);
+      // A net zero (e.g. a card check) is not an economic movement.
+      if (amount.isZero()) continue;
+      statement.rows.push(
+        statementRow({
+          ...revolutMoment(value('Data di completamento')),
+          description: value('Descrizione'),
+          amount,
+        }),
+      );
+    } catch (cause) {
+      return rowError(index, cause);
     }
   }
-  if (extension !== '.csv')
-    return err({
-      code: 'SOURCE_INVALID',
-      message: 'Seleziona un file XLSX o CSV.',
-    });
+  return ok(statement);
+}
+
+export async function readBankStatement(
+  path: string,
+  bank: BankName,
+): Promise<Result<BankStatement>> {
+  const expected = bank === 'Fineco' ? '.xlsx' : '.csv';
+  if (extname(path).toLowerCase() !== expected)
+    return invalid(
+      `Per ${bank} seleziona il file ${expected.slice(1).toUpperCase()} esportato dalla banca.`,
+    );
+  const fileName = basename(path);
+  if (bank === 'Fineco') {
+    const workbook = new ExcelJS.Workbook();
+    try {
+      await workbook.xlsx.readFile(path);
+    } catch {
+      return invalid('Impossibile leggere il file XLSX.', [
+        'Verifica che il file sia accessibile e non protetto da password.',
+      ]);
+    }
+    return parseFinecoWorkbook(workbook, fileName);
+  }
   let text: string;
   try {
     text = await readFile(path, 'utf8');
   } catch {
-    return err({
-      code: 'SOURCE_INVALID',
-      message: 'Impossibile leggere il file CSV.',
-      action:
-        'Verifica che il file sia accessibile e sia un CSV valido in UTF-8.',
-    });
+    return invalid('Impossibile leggere il file CSV.');
   }
-  return csvSheet(text);
-}
-
-export function parseBankExpenseWorkbook(
-  workbook: ExcelJS.Workbook,
-  config: BankImportConfig,
-): Result<BankExpenseImport> {
-  const sheet = workbookSheet(workbook);
-  return sheet.ok ? parseSheet(sheet.value, config) : sheet;
-}
-
-export async function parseBankExpenseCsv(
-  text: string,
-  config: BankImportConfig,
-): Promise<Result<BankExpenseImport>> {
-  const sheet = await csvSheet(text);
-  return sheet.ok ? parseSheet(sheet.value, config) : sheet;
-}
-
-export async function readBankExpenseFile(
-  path: string,
-  config: BankImportConfig,
-): Promise<Result<BankExpenseImport>> {
-  const sheet = await readSheet(path);
-  return sheet.ok ? parseSheet(sheet.value, config) : sheet;
-}
-
-/** The import of a sample file, plus what happens to each of its rows. */
-export async function previewBankExpenseFile(
-  path: string,
-  config: BankImportConfig,
-): Promise<Result<BankExpensePreview>> {
-  const sheet = await readSheet(path);
-  if (!sheet.ok) return sheet;
-  const outcomes: BankRowOutcome[] = [];
-  const result = parseSheet(sheet.value, config, outcomes);
-  return result.ok ? ok({ ...result.value, outcomes }) : result;
-}
-
-/** A sample file's rows as text, at index row number − 1 (empty rows are []). */
-export async function readBankSampleRows(
-  path: string,
-): Promise<Result<string[][]>> {
-  const sheet = await readSheet(path);
-  if (!sheet.ok) return sheet;
-  const rows: string[][] = [];
-  sheet.value.sheet.eachRow((row, number) => {
-    const cells: string[] = [];
-    row.eachCell((cell, column) => {
-      const value = cell.value;
-      if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
-        cells[column - 1] = cell.text.trim();
-        return;
-      }
-      // cell.text would show the date in the computer's timezone (01:00 for a plain day).
-      const { date, time } = expenseMoment(value, false);
-      const [year, month, day] = date.split('-');
-      cells[column - 1] = `${day}/${month}/${year}${time ? ` ${time}` : ''}`;
-    });
-    rows[number - 1] = Array.from(cells, (cell) => cell ?? '');
-  });
-  return ok(Array.from(rows, (cells) => cells ?? []));
+  return parseRevolutCsv(text, fileName);
 }

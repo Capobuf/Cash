@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -18,7 +18,12 @@ import {
   comprehensiveDocument,
   legacyDocument,
 } from '../fixtures/sqlite-document';
+import { listLocalCopies } from '../../src/native/safety-copies';
 
+const migrationCopies = async (path: string) =>
+  (await listLocalCopies(path))
+    .filter((copy) => copy.reason === 'migration')
+    .map((copy) => copy.path);
 const directories: string[] = [];
 async function directory() {
   const path = await mkdtemp(join(tmpdir(), 'cash-quote-numbering-'));
@@ -95,7 +100,7 @@ describe('numerazione persistente dei preventivi', () => {
     downgrade(path);
     const migrated = unwrap(await openArchive(path));
     expect(migrated.document).toMatchObject({
-      schemaVersion: 12,
+      schemaVersion: 13,
       nextQuoteNumber: 1,
       quotes: [],
     });
@@ -191,12 +196,10 @@ describe('numerazione persistente dei preventivi', () => {
     downgrade(path);
     const migrated = unwrap(await openArchive(path));
     expect(migrated.document).toEqual(document);
-    expect(migrated.storageVersion).toBe(5);
-    const backups = (await readdir(dir)).filter((name) =>
-      name.includes('.schema-v1.'),
-    );
+    expect(migrated.storageVersion).toBe(7);
+    const backups = await migrationCopies(path);
     expect(backups).toHaveLength(1);
-    const backup = new DatabaseSync(join(dir, backups[0]!), { readOnly: true });
+    const backup = new DatabaseSync(backups[0]!, { readOnly: true });
     try {
       expect(backup.prepare('PRAGMA user_version').get()!.user_version).toBe(1);
       expect(
@@ -211,9 +214,7 @@ describe('numerazione persistente dei preventivi', () => {
     }
     closeArchive(path);
     expect(unwrap(await openArchive(path)).document).toEqual(document);
-    expect(
-      (await readdir(dir)).filter((name) => name.includes('.schema-v1.')),
-    ).toEqual(backups);
+    expect(await migrationCopies(path)).toEqual(backups);
   });
 
   it.each(['duplicate-position', 'number-in-payload', 'invalid-item'])(

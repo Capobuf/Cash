@@ -8,16 +8,36 @@ export interface BackupConfig {
   intervalHours: 6 | 12 | 24 | 168;
   retention: 5 | 10 | 20 | 30;
 }
+/** Classification of a copy (docs/architettura-persistenza.md, D4). */
+export type CopyStatus =
+  | 'ready'
+  | 'needs-migration'
+  | 'migratable'
+  | 'newer'
+  | 'unsupported'
+  | 'unavailable'
+  | 'damaged'
+  | 'pending';
+export type CopyKind = 'automatic' | 'manual' | 'safety' | 'legacy';
 export interface BackupEntry {
   id: string;
   path: string;
+  kind: CopyKind;
+  reason?: 'session' | 'migration' | 'restore' | 'quarantine';
   completedAt: string;
-  documentId: string;
-  revision: number;
+  documentId?: string;
+  revision?: number;
+  /** Time of the saved state the copy holds: with the revision, it identifies the content. */
+  updatedAt?: string;
+  storageVersion?: number;
+  schemaVersion?: number;
   size: number;
-  verification: 'valid' | 'invalid';
+  sha256?: string;
+  status: CopyStatus;
   error?: CashError;
 }
+export const isRestorable = (entry: Pick<BackupEntry, 'status'>): boolean =>
+  ['ready', 'needs-migration', 'migratable'].includes(entry.status);
 export interface BackupState {
   config: BackupConfig | null;
   running: boolean;
@@ -26,7 +46,10 @@ export interface BackupState {
   totalBytes?: number;
   operationDocumentId?: string;
   currentRevision?: number;
+  /** Most recent verified copy at the destination (automatic or manual). */
   latest: BackupEntry | null;
+  /** The saved state of the open archive is not in any verified copy yet. */
+  unprotectedChanges: boolean;
   nextAt: string | null;
   entries: BackupEntry[];
   error: CashError | null;

@@ -3,12 +3,12 @@ import { z } from 'zod';
 import { isYearMonth } from './calendar';
 import { calculateProfile } from './calculations';
 import {
+  bankNames,
   CURRENT_SCHEMA_VERSION,
   type CashDocument,
   type CashError,
 } from './model';
 import {
-  bankExpenseIdentity,
   normalizeBankDescription,
   normalizeBankRuleText,
 } from './bank-expenses';
@@ -609,24 +609,30 @@ export const bankExpenseRowSchema = z.object({
       (value) => value === normalizeBankDescription(value),
       'descrizione non normalizzata',
     ),
+  // Signed: − debit, + credit. A net zero is not an economic movement.
   amount: z
     .string()
-    .regex(/^(?:0|[1-9]\d*)\.\d{2}$/)
+    .regex(/^-?(?:0|[1-9]\d*)\.\d{2}$/)
     .refine(
       (value) =>
-        /^(?:0|[1-9]\d*)\.\d{2}$/.test(value) && new Decimal(value).gt(0),
-      'importo non positivo',
+        /^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value) && !new Decimal(value).isZero(),
+      'importo nullo',
     ),
   time: z
     .string()
     .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
     .optional(),
 });
-export const bankExpenseImportSchema = z.object({
+export const dateRangeSchema = z
+  .object({ from: z.string().date(), to: z.string().date() })
+  .strict()
+  .refine((range) => range.from <= range.to, 'periodo non valido');
+export const bankStatementSchema = z.object({
+  bank: z.enum(bankNames),
+  fileName: z.string(),
   rows: z.array(bankExpenseRowSchema),
-  ignoredIncome: z.number().int().nonnegative(),
-  skippedPending: z.number().int().nonnegative(),
-  pendingFrom: z.string().date().optional(),
+  period: dateRangeSchema.optional(),
+  skipped: z.record(z.string(), z.number().int().positive()),
 });
 export const bankExpenseRuleSchema = z.object({
   ...entity,
@@ -664,68 +670,25 @@ const bankExpenseSchema = z.preprocess(
     categoryIds: z.array(uuid),
     excludedFromCalculations: z.boolean().optional(),
     accountId: uuid.optional(),
+    source: bankExpenseRowSchema.strict().optional(),
   }),
 );
-const label = z.string().trim().min(1);
-export const bankImportConfigSchema = z
-  .object({
-    headers: z.array(label).min(1),
-    date: label,
-    dateFallback: label.optional(),
-    time: label.optional(),
-    description: label,
-    descriptionFallback: label.optional(),
-    amount: z.discriminatedUnion('kind', [
-      z.object({
-        kind: z.literal('debit'),
-        debit: label,
-        credit: label.optional(),
-      }),
-      z.object({
-        kind: z.literal('signed'),
-        amount: label,
-        fee: label.optional(),
-      }),
-    ]),
-    decimal: z.enum([',', '.']),
-    status: z
-      .object({ column: label, booked: z.array(label).min(1) })
-      .optional(),
-    currency: z.object({ column: label, value: label }).optional(),
-  })
-  .strict()
-  .superRefine((config, ctx) => {
-    if (new Set(config.headers).size !== config.headers.length)
-      ctx.addIssue({
-        code: 'custom',
-        path: ['headers'],
-        message: 'Intestazioni ripetute',
-      });
-    const used = [
-      config.date,
-      config.dateFallback,
-      config.time,
-      config.description,
-      config.descriptionFallback,
-      ...(config.amount.kind === 'debit'
-        ? [config.amount.debit, config.amount.credit]
-        : [config.amount.amount, config.amount.fee]),
-      config.status?.column,
-      config.currency?.column,
-    ];
-    for (const column of used)
-      if (column !== undefined && !config.headers.includes(column))
-        ctx.addIssue({
-          code: 'custom',
-          path: ['headers'],
-          message: `Colonna ${column} assente dall’intestazione`,
-        });
-  });
 export const bankAccountSchema = z.object({
   ...entity,
   name: z.string().trim().min(1),
-  pendingSince: z.string().date().optional(),
-  importConfig: bankImportConfigSchema.optional(),
+  bank: z.enum(bankNames).optional(),
+  coverage: z
+    .array(dateRangeSchema)
+    .refine(
+      (ranges) =>
+        ranges.every((range, i) => !i || ranges[i - 1]!.to < range.from),
+      'periodi importati non ordinati o sovrapposti',
+    )
+    .optional(),
+  lastImport: z
+    .object({ at: iso, pending: z.number().int().nonnegative() })
+    .strict()
+    .optional(),
 });
 
 export const cashDocumentSchema: z.ZodType<CashDocument> = z
@@ -1051,7 +1014,6 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         });
       accountNames.add(name);
     });
-    const movements = new Set<string>();
     document.bankExpenses.forEach((expense, index) => {
       const path = ['bankExpenses', index];
       if (expense.accountId && !accounts.has(expense.accountId))
@@ -1072,14 +1034,13 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
           path: [...path, 'categoryIds'],
           message: 'Categorie manuali duplicate',
         });
-      const key = bankExpenseIdentity(expense);
-      if (movements.has(key))
+      // Identical movements are legitimate; only an import has a source.
+      if (expense.source && !expense.accountId)
         ctx.addIssue({
           code: 'custom',
-          path,
-          message: 'Movimento bancario duplicato',
+          path: [...path, 'source'],
+          message: 'Movimento importato senza conto',
         });
-      movements.add(key);
     });
     document.bankExpenseRules.forEach((rule, index) => {
       const path = ['bankExpenseRules', index];

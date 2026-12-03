@@ -10,19 +10,20 @@ import {
   type Result,
 } from '../../src/domain/model';
 import {
-  backupPathFor,
+  archiveWarnings,
   createArchive,
   importJsonArchive,
   closeAllArchives,
   closeArchive,
   inspectArchive,
   openArchive,
-  restoreBackup,
+  restoreArchiveCopy,
   saveArchive,
   saveRecoveryCopy,
 } from '../../src/native/persistence';
 import { previewMigration } from '../../src/native/legacy-import';
 import { runSchemaMigrations } from '../../src/native/sqlite-migrations';
+import { listLocalCopies } from '../../src/native/safety-copies';
 import {
   comprehensiveDocument,
   legacyDocument,
@@ -36,6 +37,14 @@ function unwrap<T>(result: Result<T>): T {
       `${result.error.message} ${result.error.details?.join('; ')}`,
     );
   return result.value;
+}
+/** The recovery point taken before the first save of a session. */
+async function sessionCopy(path: string): Promise<string> {
+  const copy = (await listLocalCopies(path)).find(
+    (entry) => entry.reason === 'session',
+  );
+  if (!copy) throw new Error('Session recovery point missing');
+  return copy.path;
 }
 const dirs: string[] = [];
 async function directory() {
@@ -111,7 +120,8 @@ describe('importazione JSON read-only', () => {
       );
       expect(saved.token.revision).toBe(43);
       const existingBytes = await readFile(destination);
-      const sqliteBackup = await readFile(backupPathFor(destination));
+      const recoveryPoint = await sessionCopy(destination);
+      const sqliteBackup = await readFile(recoveryPoint);
       expect(await importJsonArchive(source, destination)).toMatchObject({
         ok: false,
         error: {
@@ -124,7 +134,7 @@ describe('importazione JSON read-only', () => {
       expect(await readFile(source, 'utf8')).toBe(bytes);
       expect(await readFile(oldBackup, 'utf8')).toBe('preexisting backup');
       expect(await readFile(destination)).toEqual(existingBytes);
-      expect(await readFile(backupPathFor(destination))).toEqual(sqliteBackup);
+      expect(await readFile(recoveryPoint)).toEqual(sqliteBackup);
       expect((await readdir(dir)).some((name) => name.endsWith('.tmp'))).toBe(
         false,
       );
@@ -133,6 +143,8 @@ describe('importazione JSON read-only', () => {
         saved.document,
       );
     },
+    // The Windows CI runner is several times slower on SQLite file I/O.
+    10000,
   );
 
   it('verifica il round-trip integrale di optional, decimali, snapshot, varianti, esportazioni e relazioni', async () => {
@@ -166,7 +178,9 @@ describe('importazione JSON read-only', () => {
             'SELECT amount, typeof(amount) AS storage FROM bank_expenses ORDER BY position',
           )
           .all(),
-      ).toMatchObject([{ amount: '12345678901234567890.01', storage: 'text' }]);
+      ).toMatchObject([
+        { amount: '-12345678901234567890.01', storage: 'text' },
+      ]);
       expect(
         db.prepare('SELECT count(*) AS n FROM fic_issued_payments').get()!.n,
       ).toBe(3);
@@ -299,7 +313,7 @@ describe('transazioni, revisioni, backup e recovery', () => {
       changed.settings.fuelTerritory = 'Busy';
       expect(await saveArchive(path, changed, created.token)).toMatchObject({
         ok: false,
-        error: { code: 'IO' },
+        error: { code: 'DB_BUSY' },
       });
     } finally {
       writer.exec('ROLLBACK');
@@ -329,7 +343,7 @@ describe('transazioni, revisioni, backup e recovery', () => {
     expect(injected).toBe(true);
     expect(result).toMatchObject({ ok: false, error: { code: 'IO' } });
     expect(unwrap(await openArchive(path)).document).toEqual(created.document);
-    expect(unwrap(await openArchive(backupPathFor(path))).document).toEqual(
+    expect(unwrap(await openArchive(await sessionCopy(path))).document).toEqual(
       created.document,
     );
   });
@@ -363,9 +377,9 @@ describe('transazioni, revisioni, backup e recovery', () => {
           .all()
           .map((row) => row.tableName),
       ).toEqual(['archive_metadata', 'shared_settings']);
-      expect(unwrap(await openArchive(backupPathFor(path))).document).toEqual(
-        created.document,
-      );
+      expect(
+        unwrap(await openArchive(await sessionCopy(path))).document,
+      ).toEqual(created.document);
     } finally {
       db.close();
     }
@@ -469,72 +483,53 @@ describe('transazioni, revisioni, backup e recovery', () => {
     }
   });
 
-  it('annulla il salvataggio se la destinazione del backup non è scrivibile', async () => {
+  it('salva anche se la copia di sicurezza non è scrivibile e lo segnala', async () => {
     const dir = await directory();
     const path = join(dir, 'Cash.sqlite');
     const created = unwrap(await createArchive(path, createEmptyDocument()));
-    // A directory at the backup destination forces a real filesystem error.
-    const { mkdir } = await import('node:fs/promises');
-    await mkdir(backupPathFor(path));
-    expect(
-      await saveArchive(path, created.document!, created.token),
-    ).toMatchObject({ ok: false, error: { code: 'IO' } });
-    expect(unwrap(await openArchive(path)).document).toEqual(created.document);
+    // A file where the safety folder belongs forces a real filesystem error.
+    await writeFile(join(dir, 'Cash-Sicurezza'), '');
+    const changed = structuredClone(created.document!);
+    changed.settings.fuelTerritory = 'Lazio';
+    const saved = unwrap(await saveArchive(path, changed, created.token));
+    expect(saved.token.revision).toBe(2);
+    expect(archiveWarnings(path)).toMatchObject([{ code: 'BACKUP_FAILED' }]);
+    expect(unwrap(await openArchive(path)).document).toEqual(saved.document);
     expect((await readdir(dir)).some((name) => name.endsWith('.tmp'))).toBe(
       false,
     );
   });
 
-  it('segnala la copia automatica assente dopo l’importazione senza modificare l’archivio', async () => {
-    const dir = await directory();
-    const source = join(dir, 'Cash.json');
-    const path = join(dir, 'Cash-importato.sqlite');
-    const bytes = JSON.stringify(createEmptyDocument());
-    await writeFile(source, bytes);
-    const imported = unwrap(await importJsonArchive(source, path));
-    const originalBytes = await readFile(path);
-    const originalFiles = (await readdir(dir)).sort();
-    expect(await restoreBackup(path, imported.token)).toMatchObject({
-      ok: false,
-      error: {
-        code: 'FILE_NOT_FOUND',
-        message: expect.stringContaining('versione precedente'),
-        action: expect.stringContaining('Ripristina da backup'),
-        details: [backupPathFor(path)],
-      },
-    });
-    expect(await readFile(path)).toEqual(originalBytes);
-    expect(await readFile(source, 'utf8')).toBe(bytes);
-    expect((await readdir(dir)).sort()).toEqual(originalFiles);
-    expect(unwrap(await openArchive(path)).document).toEqual(imported.document);
-  });
-
-  it('ripristina esplicitamente, conserva copie datate e recupera anche dati dirty', async () => {
+  it('ripristina una copia mantenendo l’identità, conserva lo stato sostituito e recupera dati dirty', async () => {
     const dir = await directory();
     const path = join(dir, 'Cash.sqlite');
     const created = unwrap(await createArchive(path, comprehensiveDocument()));
     const dirty = structuredClone(created.document!);
     dirty.settings.fuelTerritory = 'Lazio';
     const saved = unwrap(await saveArchive(path, dirty, created.token));
-    const restored = unwrap(await restoreBackup(path, saved.token));
+    const restored = unwrap(
+      await restoreArchiveCopy(await sessionCopy(path), path, true),
+    );
     expect(restored.document).toEqual({
       ...created.document,
-      documentId: restored.token.documentId,
-      revision: 1,
-      createdAt: restored.document!.createdAt,
+      revision: restored.token.revision,
       updatedAt: restored.document!.updatedAt,
     });
-    expect(restored.token.documentId).not.toBe(created.token.documentId);
-    expect(unwrap(await openArchive(backupPathFor(path))).document).toEqual(
-      created.document,
+    expect(restored.token.documentId).toBe(created.token.documentId);
+    // Never a revision already used by a different state.
+    expect(restored.token.revision).toBeGreaterThan(saved.token.revision);
+    const replaced = (await listLocalCopies(path)).find(
+      (copy) => copy.reason === 'restore',
     );
-    const names = await readdir(dir);
-    expect(
-      names.filter((name) => name.includes('.prima-ripristino.')),
-    ).toHaveLength(1);
-    expect(
-      names.filter((name) => name.includes('.backup-conservato.')),
-    ).toHaveLength(1);
+    expect(unwrap(await openArchive(replaced!.path)).document).toEqual(
+      saved.document,
+    );
+    expect((await readdir(dir)).sort()).toEqual([
+      'Cash-Sicurezza',
+      'Cash.sqlite',
+      'Cash.sqlite-shm',
+      'Cash.sqlite-wal',
+    ]);
     const recovered = unwrap(
       await saveRecoveryCopy(join(dir, 'recovery.sqlite'), dirty),
     );
@@ -600,13 +595,13 @@ describe('riconoscimento e versioni SQL', () => {
     closeArchive(path);
     const safety = await runSchemaMigrations(
       path,
-      [{ version: 6, sql: 'CREATE INDEX test_migration ON quotes(position)' }],
-      6,
+      [{ version: 8, sql: 'CREATE INDEX test_migration ON quotes(position)' }],
+      8,
     );
     expect(safety).toBeDefined();
     const db = new DatabaseSync(path);
     try {
-      expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(6);
+      expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
       expect(
         db
           .prepare("SELECT name FROM sqlite_master WHERE name='test_migration'")
@@ -620,18 +615,18 @@ describe('riconoscimento e versioni SQL', () => {
         path,
         [
           {
-            version: 7,
+            version: 9,
             sql: 'ALTER TABLE quotes ADD COLUMN migration_test TEXT; SELECT * FROM no_such_table',
           },
         ],
-        7,
+        9,
       ),
-    ).rejects.toThrow('backup:');
+    ).rejects.toThrow('Archivio originale conservato');
     const rolledBack = new DatabaseSync(path);
     try {
       expect(
         rolledBack.prepare('PRAGMA user_version').get()!.user_version,
-      ).toBe(6);
+      ).toBe(8);
       expect(
         rolledBack
           .prepare('PRAGMA table_info(quotes)')

@@ -202,14 +202,22 @@ export function aggregateClients(invoices: FicIssuedDocument[], today: string) {
 export function aggregateCollectionsByClient(
   snapshot: FicFinancialSnapshot,
   year: number,
+  /** Inclusive month range of `year`; omitted means the whole year. */
+  months?: { from: number; to: number },
 ) {
+  const inMonths = (date: string | undefined) => {
+    const month = Number(date?.slice(5, 7));
+    return !months || (month >= months.from && month <= months.to);
+  };
   return groupClientDocuments(
     snapshot.issuedDocuments.filter((document) => document.type === 'invoice'),
   )
     .map(({ documents, key }) => ({
       ...identity(documents, key),
       amount: sumMoney(
-        paidInYear(documents, year).map((payment) => payment.amount),
+        paidInYear(documents, year)
+          .filter((payment) => inMonths(payment.paidDate))
+          .map((payment) => payment.amount),
       ),
     }))
     .filter((client) => !d(client.amount).isZero())

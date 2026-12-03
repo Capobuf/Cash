@@ -7,7 +7,7 @@ import {
 import { PointerActivationConstraints } from '@dnd-kit/dom';
 import { useSortable } from '@dnd-kit/react/sortable';
 import { move } from '@dnd-kit/helpers';
-import { FolderPlus, Trash2 } from 'lucide-react';
+import { FolderPlus, Pencil, Trash2 } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { meta, type Quote, type QuoteLayoutEntry } from '../../../domain/model';
@@ -191,7 +191,11 @@ export function QuoteLayoutEditor(props: Props) {
               return (
                 <section key={`root-${start}`} className="min-w-0">
                   {ids.length > 0 || layout.length === 0 ? (
-                    <div className="py-1 font-semibold">
+                    <div className="flex items-center gap-1 py-1 font-semibold">
+                      <Pencil
+                        aria-hidden="true"
+                        className="ml-3 size-3.5 shrink-0 text-muted-foreground"
+                      />
                       <InlineQuoteInput
                         label="Titolo del contenitore iniziale"
                         value=""

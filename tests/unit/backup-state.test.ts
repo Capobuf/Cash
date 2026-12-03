@@ -12,6 +12,7 @@ const empty: BackupState = {
   warning: null,
   nextAt: null,
   destinationMissing: false,
+  unprotectedChanges: false,
 };
 afterEach(() => {
   vi.restoreAllMocks();

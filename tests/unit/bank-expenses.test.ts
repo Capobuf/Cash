@@ -3,19 +3,20 @@ import {
   automaticCategoryIds,
   bankCategoryDeletionBlocker,
   bankRuleMatches,
-  deduplicateBankExpenses,
   effectiveCategoryIds,
   filterBankExpenses,
+  matchingBankRules,
   normalizeBankRuleText,
   summarizeBankExpenses,
 } from '../../src/domain/bank-expenses';
+import { planBankImport } from '../../src/domain/bank-accounts';
 import {
   createEmptyDocument,
   createFiscalPreset2026,
   meta,
 } from '../../src/domain/model';
 import {
-  bankExpenseImportSchema,
+  bankStatementSchema,
   cashDocumentSchema,
 } from '../../src/domain/schema';
 import {
@@ -39,28 +40,28 @@ function fixture() {
       ...meta(),
       date: '2026-01-05',
       description: 'Licenza',
-      amount: '10.10',
+      amount: '-10.10',
       categoryIds: [software.id],
     },
     {
       ...meta(),
       date: '2026-02-06',
       description: 'HOSTING',
-      amount: '20.20',
+      amount: '-20.20',
       categoryIds: [hosting.id],
     },
     {
       ...meta(),
       date: '2026-02-07',
       description: 'Spesa da classificare',
-      amount: '30.30',
+      amount: '-30.30',
       categoryIds: [],
     },
     {
       ...meta(),
       date: '2025-12-31',
       description: 'Anno precedente',
-      amount: '99.00',
+      amount: '-99.00',
       categoryIds: [travel.id],
     },
   ];
@@ -103,6 +104,12 @@ describe('uscite dal conto', () => {
       hosting.id,
       software.id,
     ]);
+    // Both "adobe" rules stand behind the hosting category of this movement.
+    expect(
+      matchingBankRules(expense, doc.bankExpenseRules)
+        .filter((rule) => rule.categoryId === hosting.id)
+        .map((rule) => rule.id),
+    ).toEqual([doc.bankExpenseRules[1]!.id, doc.bankExpenseRules[3]!.id]);
     expect(
       new Set(effectiveCategoryIds(expense, doc.bankExpenseRules)),
     ).toEqual(new Set([software.id, travel.id, hosting.id]));
@@ -163,6 +170,36 @@ describe('uscite dal conto', () => {
     expect(
       result.categories.find((category) => category.id === travel.id),
     ).toMatchObject({ count: 1, amount: '10.10', percentage: '100.0' });
+  });
+
+  it('filtra per conto (o senza conto) e per uscite o entrate', () => {
+    const row = (amount: string, accountId?: string) => ({
+      ...meta(),
+      date: '2026-03-01',
+      description: 'Movimento',
+      amount,
+      categoryIds: [],
+      ...(accountId ? { accountId } : {}),
+    });
+    const debit = row('-5.00', 'a');
+    const credit = row('7.00', 'a');
+    const loose = row('-1.00');
+    const filter = (filters: Parameters<typeof filterBankExpenses>[7]) =>
+      filterBankExpenses(
+        [debit, credit, loose],
+        [],
+        2026,
+        '',
+        'all',
+        false,
+        [],
+        filters,
+      );
+    expect(filter({})).toHaveLength(3);
+    expect(filter({ account: 'a' })).toEqual([debit, credit]);
+    expect(filter({ account: 'none' })).toEqual([loose]);
+    expect(filter({ direction: 'debit' })).toEqual([debit, loose]);
+    expect(filter({ account: 'a', direction: 'credit' })).toEqual([credit]);
   });
 
   it('usa categorie automatiche per filtri, appartenenza al padre e KPI senza categoria', () => {
@@ -226,11 +263,10 @@ describe('uscite dal conto', () => {
         [],
       ).uncategorized.count,
     ).toBe(3);
-    const imported = deduplicateBankExpenses(doc.bankExpenses, [
-      { date: '2027-01-01', description: 'HOSTING', amount: '5.00' },
-    ]).added[0]!;
-    expect(imported.categoryIds).toEqual([]);
-    expect(effectiveCategoryIds(imported, rules)).toEqual([hosting.id]);
+    const [imported] = planBankImport(doc.bankExpenses, 'conto', [
+      { date: '2027-01-01', description: 'HOSTING', amount: '-5.00' },
+    ]).added;
+    expect(automaticCategoryIds(imported!, rules)).toEqual([hosting.id]);
   });
 
   it('blocca categorie usate dalle regole e rifiuta regole vuote, orfane, ID duplicati e categorie manuali duplicate', () => {
@@ -286,30 +322,41 @@ describe('uscite dal conto', () => {
     ).toBeUndefined();
   });
 
-  it('deduplica intersezioni e righe ripetute, senza cambiare categorie o distinguere descrizioni per euristica', () => {
+  it('deduplica per conto come multiinsieme, senza cambiare il documento né distinguere descrizioni per euristica', () => {
     const { doc } = fixture();
+    doc.bankExpenses[0]!.accountId = 'conto';
     const before = structuredClone(doc);
     const added = {
       date: '2027-01-01',
-      description: '  Nuova\n spesa  ',
-      amount: '1.00',
+      description: 'Nuova spesa',
+      amount: '-1.00',
     };
-    const result = deduplicateBankExpenses(doc.bankExpenses, [
+    const other = { ...added, description: 'nuova spesa' };
+    const plan = planBankImport(doc.bankExpenses, 'conto', [
       doc.bankExpenses[0]!,
       added,
       added,
-      { ...added, description: 'nuova spesa' },
+      other,
     ]);
-    expect(result.duplicates).toBe(1);
-    expect(result.repeatedInFile).toBe(1);
-    expect(result.added).toHaveLength(2);
-    expect(result.added[0]?.description).toBe('Nuova spesa');
-    expect(result.added[0]?.categoryIds).toEqual([]);
+    // A movement without import identity is never compared: its row is new.
+    expect(plan.present).toBe(0);
+    expect(plan.added).toEqual([doc.bankExpenses[0]!, added, added, other]);
     expect(doc).toEqual(before);
+    // Imported with their identity, even customized: never again in that account.
+    const imported = plan.added.map((row) => ({
+      ...meta(),
+      ...row,
+      description: 'Descrizione personalizzata',
+      date: '2027-01-02',
+      categoryIds: [],
+      accountId: 'conto',
+      source: row,
+    }));
+    expect(planBankImport(imported, 'conto', [added, added]).present).toBe(2);
     expect(
-      deduplicateBankExpenses([...doc.bankExpenses, ...result.added], [added])
-        .added,
-    ).toHaveLength(0);
+      planBankImport(imported, 'conto', [added, added, added]).added,
+    ).toEqual([added]);
+    expect(planBankImport(imported, 'altro', [added]).added).toEqual([added]);
   });
 
   it('filtra anno, descrizione, padre e figlio; solo non categorizzati prevale sul filtro categoria', () => {
@@ -438,11 +485,22 @@ describe('uscite dal conto', () => {
     invalid((copy) => {
       copy.bankExpenseCategories = [];
     });
-    invalid((copy) =>
-      copy.bankExpenses.push({ ...copy.bankExpenses[0]!, ...meta() }),
-    );
+    // Identical movements are legitimate: no uniqueness beyond the id.
+    const repeated = structuredClone(doc);
+    repeated.bankExpenses.push({ ...repeated.bankExpenses[0]!, ...meta() });
+    expect(cashDocumentSchema.safeParse(repeated).success).toBe(true);
     invalid((copy) => {
       copy.bankExpenses[0]!.amount = '0.00';
+    });
+    invalid((copy) => {
+      copy.bankExpenses[0]!.amount = '-0.00';
+    });
+    invalid((copy) => {
+      copy.bankExpenses[0]!.source = {
+        date: '2026-01-05',
+        description: 'Licenza',
+        amount: '-10.10',
+      };
     });
     invalid((copy) => {
       copy.bankExpenses[0]!.amount = 'invalid';
@@ -526,9 +584,11 @@ describe('uscite dal conto', () => {
       ),
     ).toEqual(before);
     expect(
-      bankExpenseImportSchema.safeParse({
+      bankStatementSchema.safeParse({
+        bank: 'Fineco',
+        fileName: 'x.xlsx',
         rows: [{ date: '2026-02-30', amount: '1.00', description: 'x' }],
-        ignoredIncome: 0,
+        skipped: {},
       }).success,
     ).toBe(false);
   });

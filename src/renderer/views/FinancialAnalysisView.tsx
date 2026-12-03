@@ -1,12 +1,11 @@
 import { useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { cn } from 'cn';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
 import type { CashDocument } from '../../domain/model';
 import type { AppState } from '../state';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Empty,
@@ -14,16 +13,6 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty';
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-} from '@/components/ui/item';
-import { FinancialDocuments } from '@/components/FinancialDocuments';
-import { dateIt } from '@/lib/format';
-import { FinancialAggregates } from '@/components/FinancialDashboard';
 import { FinancialOverviewDashboard } from '@/components/FinancialOverviewDashboard';
 
 export function FinancialAnalysisView({
@@ -63,74 +52,82 @@ export function FinancialAnalysisView({
     appState.status !== 'Conflitto esterno';
   const mismatch =
     snapshot && fic.company && snapshot.company.id !== fic.company.id;
+  const company =
+    fic.company?.name ?? snapshot?.company.name ?? 'Nessuna azienda collegata';
+  // Success and failure are also notified as toasts by AppState.
+  const status = appState.financialSyncing
+    ? { tone: 'bg-chart-4 animate-pulse', label: 'Sincronizzazione in corso' }
+    : appState.financialSyncError
+      ? {
+          tone: 'bg-destructive',
+          label:
+            'Ultimo aggiornamento non riuscito: restano consultabili i dati precedenti',
+        }
+      : unavailable
+        ? { tone: 'bg-muted-foreground', label: unavailable }
+        : snapshot
+          ? { tone: 'bg-primary', label: 'Fatture in Cloud collegato' }
+          : {
+              tone: 'bg-muted-foreground',
+              label: 'Nessuna sincronizzazione eseguita',
+            };
 
-  return (
-    <div className="min-w-0 space-y-6">
-      <Item variant="muted" size="sm">
-        <ItemContent>
-          <ItemTitle className="flex-wrap">
-            <Badge variant="secondary">
-              {unavailable || appState.financialSyncError
-                ? 'Snapshot offline'
-                : 'Snapshot · aggiornamento live manuale'}
-            </Badge>
-            {snapshot?.company.name ?? 'Nessuna azienda sincronizzata'}
-          </ItemTitle>
-          <ItemDescription>
-            {snapshot
-              ? `Ultima sincronizzazione: ${new Date(snapshot.acquiredAt).toLocaleString('it-IT')}`
-              : 'Aggiornamento completo solo su richiesta.'}
-          </ItemDescription>
-        </ItemContent>
-        <ItemActions className="w-full sm:w-auto">
-          <Button
-            className="w-full sm:w-auto"
-            disabled={!canSync || appState.financialSyncing}
-            onClick={() => void appState.syncFinancialData()}
-          >
-            {appState.financialSyncing ? (
-              <Spinner aria-hidden="true" />
-            ) : (
-              <RefreshCw />
-            )}
-            {appState.financialSyncing
-              ? 'Aggiornamento in corso…'
-              : 'Aggiorna dati Fatture in Cloud'}
-          </Button>
-        </ItemActions>
-      </Item>
-      {appState.financialSyncing ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Sincronizzazione Fatture in Cloud in corso…
-          {snapshot ? ' Lo snapshot precedente resta consultabile.' : ''}
+  const syncedAt = snapshot
+    ? new Date(snapshot.acquiredAt).toLocaleString('it-IT', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : undefined;
+  // Errors and successes arrive as notifications; here only the last sync.
+  const title = (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <span
+        role="img"
+        aria-label={status.label}
+        className={cn('size-2.5 shrink-0 rounded-full', status.tone)}
+      />
+      <div className="min-w-0">
+        <p className="truncate text-lg leading-tight font-semibold tracking-tight">
+          {company}
         </p>
-      ) : null}
-      {unavailable ? (
-        <Alert>
-          <AlertTitle>Aggiornamento live non disponibile</AlertTitle>
-          <AlertDescription>
-            {unavailable}
-            {snapshot
-              ? ` Snapshot aggiornato al ${dateIt(snapshot.acquiredAt)}.`
-              : ''}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {appState.financialSyncError ? (
-        <Alert>
-          <AlertTitle>Ultimo aggiornamento non riuscito</AlertTitle>
-          <AlertDescription>
-            Stai consultando lo snapshot precedente. Puoi ripetere
-            l’aggiornamento manuale.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+        <p className="truncate text-xs text-muted-foreground">
+          {syncedAt
+            ? `Sincronizzato il ${syncedAt}`
+            : (unavailable ?? 'Mai sincronizzato')}
+        </p>
+      </div>
+    </div>
+  );
+  const actions = (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={!canSync || appState.financialSyncing}
+      onClick={() => void appState.syncFinancialData()}
+    >
+      <RefreshCw
+        aria-hidden="true"
+        className={appState.financialSyncing ? 'animate-spin' : undefined}
+      />
+      {appState.financialSyncing ? 'Sincronizzazione…' : 'Sincronizza FIC'}
+    </Button>
+  );
+  return (
+    <div className="min-w-0 space-y-4">
+      {overview ? null : (
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          {title}
+          {actions}
+        </header>
+      )}
       {mismatch ? (
         <Alert>
-          <AlertTitle>Azienda diversa dallo snapshot</AlertTitle>
+          <AlertTitle>Azienda diversa dai dati sincronizzati</AlertTitle>
           <AlertDescription>
             Stai consultando {snapshot.company.name}. Il collegamento attuale è
-            con {fic.company?.name}. Un aggiornamento riuscito sostituirà
+            con {fic.company?.name}. Una sincronizzazione riuscita sostituirà
             integralmente questi dati con quelli dell’azienda configurata.
           </AlertDescription>
         </Alert>
@@ -138,6 +135,10 @@ export function FinancialAnalysisView({
       {overview ? (
         <FinancialOverviewDashboard
           overview={overview}
+          snapshot={snapshot}
+          today={today}
+          title={title}
+          actions={actions}
           correctionDisabled={
             appState.session?.readOnly ||
             appState.status === 'Conflitto esterno'
@@ -153,19 +154,7 @@ export function FinancialAnalysisView({
               else delete document.fiscalPaymentOverrides;
             })
           }
-        >
-          {analysis ? (
-            <FinancialAggregates analysis={analysis} year={year!} />
-          ) : null}
-          {snapshot ? (
-            <FinancialDocuments
-              key={`${snapshot.company.id}:${snapshot.acquiredAt}:${year}`}
-              snapshot={snapshot}
-              year={year}
-              today={today}
-            />
-          ) : null}
-        </FinancialOverviewDashboard>
+        />
       ) : (
         <Alert>
           <AlertDescription>
@@ -177,7 +166,7 @@ export function FinancialAnalysisView({
       {!snapshot && appState.financialSyncing ? (
         <div aria-busy="true" className="space-y-3 rounded-lg border p-6">
           <p role="status" className="text-sm text-muted-foreground">
-            Acquisizione del primo snapshot Fatture in Cloud…
+            Prima sincronizzazione con Fatture in Cloud…
           </p>
           <div aria-hidden="true" className="space-y-3">
             <Skeleton className="h-6 w-48" />
@@ -189,11 +178,12 @@ export function FinancialAnalysisView({
       ) : !snapshot ? (
         <Empty className="border">
           <EmptyHeader>
-            <EmptyTitle>Nessun dato finanziario sincronizzato</EmptyTitle>
+            <EmptyTitle>Nessun dato Fatture in Cloud sincronizzato</EmptyTitle>
             <EmptyDescription>
               {canSync
-                ? 'Usa Aggiorna dati Fatture in Cloud per acquisire fatture, spese e pagamenti registrati.'
-                : 'Configura Fatture in Cloud per acquisire il primo snapshot.'}
+                ? 'Usa Sincronizza FIC per acquisire fatture e pagamenti registrati.'
+                : (unavailable ??
+                  'Configura Fatture in Cloud per acquisire i dati.')}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -201,17 +191,11 @@ export function FinancialAnalysisView({
       {snapshot && !analysis ? (
         <Alert>
           <AlertDescription>
-            Lo snapshot non contiene documenti registrati o pagamenti con un
-            anno disponibile e non sono presenti profili annuali. Gli eventuali
-            documenti in ingresso restano consultabili sotto.
+            I dati sincronizzati non contengono documenti o pagamenti con un
+            anno disponibile e non sono presenti profili annuali.
           </AlertDescription>
         </Alert>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        Cash utilizza dati amministrativi provenienti da Fatture in Cloud per
-        analisi e pianificazione. I documenti si gestiscono in Fatture in Cloud;
-        Cash non è un software contabile e non sostituisce il commercialista.
-      </p>
     </div>
   );
 }

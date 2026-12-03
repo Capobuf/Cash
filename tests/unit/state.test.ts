@@ -21,6 +21,9 @@ const session = (document: CashDocument, revision = 1): ArchiveSession => ({
     revision,
   },
 });
+/** The history refresh after a restore is not what these tests check. */
+const unavailable = async () =>
+  err({ code: 'IO', message: 'Stato backup non disponibile.' });
 
 describe('coordinatore autosalvataggio', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -122,7 +125,7 @@ describe('coordinatore autosalvataggio', () => {
   });
 
   it.each(['cancel', 'recovery', 'discard', 'save'] as const)(
-    'protegge il ripristino dirty con scelta %s senza sovrascrivere il backup',
+    'protegge il ripristino con modifiche non salvate (scelta %s)',
     async (choice) => {
       let decide!: (choice: ArchiveDecision) => void;
       const decision = vi.fn(
@@ -132,14 +135,15 @@ describe('coordinatore autosalvataggio', () => {
           }),
       );
       const restored = createEmptyDocument();
-      const restoreBackup = vi.fn(async () => ok(session(restored)));
+      const restore = vi.fn(async () => ok(session(restored)));
       const save = vi.fn(async (_path: string, document: CashDocument) =>
         ok(session({ ...document, revision: 2 }, 2)),
       );
       const saveRecovery = vi.fn(async () => ok('recovery.json'));
       vi.stubGlobal('window', {
         cash: {
-          archive: { restoreBackup, save, saveRecovery },
+          archive: { save, saveRecovery },
+          backup: { restore, getState: unavailable },
           setDirty: vi.fn(),
         },
         setTimeout,
@@ -149,32 +153,28 @@ describe('coordinatore autosalvataggio', () => {
         const state = new AppState();
         state.acceptNativeSession(session(createEmptyDocument()));
         state.setArchiveDecisionHandler(decision);
-        state.mutate((doc) => {
-          doc.settings.fuelTerritory = 'Lazio';
-        });
+        // A pending autosave completes first; only changes it could not save need a choice.
+        const document = structuredClone(state.document!);
+        document.settings.fuelTerritory = 'Lazio';
+        state.session = { ...state.session!, document };
+        state.status = 'Errore di salvataggio';
         const local = structuredClone(state.document);
-        const restoring = state.restoreBackup();
+        const restoring = state.restoreFromBackup();
         await vi.advanceTimersByTimeAsync(1000);
-        expect(decision).toHaveBeenCalledWith(false);
+        expect(decision).toHaveBeenCalledWith(true);
         expect(save).not.toHaveBeenCalled();
-        expect(restoreBackup).not.toHaveBeenCalled();
-        expect(
-          state.mutate((doc) => {
-            doc.settings.fuelTerritory = 'Sicilia';
-          }),
-        ).toBe(false);
+        expect(restore).not.toHaveBeenCalled();
         decide(choice);
         await restoring;
-        if (choice === 'discard' || choice === 'recovery') {
+        if (choice === 'cancel') {
+          expect(restore).not.toHaveBeenCalled();
           expect(save).not.toHaveBeenCalled();
-          expect(restoreBackup).toHaveBeenCalledOnce();
-          expect(state.document).toEqual(restored);
-        } else {
-          expect(restoreBackup).not.toHaveBeenCalled();
           expect(state.document).toEqual(local);
-          await state.save();
-          expect(save).toHaveBeenCalledOnce();
-          expect(state.status).toBe('Salvato');
+        } else {
+          // Saving first is a valid way to keep the changes before restoring.
+          expect(save).toHaveBeenCalledTimes(choice === 'save' ? 1 : 0);
+          expect(restore).toHaveBeenCalledOnce();
+          expect(state.document).toEqual(restored);
         }
         if (choice === 'recovery')
           expect(saveRecovery).toHaveBeenCalledWith(local);
@@ -186,9 +186,9 @@ describe('coordinatore autosalvataggio', () => {
   );
 
   it('ripristina un archivio salvato senza chiedere una scelta sulle modifiche', async () => {
-    const restoreBackup = vi.fn(async () => ok(session(createEmptyDocument())));
+    const restore = vi.fn(async () => ok(session(createEmptyDocument())));
     vi.stubGlobal('window', {
-      cash: { archive: { restoreBackup }, setDirty: vi.fn() },
+      cash: { backup: { restore, getState: unavailable }, setDirty: vi.fn() },
       setTimeout,
       clearTimeout,
     });
@@ -197,22 +197,26 @@ describe('coordinatore autosalvataggio', () => {
       state.acceptNativeSession(session(createEmptyDocument()));
       const decision = vi.fn();
       state.setArchiveDecisionHandler(decision);
-      await state.restoreBackup();
+      await state.restoreFromBackup();
       expect(decision).not.toHaveBeenCalled();
-      expect(restoreBackup).toHaveBeenCalledOnce();
+      expect(restore).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
   it('non ripristina se la copia di recupero viene annullata', async () => {
-    const restoreBackup = vi.fn();
+    const restore = vi.fn();
     const saveRecovery = vi.fn(async () => ({
       ok: false as const,
       error: { code: 'CANCELLED' as const, message: 'Annullato' },
     }));
     vi.stubGlobal('window', {
-      cash: { archive: { restoreBackup, saveRecovery }, setDirty: vi.fn() },
+      cash: {
+        archive: { saveRecovery },
+        backup: { restore },
+        setDirty: vi.fn(),
+      },
       setTimeout,
       clearTimeout,
     });
@@ -223,9 +227,9 @@ describe('coordinatore autosalvataggio', () => {
         doc.settings.fuelTerritory = 'Lazio';
       });
       state.setArchiveDecisionHandler(async () => 'recovery');
-      await state.restoreBackup();
+      await state.restoreFromBackup();
       expect(saveRecovery).toHaveBeenCalledOnce();
-      expect(restoreBackup).not.toHaveBeenCalled();
+      expect(restore).not.toHaveBeenCalled();
       expect(state.document?.settings.fuelTerritory).toBe('Lazio');
     } finally {
       vi.unstubAllGlobals();
@@ -499,6 +503,7 @@ describe('coordinatore autosalvataggio', () => {
       vi.stubGlobal('window', {
         cash: {
           archive: { save, openLast: async () => ok(original) },
+          database: { onState: () => () => {} },
           backup: {
             onState: () => () => {},
             getState: async () =>

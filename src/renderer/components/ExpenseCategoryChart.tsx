@@ -47,7 +47,7 @@ export function ExpenseCategoryChart({
     }));
 
   return (
-    <Card className="min-w-0">
+    <Card className="h-full min-w-0">
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>

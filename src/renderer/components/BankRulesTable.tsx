@@ -97,7 +97,7 @@ export function BankRulesTable({
         preferencesKey="bank-rules"
         initialSort={{ id: 'text', direction: 'asc' }}
         data={rows}
-        longTableThreshold={Infinity}
+        searchable={false}
         getRowKey={({ rule }) => rule.id}
         emptyMessage={
           doc.bankExpenseRules.length ? (

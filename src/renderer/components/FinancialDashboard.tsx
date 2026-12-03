@@ -1,6 +1,18 @@
 import type { ReactNode } from 'react';
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
-import type { FinancialAnalysis } from '../../domain/financial-analysis';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  LabelList,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  aggregateClients,
+  analyzeClientPayments,
+  type FinancialAnalysis,
+} from '../../domain/financial-analysis';
+import { inMonthRange, type MonthRange } from '../../domain/financial-overview';
 import {
   Card,
   CardContent,
@@ -8,12 +20,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from '@/components/ui/empty';
 import {
   ChartContainer,
   ChartLegend,
@@ -32,7 +38,7 @@ const percentage = (value: string | undefined) =>
 const days = (value: number | undefined) =>
   value === undefined
     ? 'Non disponibile'
-    : `${formatNumber(String(value), 1)} gg`;
+    : `${formatNumber(String(Math.round(value)), 0)} gg`;
 const compactEuro = (value: number) =>
   new Intl.NumberFormat('it-IT', {
     style: 'currency',
@@ -40,104 +46,6 @@ const compactEuro = (value: number) =>
     notation: 'compact',
     maximumFractionDigits: 0,
   }).format(value);
-
-type ChartRow = { label: string; [key: string]: string | number };
-
-function AnalysisChart({
-  title,
-  description,
-  data,
-  config,
-  emptyTitle,
-  emptyDescription,
-}: {
-  title: string;
-  description: string;
-  data: ChartRow[];
-  config: ChartConfig;
-  emptyTitle: string;
-  emptyDescription: string;
-}) {
-  const series = Object.keys(config);
-  const hasData = data.some((row) =>
-    series.some((key) => Number(row[key] ?? 0) !== 0),
-  );
-  return (
-    <Card className="min-w-0">
-      <CardHeader className="min-h-18">
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {hasData ? (
-          <ChartContainer className="h-80 w-full aspect-auto" config={config}>
-            <BarChart
-              accessibilityLayer
-              data={data}
-              margin={{ left: 0, right: 12, top: 8, bottom: 0 }}
-            >
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="label"
-                tickLine={false}
-                axisLine={false}
-                interval="preserveStartEnd"
-                minTickGap={12}
-                tickMargin={8}
-              />
-              <YAxis
-                tickFormatter={compactEuro}
-                width={64}
-                tickLine={false}
-                axisLine={false}
-              />
-              <ChartTooltip
-                content={
-                  <ChartTooltipContent
-                    className="max-w-80 [&>div:first-child]:whitespace-normal [&>div:first-child]:break-words"
-                    labelFormatter={(_label, payload) =>
-                      payload[0]?.payload?.label
-                    }
-                    formatter={(value, name) => (
-                      <>
-                        <span className="text-muted-foreground">
-                          {config[String(name)]?.label}
-                        </span>
-                        <span className="ml-auto font-medium tabular-nums">
-                          {eur(String(value))}
-                        </span>
-                      </>
-                    )}
-                  />
-                }
-              />
-              <ChartLegend content={<ChartLegendContent />} />
-              {Object.keys(config).map((key) => (
-                <Bar
-                  isAnimationActive="auto"
-                  animationDuration={220}
-                  animationBegin={0}
-                  key={key}
-                  dataKey={key}
-                  fill={`var(--color-${key})`}
-                  radius={3}
-                  maxBarSize={24}
-                />
-              ))}
-            </BarChart>
-          </ChartContainer>
-        ) : (
-          <Empty className="py-8">
-            <EmptyHeader>
-              <EmptyTitle>{emptyTitle}</EmptyTitle>
-              <EmptyDescription>{emptyDescription}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
 
 type RankingRow = {
   key: string;
@@ -166,7 +74,7 @@ function RankingChart({
     series.map((item) => [item.key, { label: item.label, color: item.color }]),
   ) satisfies ChartConfig;
   return (
-    <Card className="min-w-0">
+    <Card className="h-full min-w-0">
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
@@ -182,11 +90,17 @@ function RankingChart({
               accessibilityLayer
               layout="vertical"
               data={chartData}
-              margin={{ left: 0, right: 12, top: 0, bottom: 0 }}
+              margin={{
+                left: 0,
+                right: dayValues ? 52 : 12,
+                top: 0,
+                bottom: 0,
+              }}
             >
               <CartesianGrid horizontal={false} />
               <XAxis
                 type="number"
+                hide={dayValues}
                 tickFormatter={(value) =>
                   dayValues
                     ? `${formatNumber(String(value), 0)} gg`
@@ -243,7 +157,18 @@ function RankingChart({
                   fill={`var(--color-${item.key})`}
                   radius={3}
                   maxBarSize={18}
-                />
+                >
+                  {dayValues ? (
+                    // Whole days read at a glance; the tooltip keeps the same rounding.
+                    <LabelList
+                      dataKey={item.key}
+                      position="right"
+                      className="fill-foreground"
+                      fontSize={12}
+                      formatter={(value) => days(Number(value))}
+                    />
+                  ) : null}
+                </Bar>
               ))}
             </BarChart>
           </ChartContainer>
@@ -259,136 +184,83 @@ function RankingChart({
   );
 }
 
+/** Client and outflow rankings. FIC cost charts are left out: costs are not booked in FIC (DEV-21). */
 export function FinancialCharts({
   analysis: a,
   bankCategories,
+  range,
+  today,
 }: {
   analysis: FinancialAnalysis;
   bankCategories: { key: string; name: string; amount: string }[];
+  range?: MonthRange;
+  today: string;
 }) {
-  const monthly = a.monthly.map((row) => ({
-    label: [
-      'Gen',
-      'Feb',
-      'Mar',
-      'Apr',
-      'Mag',
-      'Giu',
-      'Lug',
-      'Ago',
-      'Set',
-      'Ott',
-      'Nov',
-      'Dic',
-    ][row.month - 1]!,
-    issued: Number(row.issuedRevenue),
-    collected: Number(row.collectedRevenue),
-    documented: Number(row.documentedCosts),
-    paid: Number(row.paidCosts),
-  }));
+  // A month range re-aggregates the invoices issued in it, with the same rules as the year.
+  const invoices = range
+    ? a.invoiceDetails
+        .map((detail) => detail.document)
+        .filter((document) => inMonthRange(document.date, range))
+    : undefined;
+  const clients = invoices
+    ? aggregateClients(invoices, today)
+    : a.clientAnalysis;
+  const payments = invoices
+    ? analyzeClientPayments(invoices, today)
+    : a.clientPaymentAnalysis;
   return (
-    <div className="min-w-0 space-y-6">
-      <section aria-label="Andamento" className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">Andamento</h2>
-        <div className="grid min-w-0 gap-4 xl:grid-cols-2">
-          <AnalysisChart
-            title="Ricavi mensili FIC"
-            description="Emesso per data fattura · Incassato per data pagamento FIC"
-            data={monthly}
-            config={{
-              issued: {
-                label: 'Fatturato emesso',
-                color: 'var(--muted-foreground)',
-              },
-              collected: { label: 'Incassato', color: 'var(--chart-1)' },
-            }}
-            emptyTitle="Nessun ricavo FIC registrato"
-            emptyDescription="Non risultano fatture emesse o pagamenti incassati nell’anno selezionato."
-          />
-          <AnalysisChart
-            title="Costi mensili FIC"
-            description="Documentati per data documento · Pagati per data pagamento FIC"
-            data={monthly}
-            config={{
-              documented: {
-                label: 'Costi documentati',
-                color: 'var(--muted-foreground)',
-              },
-              paid: { label: 'Costi pagati', color: 'var(--foreground)' },
-            }}
-            emptyTitle="Nessun costo FIC registrato"
-            emptyDescription="Non risultano costi documentati o pagati nell’anno selezionato."
-          />
-        </div>
-      </section>
-      <section aria-label="Clienti e uscite" className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">Clienti e uscite</h2>
-        <div className="grid min-w-0 gap-4 xl:grid-cols-2">
-          <RankingChart
-            title="Top 10 clienti per fatturato"
-            description="Fatture dell’anno e relativi incassi presenti nello snapshot."
-            data={a.clientAnalysis.slice(0, 10).map((row) => ({
-              key: row.key,
-              label: row.name,
-              values: {
-                issued: Number(row.issuedRevenue),
-                collected: Number(row.collectedRevenue),
-              },
-            }))}
-            series={[
-              {
-                key: 'issued',
-                label: 'Fatturato emesso',
-                color: 'var(--muted-foreground)',
-              },
-              { key: 'collected', label: 'Incassato', color: 'var(--chart-1)' },
-            ]}
-          />
-          <RankingChart
-            title="Clienti con maggior ritardo medio"
-            description="Top 10 · pagamenti conclusi delle fatture dell’anno."
-            dayValues
-            data={a.clientPaymentAnalysis
-              .filter((row) => row.analyzedPaymentCount > 0)
-              .slice(0, 10)
-              .map((row) => ({
-                key: row.key,
-                label: row.name,
-                values: { delay: row.averageDelayDays! },
-              }))}
-            series={[
-              {
-                key: 'delay',
-                label: 'Giorni medi di ritardo',
-                color: 'var(--muted-foreground)',
-              },
-            ]}
-          />
-          <ExpenseCategoryChart
-            title="Uscite bancarie per categoria"
-            description="Prime 10 categorie. I valori possono sovrapporsi e non formano una ripartizione esclusiva."
-            rows={bankCategories}
-            empty="Nessuna uscita dal conto nell’anno selezionato."
-          />
-          <RankingChart
-            title="Costi per categoria FIC"
-            description="Prime 10 categorie FIC per costo documentato. Tutte le categorie sono consultabili nella tabella Costi."
-            data={a.costCategoryAnalysis.slice(0, 10).map((row) => ({
-              key: row.key,
-              label: row.category,
-              values: { documented: Number(row.documentedCosts) },
-            }))}
-            series={[
-              {
-                key: 'documented',
-                label: 'Costi documentati',
-                color: 'var(--muted-foreground)',
-              },
-            ]}
-          />
-        </div>
-      </section>
-    </div>
+    <section
+      aria-label="Clienti e uscite"
+      className="grid min-w-0 items-stretch gap-4 xl:grid-cols-3"
+    >
+      <RankingChart
+        title="Clienti per Fatturato"
+        description="Top 10 · fatture del periodo"
+        data={clients.slice(0, 10).map((row) => ({
+          key: row.key,
+          label: row.name,
+          values: {
+            issued: Number(row.issuedRevenue),
+            collected: Number(row.collectedRevenue),
+          },
+        }))}
+        series={[
+          {
+            key: 'issued',
+            label: 'Fatturato',
+            color: 'var(--muted-foreground)',
+          },
+          { key: 'collected', label: 'Incassato', color: 'var(--chart-1)' },
+        ]}
+      />
+      <RankingChart
+        title="Clienti con Maggior Ritardo Medio"
+        description="Top 10 · giorni medi oltre la scadenza"
+        dayValues
+        data={payments
+          // Rounded to whole days, clients paying on time are not late.
+          .filter((row) => Math.round(row.averageDelayDays ?? 0) > 0)
+          .slice(0, 10)
+          .map((row) => ({
+            key: row.key,
+            label: row.name,
+            values: { delay: row.averageDelayDays! },
+          }))}
+        series={[
+          {
+            key: 'delay',
+            label: 'Giorni medi di ritardo',
+            color: 'var(--muted-foreground)',
+          },
+        ]}
+      />
+      <ExpenseCategoryChart
+        title="Uscite Bancarie per Categoria"
+        description="Top 10 · tutti i conti"
+        rows={bankCategories}
+        empty="Nessuna uscita dai conti nell’anno selezionato."
+      />
+    </section>
   );
 }
 

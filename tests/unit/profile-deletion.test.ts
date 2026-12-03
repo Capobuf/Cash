@@ -35,6 +35,7 @@ vi.mock('@/hooks/use-app-state', () => ({ useAppState: () => harness.state }));
 vi.mock('@/components/Layout', () => ({
   AppShell: () => null,
   Onboarding: () => null,
+  LaunchIntro: () => null,
   DeleteDialog: ({ onConfirm }: { onConfirm: () => void }) => {
     harness.confirm = onConfirm;
     return null;

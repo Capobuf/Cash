@@ -21,7 +21,6 @@ import {
   createArchive,
   closeArchive,
   closeAllArchives,
-  backupPathFor,
   saveArchive,
   restoreArchiveCopy,
   verifyArchiveCopy,
@@ -31,6 +30,7 @@ import { readPreferences } from '../../src/native/preferences';
 import type { ArchiveSession } from '../../src/shared/archive';
 import type { BackupState } from '../../src/shared/backup';
 import { downgradeToStorageV2 } from '../fixtures/storage-v2';
+import { listLocalCopies } from '../../src/native/safety-copies';
 
 const native = vi.hoisted(() => ({ directory: '' }));
 vi.mock('electron', () => ({ app: { getPath: () => native.directory } }));
@@ -65,6 +65,21 @@ function newManager() {
     changed: (state) => onChange?.(state),
   });
 }
+/** Copies at the backup destination, without the local safety copies. */
+const remote = () =>
+  manager.snapshot.entries.filter(
+    (entry) => entry.kind === 'automatic' || entry.kind === 'manual',
+  );
+/** A restore keeps the identity and moves to a revision never used before. */
+const after = (token: { documentId: string; revision: number }) => ({
+  documentId: token.documentId,
+  revision: token.revision + 1,
+});
+const content = (document: ArchiveSession['document']) => ({
+  ...document!,
+  revision: 0,
+  updatedAt: '',
+});
 beforeEach(async () => {
   vi.clearAllMocks();
   const fs =
@@ -110,7 +125,7 @@ it('creates the first automatic backup with defaults and never creates a backup 
   expect(manager.snapshot.latest).toMatchObject({
     revision: 1,
     documentId: current!.token.documentId,
-    verification: 'valid',
+    status: 'ready',
   });
   expect(manager.snapshot.running).toBe(false);
   expect(unwrap(await readPreferences()).backupLast).toMatchObject(
@@ -126,18 +141,18 @@ it('skips duplicates after days closed, backs up one new revision when overdue a
   const first = manager.snapshot.latest!;
   vi.setSystemTime(Date.now() + 8 * 24 * 3600_000);
   await manager.check();
-  expect(manager.snapshot.entries).toHaveLength(1);
+  expect(remote()).toHaveLength(1);
   current = unwrap(
     await saveArchive(current!.path, current!.document!, current!.token),
   );
   await manager.check();
-  expect(manager.snapshot.entries).toHaveLength(2);
+  expect(remote()).toHaveLength(2);
   expect(manager.snapshot.latest!.revision).toBe(2);
   expect(Date.parse(manager.snapshot.latest!.completedAt)).toBeGreaterThan(
     Date.parse(first.completedAt),
   );
   await manager.check();
-  expect(manager.snapshot.entries).toHaveLength(2);
+  expect(remote()).toHaveLength(2);
 });
 it('allows manual identical revisions with automatic disabled and publishes an initial copy on destination change', async () => {
   await manager.check();
@@ -145,14 +160,14 @@ it('allows manual identical revisions with automatic disabled and publishes an i
     await manager.configure({ enabled: false, intervalHours: 6, retention: 5 }),
   );
   await manager.check();
-  expect(manager.snapshot.entries).toHaveLength(1);
+  expect(remote()).toHaveLength(1);
   unwrap(await manager.run());
-  expect(manager.snapshot.entries).toHaveLength(2);
-  const old = manager.snapshot.entries.map((entry) => entry.path);
+  expect(remote()).toHaveLength(2);
+  const old = remote().map((entry) => entry.path);
   const destination = join(root, 'external');
   await mkdir(destination);
   unwrap(await manager.selectDirectory(destination));
-  expect(manager.snapshot.entries).toHaveLength(1);
+  expect(remote()).toHaveLength(1);
   for (const path of old)
     expect((await readFile(path)).length).toBeGreaterThan(0);
 });
@@ -169,13 +184,13 @@ it.each([5, 10] as const)(
       config.destination,
       'Cash-Backups',
       config.installationId,
-      entry.documentId,
+      entry.documentId!,
     );
     const other = join(
       config.destination,
       'Cash-Backups',
       randomUUID(),
-      entry.documentId,
+      entry.documentId!,
     );
     await mkdir(other, { recursive: true });
     const unrelated = join(folder, 'unknown.sqlite');
@@ -189,12 +204,10 @@ it.each([5, 10] as const)(
     await writeFile(foreign, 'foreign');
     const activeBytes = await readFile(current!.path);
     for (let index = 0; index < retention + 2; index++)
-      unwrap(await manager.run());
-    expect(
-      manager.snapshot.entries.filter(
-        (entry) => entry.verification === 'valid',
-      ),
-    ).toHaveLength(retention);
+      unwrap(await manager.run(false));
+    expect(remote().filter((entry) => entry.status === 'ready')).toHaveLength(
+      retention,
+    );
     expect(await readFile(unrelated, 'utf8')).toBe('unknown');
     expect(await readFile(corrupt, 'utf8')).toBe('corrupt');
     expect(await readFile(foreign, 'utf8')).toBe('foreign');
@@ -203,9 +216,13 @@ it.each([5, 10] as const)(
   // Multiple verified SQLite copies and rotation on hosted Windows storage.
   15000,
 );
-it.each(['ENOSPC', 'EACCES', 'ENODEV'])(
+it.each([
+  ['ENOSPC', 'DISK_FULL'],
+  ['EACCES', 'PERMISSION_DENIED'],
+  ['ENODEV', 'BACKUP_FAILED'],
+])(
   'preserves earlier backups and the active database on %s during destination I/O',
-  async (code) => {
+  async (code, expected) => {
     await manager.check();
     const previous = manager.snapshot.latest!;
     const bytes = await readFile(previous.path);
@@ -220,7 +237,7 @@ it.each(['ENOSPC', 'EACCES', 'ENODEV'])(
     });
     expect(await manager.run()).toMatchObject({
       ok: false,
-      error: { code: 'IO' },
+      error: { code: expected },
     });
     expect(await readFile(previous.path)).toEqual(bytes);
     expect(unwrap(await verifyArchiveCopy(current!.path)).header.revision).toBe(
@@ -275,7 +292,7 @@ it('rejects a checksum mismatch without publishing or rotating previous copies',
   });
   expect(await readFile(previous.path)).toEqual(bytes);
   unwrap(await manager.refresh());
-  expect(manager.snapshot.entries).toHaveLength(1);
+  expect(remote()).toHaveLength(1);
 });
 
 it('verifies a changed copy manually and excludes a corrupted file from valid history and rotation', async () => {
@@ -284,12 +301,10 @@ it('verifies a changed copy manually and excludes a corrupted file from valid hi
   await writeFile(previous.path, 'damaged');
   expect((await manager.verify(previous.id)).ok).toBe(false);
   expect(manager.snapshot.latest).toBeNull();
-  expect(manager.snapshot.entries[0]!.verification).toBe('invalid');
+  expect(remote()[0]!.status).toBe('damaged');
   unwrap(await manager.run());
   expect(await readFile(previous.path, 'utf8')).toBe('damaged');
-  expect(
-    manager.snapshot.entries.filter((entry) => entry.verification === 'valid'),
-  ).toHaveLength(1);
+  expect(remote().filter((entry) => entry.status === 'ready')).toHaveLength(1);
 });
 it('rejects destination filesystems without exclusive publication before changing preferences', async () => {
   await manager.check();
@@ -327,11 +342,11 @@ it.each(['EISDIR', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM'])(
         retention: 5,
       }),
     );
-    for (let index = 0; index < 5; index++) unwrap(await manager.run());
+    for (let index = 0; index < 5; index++) unwrap(await manager.run(false));
     expect(manager.snapshot.error).toBeNull();
-    expect(manager.snapshot.entries).toHaveLength(5);
-    for (const entry of manager.snapshot.entries) {
-      expect(entry.verification).toBe('valid');
+    expect(remote()).toHaveLength(5);
+    for (const entry of remote()) {
+      expect(entry.status).toBe('ready');
       expect(unwrap(await verifyArchiveCopy(entry.path)).header).toMatchObject(
         current!.token,
       );
@@ -384,7 +399,7 @@ it('removes a corrupted exclusive publication without rotating previous backups'
   expect((await manager.run()).ok).toBe(false);
   expect(await readFile(previous.path)).toEqual(previousBytes);
   unwrap(await manager.refresh());
-  expect(manager.snapshot.entries).toHaveLength(1);
+  expect(remote()).toHaveLength(1);
   expect(manager.snapshot.latest!.path).toBe(previous.path);
 });
 it('reports rotation failure separately, leaving the new backup and all failed deletions valid', async () => {
@@ -396,7 +411,7 @@ it('reports rotation failure separately, leaving the new backup and all failed d
       retention: 5,
     }),
   );
-  for (let index = 0; index < 4; index++) unwrap(await manager.run());
+  for (let index = 0; index < 4; index++) unwrap(await manager.run(false));
   const original = vi.mocked(rm).getMockImplementation()!;
   vi.mocked(rm).mockImplementation(async (...args) => {
     if (
@@ -406,10 +421,8 @@ it('reports rotation failure separately, leaving the new backup and all failed d
       throw Object.assign(new Error('Denied'), { code: 'EACCES' });
     return original(...args);
   });
-  expect((await manager.run()).ok).toBe(true);
-  expect(
-    manager.snapshot.entries.filter((entry) => entry.verification === 'valid'),
-  ).toHaveLength(6);
+  expect((await manager.run(false)).ok).toBe(true);
+  expect(remote().filter((entry) => entry.status === 'ready')).toHaveLength(6);
   expect(manager.snapshot.warning?.message).toContain('rotazione incompleta');
 });
 it('keeps publication successful when scanning the rotation folder fails afterwards', async () => {
@@ -431,7 +444,7 @@ it('keeps publication successful when scanning the rotation folder fails afterwa
   expect(manager.snapshot.latest!.id).not.toBe(previous.id);
   expect(await readFile(previous.path)).toEqual(bytes);
   unwrap(await manager.refresh());
-  expect(manager.snapshot.entries).toHaveLength(2);
+  expect(remote()).toHaveLength(2);
 });
 
 it('detects deletion of copies and the whole destination without recreating it, then allows explicit recovery', async () => {
@@ -439,10 +452,10 @@ it('detects deletion of copies and the whole destination without recreating it, 
   const first = manager.snapshot.latest!;
   await rm(first.path);
   unwrap(await manager.refresh());
-  expect(manager.snapshot.entries).toHaveLength(0);
+  expect(remote()).toHaveLength(0);
   expect(manager.snapshot.warning?.code).toBe('FILE_NOT_FOUND');
   await manager.check();
-  expect(manager.snapshot.entries).toHaveLength(1);
+  expect(remote()).toHaveLength(1);
   const config = manager.snapshot.config!;
   await rm(config.destination, { recursive: true });
   expect((await manager.refresh()).ok).toBe(false);
@@ -450,7 +463,7 @@ it('detects deletion of copies and the whole destination without recreating it, 
   await manager.check();
   expect(await readdir(root)).not.toContain('backups');
   unwrap(await manager.recreateDirectory());
-  expect(manager.snapshot.latest?.verification).toBe('valid');
+  expect(manager.snapshot.latest?.status).toBe('ready');
 });
 it('waits for saves, protects only persisted changes and prevents simultaneous backups', async () => {
   unwrap(await manager.refresh());
@@ -487,7 +500,7 @@ it('does not retry automatically for an hour after an operation error', async ()
   expect(vi.mocked(link).mock.calls.length).toBe(calls);
   vi.setSystemTime(Date.now() + 3600_001);
   await manager.check();
-  expect(manager.snapshot.latest?.verification).toBe('valid');
+  expect(manager.snapshot.latest?.status).toBe('ready');
 });
 it('cancels cooperatively before publication and cleans incomplete files', async () => {
   onChange = (state) => {
@@ -576,24 +589,21 @@ it('keeps origin identity when the current archive changes during transfer', asy
     ).header,
   ).toMatchObject(origin.token);
   unwrap(await manager.refresh());
-  expect(manager.snapshot.entries).toHaveLength(0);
+  expect(remote()).toHaveLength(0);
 });
-it('restores a selected SQLite file when the active archive has no automatic previous-version copy', async () => {
+it('restores a selected SQLite file to a new archive without touching the source or the active archive', async () => {
   const active = current!;
   const source = join(root, 'selected-backup.sqlite');
   const selected = unwrap(await createArchive(source, createEmptyDocument()));
   closeArchive(source);
   const sourceBytes = await readFile(source);
   const activeBytes = await readFile(active.path);
-  await expect(readFile(backupPathFor(active.path))).rejects.toMatchObject({
-    code: 'ENOENT',
-  });
   const staged = unwrap(await manager.stageRestore(source));
   const restored = unwrap(
     await restoreArchiveCopy(staged.path, join(root, 'restored.sqlite')),
   );
-  expect(restored.document).toEqual(selected.document);
-  expect(restored.token).toEqual(selected.token);
+  expect(content(restored.document)).toEqual(content(selected.document));
+  expect(restored.token).toEqual(after(selected.token));
   expect(restored.token.documentId).not.toBe(active.token.documentId);
   expect(await readFile(source)).toEqual(sourceBytes);
   expect(await readFile(active.path)).toEqual(activeBytes);
@@ -620,30 +630,28 @@ it.each([false, true])(
       await restoreArchiveCopy(staged.path, destination, true),
     );
     expect(restored.path).toBe(destination);
-    expect(restored.token).toEqual(selected.token);
-    expect(restored.document).toEqual(selected.document);
-    const safety = (await readdir(root)).find((file) =>
-      file.includes('.prima-ripristino.'),
-    )!;
-    expect(safety).toBeDefined();
+    expect(restored.token).toEqual(after(selected.token));
+    expect(content(restored.document)).toEqual(content(selected.document));
+    const safety = () =>
+      listLocalCopies(destination).then((copies) =>
+        copies.filter((copy) => copy.reason === 'restore'),
+      );
+    const [replaced] = await safety();
     expect(
-      unwrap(await persistence.openArchive(join(root, safety))).document,
+      unwrap(await persistence.openArchive(replaced!.path)).document,
     ).toEqual(previous);
-    expect(unwrap(await persistence.openArchive(destination)).document).toEqual(
-      selected.document,
-    );
-    expect((await restoreArchiveCopy(staged.path, destination, true)).ok).toBe(
-      true,
-    );
     expect(
-      (await readdir(root)).filter(
-        (file) =>
-          file.includes('.prima-ripristino.') && file.endsWith('.sqlite'),
-      ),
-    ).toHaveLength(2);
+      content(unwrap(await persistence.openArchive(destination)).document),
+    ).toEqual(content(selected.document));
+    const again = unwrap(
+      await restoreArchiveCopy(staged.path, destination, true),
+    );
+    // Consecutive restores never reuse a revision.
+    expect(again.token.revision).toBeGreaterThan(restored.token.revision);
+    expect(await safety()).toHaveLength(2);
     expect(await readFile(source)).toEqual(sourceBytes);
     expect(unwrap(await verifyArchiveCopy(destination)).header).toMatchObject(
-      selected.token,
+      again.token,
     );
     await manager.releaseRestore(staged.path);
   },
@@ -666,7 +674,7 @@ it('rolls back an existing destination if applying the selected backup fails', a
   try {
     expect(
       await restoreArchiveCopy(staged.path, destination, true),
-    ).toMatchObject({ ok: false, error: { code: 'IO' } });
+    ).toMatchObject({ ok: false, error: { code: 'RESTORE_FAILED' } });
     expect(unwrap(await persistence.openArchive(destination)).document).toEqual(
       previous,
     );
@@ -691,7 +699,7 @@ it('creates the default archive when restoring on a clean installation', async (
   const destination = join(root, 'Cash.sqlite');
   expect(
     unwrap(await restoreArchiveCopy(staged.path, destination, true)).token,
-  ).toEqual(token);
+  ).toEqual(after(token));
   expect(await readFile(source)).toEqual(sourceBytes);
   await manager.releaseRestore(staged.path);
 });
@@ -709,14 +717,14 @@ it('restores a verified copy with original identity/revision on a clean installa
   const stage = unwrap(await manager.stageRestore(source));
   const destination = join(root, 'restored.sqlite');
   const restored = unwrap(await restoreArchiveCopy(stage.path, destination));
-  expect(restored.token).toEqual(token);
+  expect(restored.token).toEqual(after(token));
   expect(await readFile(source)).toEqual(bytes);
   expect(await restoreArchiveCopy(stage.path, destination)).toMatchObject({
     ok: false,
     error: { code: 'CONFLICT' },
   });
   expect(unwrap(await verifyArchiveCopy(destination)).header).toMatchObject(
-    token,
+    after(token),
   );
   expect(manager.snapshot.config).toBeNull();
   await rm(join(root, 'preferences.json'));
@@ -725,7 +733,7 @@ it('restores a verified copy with original identity/revision on a clean installa
   const cleanArchive = unwrap(
     await restoreArchiveCopy(clean.path, join(root, 'new-installation.sqlite')),
   );
-  expect(cleanArchive.token).toEqual(token);
+  expect(cleanArchive.token).toEqual(after(token));
   expect(await readdir(root)).not.toContain('preferences.json');
 });
 it.each(['corrupt', 'foreign', 'future'] as const)(
@@ -772,14 +780,14 @@ it('applies the existing SQLite migration only on the restore staging copy', asy
   }
   const bytes = await readFile(source);
   const staged = unwrap(await manager.stageRestore(source));
-  expect(staged.inspection.storageVersion).toBe(5);
-  expect(staged.inspection.header.schemaVersion).toBe(12);
+  expect(staged.inspection.storageVersion).toBe(7);
+  expect(staged.inspection.header.schemaVersion).toBe(13);
   const restored = unwrap(
     await restoreArchiveCopy(
       staged.path,
       join(root, 'migrated-restore.sqlite'),
     ),
   );
-  expect(restored.token).toEqual(token);
+  expect(restored.token).toEqual(after(token));
   expect(await readFile(source)).toEqual(bytes);
 });

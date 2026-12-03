@@ -13,9 +13,10 @@ import {
   importJsonArchive,
   closeAllArchives,
   openArchive,
-  restoreBackup,
+  restoreArchiveCopy,
   saveArchive,
 } from '../../src/native/persistence';
+import { listLocalCopies } from '../../src/native/safety-copies';
 import { previewMigration } from '../../src/native/legacy-import';
 import { isBankExpenseExcluded } from '../../src/domain/bank-expenses';
 
@@ -30,7 +31,7 @@ function fixture() {
       ...meta(),
       date: '2026-10-04',
       description: 'Rinnovo',
-      amount: '1234.56',
+      amount: '-1234.56',
       categoryIds: [category.id],
     },
   ];
@@ -64,12 +65,13 @@ describe('migrazione e persistenza delle esclusioni nello schema 11', () => {
     const preview = await previewMigration(path);
     expect(preview).toMatchObject({
       ok: true,
-      value: { fromVersion: 10, toVersion: 12, blockers: [] },
+      value: { fromVersion: 10, toVersion: 13, blockers: [] },
     });
     if (!preview.ok) throw new Error(preview.error.message);
     expect(preview.value.changes).toEqual([
       expect.stringContaining('non esclude automaticamente'),
       expect.stringContaining('progressivo'),
+      expect.stringContaining('addebiti con importo negativo'),
     ]);
     expect(await readFile(path, 'utf8')).toBe(bytes);
     const migrated = await importJsonArchive(path, `${path}.sqlite`);
@@ -121,7 +123,9 @@ describe('migrazione e persistenza delle esclusioni nello schema 11', () => {
     expect(
       saved.value.document!.bankExpenseCategories[1]!.excludedFromCalculations,
     ).toBe(false);
-    const restored = await restoreBackup(path, saved.value.token);
+    // The session recovery point holds the state before the first save.
+    const [recoveryPoint] = await listLocalCopies(path);
+    const restored = await restoreArchiveCopy(recoveryPoint!.path, path, true);
     if (!restored.ok) throw new Error(restored.error.message);
     expect(
       restored.value.document!.bankExpenses[0]!.excludedFromCalculations,

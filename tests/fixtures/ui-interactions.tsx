@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from '../../src/renderer/App';
 import { state, AppState } from '../../src/renderer/state';
 import { AppShell } from '../../src/renderer/components/Layout';
-import { BackupSettingsPanel } from '../../src/renderer/components/BackupSettingsPanel';
+import { DataBackupPanel } from '../../src/renderer/components/DataBackupPanel';
 import type { BackupConfig, BackupState } from '../../src/shared/backup';
 import { BankCategoryCombobox } from '../../src/renderer/components/BankCategoryCombobox';
 import { ProfileEditor } from '../../src/renderer/components/ProfileEditor';
@@ -156,8 +156,10 @@ export async function runUiChecks() {
             error: null,
             warning: null,
             destinationMissing: false,
+            unprotectedChanges: false,
           }),
       },
+      database: { onState: () => () => {} },
       archive: {
         openLast: () => opening.promise,
         create: async () => {
@@ -744,35 +746,10 @@ export async function runUiChecks() {
         !button('Spese').hasAttribute('data-active'),
       'Expense parent and current page must not both appear selected',
     );
-    await act(async () => appState.save());
-    let selectedRestores = 0;
-    let previousRestores = 0;
-    window.cash.backup.restore = async () => {
-      selectedRestores++;
-      return err({ code: 'CANCELLED', message: 'Selezione annullata.' });
-    };
-    window.cash.archive.restoreBackup = async () => {
-      previousRestores++;
-      return err({ code: 'CANCELLED', message: 'Ripristino annullato.' });
-    };
-    await click(find('[aria-label="Azioni archivio"]'));
-    const menuItem = (label: string) => {
-      const element = [
-        ...document.querySelectorAll<HTMLElement>('[role=menuitem]'),
-      ].find((entry) => entry.textContent?.trim() === label);
-      check(element, 'Missing archive action: ' + label);
-      return element!;
-    };
-    await click(menuItem('Ripristina da backup'));
+    // Database commands live in Impostazioni → Dati e backup only.
     check(
-      selectedRestores === 1 && previousRestores === 0,
-      'File restore invoked automatic previous-version restore',
-    );
-    await click(find('[aria-label="Azioni archivio"]'));
-    await click(menuItem('Ripristina versione precedente'));
-    check(
-      selectedRestores === 1 && previousRestores === 1,
-      'Previous-version restore is not available separately',
+      !document.querySelector('[aria-label="Azioni archivio"]'),
+      'Top bar still duplicates database commands',
     );
     await render(null);
     results.push('navigation');
@@ -862,12 +839,11 @@ export async function runUiChecks() {
     );
     for (const [label, explanation] of [
       ['Come interpretare il valore orario', 'non una tariffa obbligatoria'],
-      ['Netto fiscale stimato', 'Stima interna non contabile'],
-      ['Capacità cliente', 'giorni disponibili'],
-      ['Incassato', 'Obiettivo 2026'],
-      ['Fatturato emesso', 'Obiettivo 2026'],
-      ['Uscite dal conto', 'uscite incluse nei conteggi. Uscite / Incassato'],
-      ['Ancora da versare', 'Totale commercialista: 12.582,66'],
+      ['Capacità Cliente', 'giorni disponibili'],
+      ['Incassato', 'anche per fatture degli anni precedenti'],
+      ['Uscite dai Conti', 'imposte comprese'],
+      ['Imposte da Versare', 'totale del commercialista'],
+      ['Netto Disponibile', 'non il saldo del conto'],
       ['Come leggere il flusso delle spese', 'Più categorie'],
       [
         'Perché i totali delle categorie non sono sommabili',
@@ -1113,7 +1089,7 @@ export async function runUiChecks() {
       ...meta(),
       date: '2026-01-01',
       description: 'Adobe',
-      amount: '10.00',
+      amount: '-10.00',
       categoryIds: [],
     });
     await render(
@@ -1171,10 +1147,13 @@ export async function runUiChecks() {
     );
     check(
       !document.querySelector('[data-slot=skeleton]') &&
-        document.body.innerText.includes('Snapshot precedente') &&
+        document.querySelector('[aria-label="Indicatori principali"]') &&
+        document.querySelector('[aria-label="Sincronizzazione in corso"]') &&
         doc.financialSnapshot === snapshot,
       'Refresh replaced or hid the previous financial snapshot',
     );
+    // A failed sync has ended: AppState clears financialSyncing in its finally block.
+    appState.financialSyncing = false;
     appState.financialSyncError = {
       code: 'IO',
       message: 'Sincronizzazione non riuscita',
@@ -1188,7 +1167,9 @@ export async function runUiChecks() {
       />,
     );
     check(
-      document.body.innerText.includes('Ultimo aggiornamento non riuscito'),
+      document.querySelector(
+        '[aria-label^="Ultimo aggiornamento non riuscito"]',
+      ),
       'Financial sync error hidden',
     );
     await render(null);
@@ -1210,6 +1191,7 @@ export async function runUiChecks() {
       error: null,
       warning: null,
       destinationMissing: false,
+      unprotectedChanges: false,
     };
     appState.backup = backup;
     appState.status = 'Salvato';
@@ -1218,26 +1200,26 @@ export async function runUiChecks() {
       manualBackups++;
       return ok(backup);
     };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
       find('#backup-frequency').hasAttribute('disabled'),
       'Frequency must be disabled with automatic backup off',
     );
     check(
-      !button('Esegui backup ora').disabled,
+      !button('Crea backup ora').disabled,
       'Manual backup unavailable with automatic disabled',
     );
     check(
       document.querySelector('[data-slot=empty]'),
       'Missing backup empty state',
     );
-    await click(button('Esegui backup ora'));
+    await click(button('Crea backup ora'));
     check(manualBackups === 1, 'Manual backup was not invoked');
     appState.backup = { ...backup, running: true, phase: 'snapshot' };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
-      button('Esegui backup ora').disabled &&
-        button('Ripristina da backup').disabled &&
+      button('Crea backup ora').disabled &&
+        button('Ripristina dati').disabled &&
         button('Seleziona cartella').disabled,
       'Incompatible backup actions remained enabled',
     );
@@ -1253,7 +1235,7 @@ export async function runUiChecks() {
       totalBytes: 200,
       bytesCopied: 50,
     };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
       document
         .querySelector('[role=progressbar]')
@@ -1269,7 +1251,7 @@ export async function runUiChecks() {
         action: 'Ricrea o cambia cartella.',
       },
     };
-    await render(<BackupSettingsPanel appState={appState} />);
+    await render(<DataBackupPanel appState={appState} />);
     check(
       document.body.innerText.includes('Cartella backup rimossa') &&
         button('Ricrea cartella') &&
@@ -1279,122 +1261,268 @@ export async function runUiChecks() {
     await render(null);
     results.push('backup-controls');
 
-    doc.bankAccounts = [{ ...meta(), name: 'Fineco' }];
+    const fineco = { ...meta(), name: 'Fineco' };
+    doc.bankAccounts = [fineco];
+    const refund = {
+      ...meta(),
+      date: '2026-01-02',
+      description: 'Rimborso cliente',
+      amount: '25.00',
+      categoryIds: [],
+      accountId: fineco.id,
+    };
+    doc.bankExpenses.push(refund);
     appState.bankExpenseImporting = true;
+    // Import outcomes are toasts raised by the state, never a box in the page.
     appState.bankExpenseImportSummary = {
-      imported: 1,
+      status: 'saved',
       accountName: 'Fineco',
-      duplicates: 2,
-      repeatedInFile: 0,
-      ignoredIncome: 3,
-      skippedPending: 0,
+      added: 1,
+      addedIds: [refund.id],
+      present: 2,
+      skipped: { Autorizzato: 3 },
     };
     await render(
       <BankMovementsView doc={doc} appState={appState} year={2026} />,
     );
+    const tableText = () => document.querySelector('tbody')!.innerText;
     check(
       document.querySelector('[data-slot=spinner]') &&
         document.body.innerText.includes('Importazione in corso') &&
-        document.body.innerText.includes('1 movimenti importati') &&
-        document.body.innerText.includes('Adobe') &&
+        !document.body.innerText.includes('Importazione completata') &&
+        !document.body.innerText.includes('Mostra solo i nuovi movimenti') &&
+        tableText().includes('Adobe') &&
+        !tableText().includes('Rimborso cliente') &&
         document.body.innerText.includes('Importa dai conti'),
-      'Import feedback hid bank rows or original summary',
+      'Import feedback hid bank rows, showed an outcome box in the page or showed credits by default',
     );
+    await choose('[aria-labelledby="bank-direction-filter"]', 'Entrate');
+    check(
+      tableText().includes('Rimborso cliente') &&
+        tableText().includes('Fineco') &&
+        !tableText().includes('Adobe'),
+      'Credit filter or account column missing',
+    );
+    await choose('[aria-labelledby="bank-account-filter"]', 'Senza conto');
+    check(
+      !tableText().includes('Rimborso cliente'),
+      'Account filter kept movements of another account',
+    );
+    await choose('[aria-labelledby="bank-account-filter"]', 'Tutti i conti');
+    await choose('[aria-labelledby="bank-direction-filter"]', 'Uscite');
+    doc.bankExpenses = doc.bankExpenses.filter((row) => row !== refund);
     await render(<BankAccountsSettings doc={doc} appState={appState} />);
     check(
       document.body.innerText.includes('Conti bancari') &&
         document.body.innerText.includes('Fineco') &&
-        document.querySelector('[aria-label="Rinomina Fineco"]') &&
-        document.querySelector('[aria-label="Apri Fineco"]') &&
-        document.body.innerText.includes('Formato: da scegliere') &&
+        document.querySelector('[aria-label="Modifica Fineco"]') &&
+        document.body.innerText.includes('Banca da scegliere') &&
         !document.body.innerText.includes('Importa dai conti'),
       'Bank account settings missing account or management controls',
     );
-    const sampleRows = [
-      ['Export conto'],
-      [
-        'Data_Operazione',
-        'Data_Valuta',
-        'Entrate',
-        'Uscite',
-        'Descrizione',
-        'Descrizione_Completa',
-        'Stato',
-      ],
-      ['', '02/11/2026', '', '-3,50', 'POS', 'Bar Centrale', 'Contabilizzato'],
+    // The single import summary: counts, period, coverage holes, rows to verify.
+    doc.bankAccounts = [
+      {
+        ...fineco,
+        bank: 'Fineco',
+        coverage: [
+          { from: '2026-10-01', to: '2026-10-10' },
+          { from: '2026-10-15', to: '2026-10-31' },
+        ],
+      },
     ];
-    let previews = 0;
-    window.cash.bankExpenses = {
-      importFile: async () =>
-        ok({ rows: [], ignoredIncome: 0, skippedPending: 0 }),
-      openSample: async () => ok({ name: 'prova.xlsx', rows: sampleRows }),
-      previewSample: async () => {
-        previews++;
-        const expense = {
-          date: '2026-11-02',
-          description: 'Bar Centrale',
-          amount: '3.50',
-          time: '09:41',
-        };
-        return ok({
-          rows: [expense],
-          ignoredIncome: 0,
-          skippedPending: 0,
-          outcomes: [{ row: 3, kind: 'expense' as const, expense }],
-        });
+    const known = doc.bankExpenses[0]!;
+    const fresh = {
+      date: '2026-11-02',
+      description: 'Bar Centrale',
+      amount: '-3.50',
+    };
+    let confirmed: unknown;
+    appState.bankExpenseImporting = false;
+    appState.bankExpenseImportSummary = null;
+    appState.confirmBankImport = async (covered) => {
+      confirmed = { covered };
+      return true;
+    };
+    appState.bankImportPreview = {
+      accountId: fineco.id,
+      context: 0,
+      documentId: doc.documentId,
+      statement: {
+        bank: 'Fineco',
+        fileName: 'movimenti.xlsx',
+        rows: [fresh],
+        period: { from: known.date, to: '2026-11-02' },
+        skipped: { Autorizzato: 1 },
+      },
+      plan: {
+        added: [fresh],
+        present: 4,
       },
     };
-    const settle = () =>
-      act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    await click(find('[aria-label="Apri Fineco"]'));
-    check(
-      document.body.innerText.includes('Carica file di prova') &&
-        document.body.innerText.includes('Carica un file di prova') &&
-        button('Salva formato').disabled,
-      'Bank account page missing sample loader or saves without a format',
+    await render(
+      <BankMovementsView doc={doc} appState={appState} year={2026} />,
     );
-    await choose('#bank-import-preset', 'Fineco');
-    check(
-      document.body.innerText.includes('Data_Valuta') &&
-        document.body.innerText.includes('Contabilizzato') &&
-        !button('Salva formato').disabled,
-      'Fineco preset did not fill the import format',
+    const summaryRows = [
+      ...document.querySelectorAll<HTMLTableRowElement>(
+        '[role=dialog] tbody tr',
+      ),
+    ].map((row) =>
+      [...row.cells].map((cell) => cell.textContent?.trim()).join('|'),
     );
-    await click(button('Carica file di prova'));
-    await settle();
     check(
-      previews === 1 &&
-        document.body.innerText.includes('prova.xlsx') &&
-        document.body.innerText.includes('Bar Centrale') &&
-        document.body.innerText.includes('Uscite') &&
-        document.body.innerText.includes('1 spese nuove') &&
-        document.body.innerText.includes('Nuova') &&
-        document.body.innerText.includes('09:41') &&
-        document.body.innerText.includes('Importazione in Cash') &&
-        document.body.innerText.includes('Intestazione alla riga 2') &&
-        document.body.innerText.includes('-3,50'),
-      'Sample file or its result in Cash not shown',
+      document.body.innerText.includes('Importa in Fineco') &&
+        summaryRows[0] === 'Nel file|1|' &&
+        summaryRows[1] === 'Già presenti|4|' &&
+        summaryRows[2] === 'Nuovi da importare|1|' &&
+        summaryRows[3]?.startsWith('Uscite|1|') &&
+        summaryRows[4]?.startsWith('Entrate|0|') &&
+        summaryRows[5] === 'Non definitivi (Autorizzato), esclusi|1|' &&
+        document.body.innerText.includes('Dichiarato nel file') &&
+        !document.body.innerText.includes('Da verificare') &&
+        document.body.innerText.includes('Mancano') &&
+        document.body.innerText.includes('Scarica il prossimo file dal'),
+      'Import summary missing counts, period or holes: ' +
+        JSON.stringify(summaryRows),
     );
-    await click(find('[aria-label="Collega Uscite"]'));
-    const signed = [
-      ...document.querySelectorAll<HTMLElement>('[role=menuitemcheckbox]'),
-    ].find((entry) => entry.textContent?.includes('Importo con segno'));
-    check(signed, 'Header menu missing the Cash fields');
-    await click(signed!);
-    await settle();
+    const confirm = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button'),
+    ].find((entry) => entry.textContent?.trim() === 'Importa');
+    check(confirm && !confirm.disabled, 'Import summary cannot be confirmed');
+    await click(confirm!);
     check(
-      document.body.innerText.includes('Personalizzato') &&
-        document.body.innerText.includes('Importo con segno (+/−)'),
-      'Choosing a Cash field from the header did not change the mapping',
+      JSON.stringify(confirmed) ===
+        JSON.stringify({
+          covered: { from: known.date, to: '2026-11-02' },
+        }),
+      'Import summary confirmed another period: ' + JSON.stringify(confirmed),
     );
-    await click(button('Conti bancari'));
-    check(
-      document.querySelector('[aria-label="Apri Fineco"]'),
-      'Back button did not return to the account list',
-    );
+    appState.bankImportPreview = null;
     results.push('bank-import');
+    await render(null);
+
+    // A movement's category opens what assigned it; saves go through AppState.
+    const ruleDoc = createEmptyDocument();
+    const software = { ...meta(), name: 'Software' };
+    const travel = { ...meta(), name: 'Trasferte' };
+    const personal = { ...meta(), name: 'Personali' };
+    ruleDoc.bankExpenseCategories.push(software, travel, personal);
+    ruleDoc.bankExpenseRules.push(
+      { ...meta(), matchText: 'adobe', categoryId: software.id },
+      { ...meta(), matchText: 'paypal', categoryId: travel.id },
+      { ...meta(), matchText: 'paypal adobe', categoryId: travel.id },
+    );
+    ruleDoc.bankExpenses.push({
+      ...meta(),
+      date: '2026-03-01',
+      description: 'PAYPAL *ADOBE',
+      amount: '-12.00',
+      categoryIds: [personal.id, software.id],
+      excludedFromCalculations: true,
+    });
+    const ruleState = new AppState();
+    ruleState.acceptNativeSession(session(ruleDoc));
+    const movementsView = () => (
+      <TooltipProvider>
+        <BankMovementsView
+          doc={ruleState.document!}
+          appState={ruleState}
+          year={2026}
+        />
+      </TooltipProvider>
+    );
+    const unsubscribeRules = ruleState.subscribe(() => {
+      root.render(
+        <CSPProvider disableStyleElements>{movementsView()}</CSPProvider>,
+      );
+    });
+    try {
+      await render(movementsView());
+      check(
+        !/\b(Auto|Manuale)\b/.test(document.querySelector('tbody')!.innerText),
+        'Category source still shown as visible text',
+      );
+      for (const [label, source] of [
+        [
+          'Software',
+          'Assegnata a mano e dalla regola «adobe»: modifica regola',
+        ],
+        ['Trasferte', 'Assegnata da 2 regole: scegli quale modificare'],
+        ['Personali', 'Assegnata a mano: modifica categorie'],
+      ] as const) {
+        const trigger = button(label);
+        await act(async () => trigger.focus());
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        });
+        const tooltip = document.getElementById(
+          trigger.getAttribute('aria-describedby') ?? '',
+        );
+        check(
+          tooltip?.getAttribute('role') === 'tooltip' &&
+            tooltip.textContent?.includes(source),
+          'Category source tooltip missing: ' + label,
+        );
+        await key(trigger, 'Escape');
+        await act(async () => trigger.blur());
+      }
+      const movementState = () => {
+        const [row] = ruleState.document!.bankExpenses;
+        return JSON.stringify([
+          row!.categoryIds,
+          row!.excludedFromCalculations,
+          row!.updatedAt,
+        ]);
+      };
+      const movementBefore = movementState();
+      await click(button('Software'));
+      check(
+        (find('#bank-rule-text') as HTMLInputElement).value === 'adobe' &&
+          document.body.innerText.includes('Modifica regola') &&
+          document.body.innerText.includes('PAYPAL *ADOBE'),
+        'Category did not open the rule that assigned it',
+      );
+      await fill('#bank-rule-text', 'adobe systems');
+      await click(button('Conferma modifiche'));
+      check(
+        !document.querySelector('#bank-rule-text') &&
+          ruleState.document!.bankExpenseRules.length === 3 &&
+          ruleState.document!.bankExpenseRules[0]!.matchText ===
+            'adobe systems',
+        'Rule edit from the movements was not saved: ' +
+          JSON.stringify(ruleState.error),
+      );
+      check(
+        movementState() === movementBefore,
+        'Rule edit changed manual categories or exclusion of the movement',
+      );
+      await click(button('Trasferte'));
+      const choices = [
+        ...document.querySelectorAll<HTMLElement>('[role=menuitem]'),
+      ];
+      check(
+        choices.map((item) => item.textContent?.trim()).join('|') ===
+          '«paypal»|«paypal adobe»',
+        'Rule choice menu missing the matching rules',
+      );
+      await click(choices[1]!);
+      check(
+        (find('#bank-rule-text') as HTMLInputElement).value === 'paypal adobe',
+        'Chosen rule did not open',
+      );
+      await click(button('Annulla'));
+      await click(button('Personali'));
+      check(
+        document.body.innerText.includes('Categorie manuali') &&
+          !document.querySelector('#bank-rule-text') &&
+          !/\bAuto\b/.test(document.body.innerText),
+        'Manual category did not open the manual categories',
+      );
+      await click(button('Annulla'));
+    } finally {
+      unsubscribeRules();
+    }
+    results.push('bank-category-source');
     await render(null);
 
     // Keep the view subscribed to the real AppState: mutations replace the document.
@@ -1685,7 +1813,7 @@ export async function runQuoteClientLayoutChecks() {
       const button = document.querySelector<HTMLButtonElement>(
         'button:has(.lucide-user-round)',
       )!;
-      const grid = button.closest('[data-slot=card-content]')!;
+      const grid = button.closest('[data-quote-properties]')!;
       const bounds = button.getBoundingClientRect();
       check(
         button.scrollWidth <= button.clientWidth,
@@ -1738,7 +1866,7 @@ export async function runFinancialFlowChecks() {
       ...meta(),
       date: '2026-01-01',
       description: 'Spese operative',
-      amount: '10000.00',
+      amount: '-10000.00',
       categoryIds: [],
     },
   ];
@@ -1767,10 +1895,13 @@ export async function runFinancialFlowChecks() {
         await new Promise(requestAnimationFrame);
     });
   };
+  // The flow card is the one with the fullscreen toggle, wherever the layout places it.
   const card = () =>
-    document.querySelector<HTMLElement>(
-      '[aria-label="Flussi"] [data-slot="card"]',
-    )!;
+    document
+      .querySelector(
+        '[aria-label="Apri a pieno schermo"], [aria-label="Esci da pieno schermo"]',
+      )!
+      .closest<HTMLElement>('[data-slot="card"]')!;
   const checkFit = () => {
     const chart = card().querySelector<HTMLElement>('[data-slot="chart"]')!;
     const viewport = chart.parentElement!;

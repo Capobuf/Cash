@@ -35,6 +35,7 @@ describe('apertura archivio con schema più recente', () => {
       const save = vi.fn();
       vi.stubGlobal('window', {
         cash: {
+          database: { onState: () => () => {} },
           backup: {
             onState: () => () => {},
             getState: async () =>

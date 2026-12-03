@@ -14,22 +14,40 @@ import {
 } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { constants } from 'node:fs';
-import { err, ok, type CashError, type Result } from '../domain/model';
-import type { ArchiveSession } from '../shared/archive';
-import type { BackupConfig, BackupEntry, BackupState } from '../shared/backup';
+import {
+  err,
+  ok,
+  type CashError,
+  type CashErrorCode,
+  type Result,
+} from '../domain/model';
+import type { ArchiveSession, ConcurrencyToken } from '../shared/archive';
+import {
+  isRestorable,
+  type BackupConfig,
+  type BackupEntry,
+  type BackupState,
+} from '../shared/backup';
 import {
   backupConfigSchema,
   readPreferences,
   updatePreferences,
 } from './preferences';
 import {
+  checkArchiveCopy,
   snapshotArchive,
   verifyArchiveCopy,
   waitForArchiveSaves,
   prepareRestoreCopy,
 } from './persistence';
+import { databaseError, logEvent } from './diagnostics';
+import { dateOfStamp, listLocalCopies, stampOf } from './safety-copies';
 
-const managedName = /^Cash-(\d{8}T\d{9}Z)-rev(\d+)-([a-f0-9-]{36})\.sqlite$/;
+// Up to v0.1.7 every copy was automatic; manual copies add a suffix.
+const managedName =
+  /^Cash-(\d{8}T\d{9}Z)-rev(\d+)-([a-f0-9-]{36})(-manual)?\.sqlite$/;
+// Verification time per refresh; the rest stays 'pending' until the next one.
+const SCAN_BUDGET = 3000;
 const partialName = /^\.Cash-[a-f0-9-]{36}\.incomplete$/;
 const stageName =
   /^\.{1,2}Cash-[a-f0-9-]{36}\.sqlite(?:\.[a-f0-9-]{36}\.tmp|\.schema-v\d+\.[a-f0-9-]{36}\.sqlite)?(?:-wal|-shm)?$/;
@@ -39,31 +57,36 @@ const cancelled = () =>
     source: 'backup',
     message: 'Backup interrotto. Le copie precedenti sono conservate.',
   });
-function error(cause: unknown, message: string): CashError {
+function error(
+  cause: unknown,
+  message: string,
+  fallback: CashErrorCode = 'BACKUP_FAILED',
+): CashError {
+  const problem = databaseError(cause, fallback, message, 'backup');
   return {
-    code:
-      (cause as NodeJS.ErrnoException)?.code === 'ENOENT'
-        ? 'FILE_NOT_FOUND'
-        : 'IO',
-    source: 'backup',
-    message,
+    ...problem,
     action:
-      'Verifica spazio, permessi e disponibilità della cartella, poi riprova o cambia destinazione.',
-    details: [String(cause)],
+      problem.code === 'DISK_FULL' || problem.code === 'PERMISSION_DENIED'
+        ? problem.action
+        : 'Verifica spazio, permessi e disponibilità della cartella, poi riprova o cambia destinazione.',
   };
 }
 function unwrap<T>(result: Result<T>): T {
   if (!result.ok) throw result.error;
   return result.value;
 }
-function caught(cause: unknown, message: string): CashError {
+function caught(
+  cause: unknown,
+  message: string,
+  fallback?: CashErrorCode,
+): CashError {
   return cause &&
     typeof cause === 'object' &&
     'message' in cause &&
     'code' in cause &&
     !('stack' in cause)
     ? { ...(cause as CashError), source: 'backup' }
-    : error(cause, message);
+    : error(cause, message, fallback);
 }
 export async function checksum(
   path: string,
@@ -188,6 +211,12 @@ interface BackupServices {
   defaultDestination: string;
   stagingRoot: string;
   changed(state: BackupState): void;
+  /** Protection problems of the open archive that did not block saving. */
+  localWarnings?(): CashError[];
+}
+interface CatalogContext {
+  documentId?: string;
+  archivePath?: string;
 }
 
 export class BackupManager {
@@ -195,6 +224,7 @@ export class BackupManager {
     config: null,
     running: false,
     latest: null,
+    unprotectedChanges: false,
     nextAt: null,
     entries: [],
     error: null,
@@ -243,22 +273,32 @@ export class BackupManager {
   private staging(config: BackupConfig): string {
     return join(this.services.stagingRoot, config.installationId);
   }
+  /** The saved state is in the latest verified copy: same identity, revision and time. */
+  private protects(session: ArchiveSession): boolean {
+    const latest = this.state.latest;
+    return Boolean(
+      latest &&
+      latest.documentId === session.token.documentId &&
+      latest.revision === session.token.revision &&
+      latest.updatedAt === session.document?.updatedAt,
+    );
+  }
   private recalculate(): void {
     const session = this.services.current();
     this.state.currentRevision = session?.token.revision;
     const { config, latest } = this.state;
+    this.state.unprotectedChanges = Boolean(
+      session?.document && !session.readOnly && !this.protects(session),
+    );
     this.state.nextAt =
-      config?.enabled &&
-      session?.document &&
-      !session.readOnly &&
-      (!latest || latest.revision !== session.token.revision)
+      config?.enabled && this.state.unprotectedChanges
         ? new Date(
             Math.max(
               latest
                 ? Date.parse(latest.completedAt) +
                     config.intervalHours * 3600_000
                 : 0,
-              this.retryAfter.get(session.token.documentId) ?? 0,
+              this.retryAfter.get(session!.token.documentId) ?? 0,
               Date.now(),
             ),
           ).toISOString()
@@ -294,98 +334,168 @@ export class BackupManager {
     this.refreshQueue = result.catch(() => undefined);
     return result;
   }
+  /** Which archive the catalog describes: the open one, else the last one used. */
+  private async context(): Promise<{
+    config: BackupConfig | null;
+    context: CatalogContext;
+  }> {
+    const session = this.services.current();
+    if (session)
+      return {
+        config: await this.initialize(),
+        context: {
+          documentId: session.token.documentId,
+          archivePath: session.path,
+        },
+      };
+    // Without an archive (clean installation or archive that does not open)
+    // only an existing configuration is read: nothing is created here.
+    const preferences = unwrap(await readPreferences());
+    this.registeredLast = preferences.backupLast ?? null;
+    if (preferences.backup) this.state.config ??= preferences.backup;
+    const archivePath = preferences.lastArchivePath;
+    return {
+      config: this.state.config,
+      context: {
+        documentId: preferences.backupLast?.documentId,
+        archivePath: archivePath?.toLowerCase().endsWith('.sqlite')
+          ? archivePath
+          : undefined,
+      },
+    };
+  }
   private async refreshNow(): Promise<Result<BackupState>> {
     if (this.busy) {
       this.recalculate();
       return ok(this.snapshot);
     }
-    if (!this.services.current()) return ok(this.snapshot);
+    let catalog: Awaited<ReturnType<BackupManager['context']>>;
     try {
-      const config = await this.initialize();
-      const session = this.services.current();
-      if (!session) return ok(this.snapshot);
-      const context = `${config.destination}|${session.token.documentId}`;
-      const previousLatest =
-        context === this.lastScanContext ? this.state.latest : null;
-      if (context !== this.lastScanContext) {
-        this.state.entries = [];
-        this.state.latest = null;
-        this.state.warning = null;
-        this.lastScanContext = context;
-      }
-      await directoryExists(config.destination);
-      this.state.destinationMissing = false;
-      if (this.state.error?.field === 'backup.destination')
-        this.state.error = null;
-      const stage = this.staging(config);
-      await mkdir(stage, { recursive: true });
-      await this.cleanup(stage, stageName);
-      const restoreStage = join(this.services.stagingRoot, 'restore');
-      if (!this.services.blocked()) {
-        try {
-          await this.cleanup(restoreStage, stageName);
-        } catch (cause) {
-          if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
-        }
-      }
-      const entries = await this.scan(config, session.token.documentId);
-      this.state.entries = entries;
-      this.state.latest =
-        entries.find((entry) => entry.verification === 'valid') ?? null;
-      if (
-        (previousLatest &&
-          !entries.some((entry) => entry.id === previousLatest.id)) ||
-        (this.registeredLast?.documentId === session.token.documentId &&
-          dirname(this.registeredLast.path) ===
-            this.folder(config, session.token.documentId) &&
-          !entries.some((entry) => entry.path === this.registeredLast!.path))
-      )
-        this.state.warning = {
-          code: 'FILE_NOT_FOUND',
-          source: 'backup',
-          message: 'L’ultimo backup non è più presente.',
-          action:
-            'Esegui un nuovo backup oppure verifica le copie ancora disponibili.',
-        };
-      if (entries.some((entry) => entry.verification === 'invalid'))
-        this.state.warning = {
-          code: 'VALIDATION',
-          source: 'backup',
-          message:
-            'Una copia non supera la verifica. Non verrà eliminata dalla rotazione.',
-          action:
-            'Verifica la copia e scegli una copia valida per il ripristino.',
-        };
-      if (
-        this.state.latest &&
-        this.registeredLast?.path !== this.state.latest.path
-      ) {
-        const { path, completedAt, documentId, revision } = this.state.latest;
-        const metadata = { path, completedAt, documentId, revision };
-        const saved = await updatePreferences({ backupLast: metadata });
-        if (saved.ok) this.registeredLast = metadata;
-        else
-          this.state.warning = {
-            ...saved.error,
-            source: 'backup',
-            action:
-              'La copia è valida. Correggi le preferenze e aggiorna la cronologia.',
-          };
-      }
-      this.recalculate();
-      this.emit();
-      return ok(this.snapshot);
+      catalog = await this.context();
     } catch (cause) {
-      const problem = caught(cause, 'Destinazione backup non disponibile.');
+      const problem = caught(cause, 'Configurazione backup non leggibile.');
       this.state.error = problem;
-      this.state.error.field = 'backup.destination';
-      this.state.destinationMissing = problem.code === 'FILE_NOT_FOUND';
+      this.emit();
+      return err(problem);
+    }
+    const { config, context } = catalog;
+    if (!config && !context.archivePath) return ok(this.snapshot);
+    const deadline = Date.now() + SCAN_BUDGET;
+    const key = `${config?.destination}|${context.documentId}|${context.archivePath}`;
+    const previousLatest =
+      key === this.lastScanContext ? this.state.latest : null;
+    if (key !== this.lastScanContext) {
       this.state.entries = [];
       this.state.latest = null;
+      this.state.warning = null;
+      this.lastScanContext = key;
+    }
+    let local: BackupEntry[] = [];
+    try {
+      local = context.archivePath
+        ? await this.scanLocal(context.archivePath, deadline)
+        : [];
+    } catch (cause) {
+      this.state.warning = error(
+        cause,
+        'Copie di sicurezza locali non leggibili.',
+        'BACKUP_UNAVAILABLE',
+      );
+    }
+    let remote: BackupEntry[] = [];
+    let problem: CashError | null = null;
+    if (config && context.documentId) {
+      try {
+        await directoryExists(config.destination);
+        this.state.destinationMissing = false;
+        if (this.state.error?.field === 'backup.destination')
+          this.state.error = null;
+        const stage = this.staging(config);
+        await mkdir(stage, { recursive: true });
+        await this.cleanup(stage, stageName);
+        const restoreStage = join(this.services.stagingRoot, 'restore');
+        if (!this.services.blocked()) {
+          try {
+            await this.cleanup(restoreStage, stageName);
+          } catch (cause) {
+            if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+          }
+        }
+        remote = await this.scan(config, context.documentId, deadline);
+      } catch (cause) {
+        problem = caught(
+          cause,
+          'Destinazione backup non disponibile.',
+          'BACKUP_UNAVAILABLE',
+        );
+        problem.field = 'backup.destination';
+        this.state.error = problem;
+        this.state.destinationMissing = problem.code === 'FILE_NOT_FOUND';
+      }
+    }
+    this.state.entries = [...remote, ...local].sort(
+      (a, b) =>
+        b.completedAt.localeCompare(a.completedAt) || b.id.localeCompare(a.id),
+    );
+    this.state.latest =
+      remote.find((entry) => entry.status === 'ready') ?? null;
+    if (problem) {
       this.recalculate();
       this.emit();
       return err(problem);
     }
+    if (
+      config &&
+      context.documentId &&
+      ((previousLatest &&
+        !remote.some((entry) => entry.id === previousLatest.id)) ||
+        (this.registeredLast?.documentId === context.documentId &&
+          dirname(this.registeredLast.path) ===
+            this.folder(config, context.documentId) &&
+          !remote.some((entry) => entry.path === this.registeredLast!.path)))
+    )
+      this.state.warning = {
+        code: 'FILE_NOT_FOUND',
+        source: 'backup',
+        message: 'L’ultimo backup non è più presente.',
+        action:
+          'Esegui un nuovo backup oppure verifica le copie ancora disponibili.',
+      };
+    if (this.state.entries.some((entry) => entry.status === 'damaged'))
+      this.state.warning = {
+        code: 'DB_CORRUPT',
+        source: 'backup',
+        message:
+          'Una copia risulta danneggiata. Non verrà eliminata automaticamente.',
+        action: 'Scegli un’altra copia per il ripristino.',
+      };
+    const localWarning = this.services.localWarnings?.()[0];
+    if (localWarning) this.state.warning ??= localWarning;
+    if (
+      this.services.current() &&
+      this.state.latest &&
+      this.registeredLast?.path !== this.state.latest.path
+    ) {
+      const { path, completedAt, documentId, revision } = this.state.latest;
+      const metadata = {
+        path,
+        completedAt,
+        documentId: documentId!,
+        revision: revision!,
+      };
+      const saved = await updatePreferences({ backupLast: metadata });
+      if (saved.ok) this.registeredLast = metadata;
+      else
+        this.state.warning = {
+          ...saved.error,
+          source: 'backup',
+          action:
+            'La copia è valida. Correggi le preferenze e aggiorna la cronologia.',
+        };
+    }
+    this.recalculate();
+    this.emit();
+    return ok(this.snapshot);
   }
   private async cleanup(directory: string, pattern: RegExp): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -401,9 +511,92 @@ export class BackupManager {
       }
     }
   }
+  /** Classifies a copy read-only; cached until the file changes. */
+  private async describe(
+    base: Pick<
+      BackupEntry,
+      | 'id'
+      | 'path'
+      | 'kind'
+      | 'reason'
+      | 'completedAt'
+      | 'documentId'
+      | 'revision'
+    >,
+    deadline: number,
+    expected?: ConcurrencyToken,
+  ): Promise<BackupEntry | null> {
+    let info;
+    try {
+      info = await stat(base.path);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      return {
+        ...base,
+        size: 0,
+        status: 'unavailable',
+        error: error(cause, 'Copia non accessibile.', 'BACKUP_UNAVAILABLE'),
+      };
+    }
+    const signature = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    const cached = this.verified.get(base.path);
+    if (cached?.signature === signature)
+      return { ...cached.entry, completedAt: base.completedAt };
+    if (Date.now() > deadline)
+      return { ...base, size: info.size, status: 'pending' };
+    const check = await checkArchiveCopy(base.path, expected);
+    let sha256: string | undefined;
+    if (check.status !== 'unavailable')
+      sha256 = await checksum(base.path).then(
+        (sum) => sum.hash,
+        () => undefined,
+      );
+    const header = check.inspection?.header;
+    const entry: BackupEntry = {
+      ...base,
+      size: info.size,
+      status: check.status,
+      ...(header
+        ? {
+            documentId: header.documentId,
+            revision: header.revision,
+            updatedAt: header.updatedAt,
+            schemaVersion: header.schemaVersion,
+            storageVersion: check.inspection!.storageVersion,
+          }
+        : {}),
+      ...(sha256 ? { sha256 } : {}),
+      ...(check.error ? { error: check.error } : {}),
+    };
+    if (entry.status !== 'unavailable')
+      this.verified.set(base.path, { signature, entry });
+    return entry;
+  }
+  private async scanLocal(
+    archivePath: string,
+    deadline: number,
+  ): Promise<BackupEntry[]> {
+    const entries: BackupEntry[] = [];
+    for (const copy of await listLocalCopies(archivePath)) {
+      const entry = await this.describe(
+        {
+          id: `local:${copy.kind}:${copy.name}`,
+          path: copy.path,
+          kind: copy.kind,
+          ...(copy.reason ? { reason: copy.reason } : {}),
+          completedAt: copy.createdAt,
+          ...(copy.revision ? { revision: copy.revision } : {}),
+        },
+        deadline,
+      );
+      if (entry) entries.push(entry);
+    }
+    return entries;
+  }
   private async scan(
     config: BackupConfig,
     documentId: string,
+    deadline = Infinity,
   ): Promise<BackupEntry[]> {
     const folder = this.folder(config, documentId);
     let files;
@@ -425,47 +618,43 @@ export class BackupManager {
       const match = managedName.exec(file.name);
       if (!file.isFile() || !match) continue;
       const stamp = match[1]!;
-      const completedAt = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}.${stamp.slice(15, 18)}Z`;
+      const completedAt = dateOfStamp(stamp);
       if (
         !Number.isFinite(Date.parse(completedAt)) ||
-        new Date(completedAt).toISOString().replace(/[-:.]/g, '') !== stamp
+        stampOf(new Date(completedAt)) !== stamp
       )
         continue;
       const path = join(folder, file.name);
-      let info;
-      try {
-        info = await stat(path);
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw cause;
-      }
-      const signature = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-      const cached = this.verified.get(path);
-      if (cached?.signature === signature) {
-        entries.push(cached.entry);
-        continue;
-      }
       const revision = Number(match[2]);
-      const verified = await verifyArchiveCopy(path, { documentId, revision });
-      const entry: BackupEntry = {
-        id: file.name,
-        path,
-        completedAt:
-          this.registeredLast?.path === path
-            ? this.registeredLast.completedAt
-            : completedAt,
-        documentId,
-        revision,
-        size: info.size,
-        verification: verified.ok ? 'valid' : 'invalid',
-        ...(!verified.ok ? { error: verified.error } : {}),
-      };
-      this.verified.set(path, { signature, entry });
-      entries.push(entry);
+      const entry = await this.describe(
+        {
+          id: file.name,
+          path,
+          kind: match[4] ? 'manual' : 'automatic',
+          completedAt:
+            this.registeredLast?.path === path
+              ? this.registeredLast.completedAt
+              : completedAt,
+          documentId,
+          revision,
+        },
+        deadline,
+        { documentId, revision },
+      );
+      if (entry) entries.push(entry);
     }
     return entries.sort(
       (a, b) =>
         b.completedAt.localeCompare(a.completedAt) || b.id.localeCompare(a.id),
+    );
+  }
+  /** Highest revision any known copy of this archive holds. */
+  knownRevision(documentId: string): number {
+    return Math.max(
+      0,
+      ...this.state.entries
+        .filter((entry) => entry.documentId === documentId)
+        .map((entry) => entry.revision ?? 0),
     );
   }
   async check(): Promise<void> {
@@ -500,7 +689,7 @@ export class BackupManager {
     if (!config.enabled) return;
     if (
       latest &&
-      (latest.revision === session.token.revision ||
+      (this.protects(this.services.current() ?? session) ||
         Date.parse(latest.completedAt) + config.intervalHours * 3600_000 >
           Date.now())
     )
@@ -587,7 +776,7 @@ export class BackupManager {
       unwrap(await snapshotArchive(origin.path, local, token));
       this.cancellation();
       this.phase('verifying');
-      unwrap(await verifyArchiveCopy(local, token));
+      const inspection = unwrap(await verifyArchiveCopy(local, token));
       const original = await checksum(local);
       this.cancellation();
       partial = join(folder, `.Cash-${randomUUID()}.incomplete`);
@@ -620,8 +809,7 @@ export class BackupManager {
       unwrap(await verifyArchiveCopy(partial, token));
       this.cancellation();
       this.phase('completing');
-      const publicationAt = new Date().toISOString();
-      const id = `Cash-${publicationAt.replace(/[-:.]/g, '')}-rev${token.revision}-${randomUUID()}.sqlite`;
+      const id = `Cash-${stampOf(new Date())}-rev${token.revision}-${randomUUID()}${manual ? '-manual' : ''}.sqlite`;
       const finalPath = join(folder, id);
       await publishBackup(partial, finalPath);
       try {
@@ -640,11 +828,22 @@ export class BackupManager {
       const entry: BackupEntry = {
         id,
         path: finalPath,
+        kind: manual ? 'manual' : 'automatic',
         completedAt,
         ...token,
+        updatedAt: inspection.header.updatedAt,
+        schemaVersion: inspection.header.schemaVersion,
+        storageVersion: inspection.storageVersion,
         size: original.size,
-        verification: 'valid',
+        sha256: original.hash,
+        status: 'ready',
       };
+      void logEvent({
+        operation: manual ? 'backup-manual' : 'backup-automatic',
+        outcome: 'ok',
+        storageVersion: inspection.storageVersion,
+        detail: { bytes: original.size },
+      });
       const registration = await updatePreferences({
         backupLast: { completedAt, path: finalPath, ...token },
       });
@@ -660,9 +859,13 @@ export class BackupManager {
       this.state.error = null;
       try {
         const entries = await this.scan(config, token.documentId);
-        // Rotate only after exclusive publication and verification of the new copy.
+        // Rotate only after exclusive publication and verification of the new
+        // copy, and only verified automatic copies: manual, safety, historic
+        // and unverified copies are never removed here.
         const obsolete = entries
-          .filter((item) => item.verification === 'valid')
+          .filter(
+            (item) => item.kind === 'automatic' && item.status === 'ready',
+          )
           .slice(config.retention);
         for (const item of obsolete) {
           if (this.abort) {
@@ -682,8 +885,8 @@ export class BackupManager {
           )
             continue;
           const checked = await verifyArchiveCopy(item.path, {
-            documentId: item.documentId,
-            revision: item.revision,
+            documentId: item.documentId!,
+            revision: item.revision!,
           });
           if (!checked.ok) continue;
           try {
@@ -697,27 +900,33 @@ export class BackupManager {
           }
         }
         if (this.services.current()?.token.documentId === token.documentId) {
-          this.state.entries = await this.scan(config, token.documentId);
+          const remote = await this.scan(config, token.documentId);
+          this.state.entries = [
+            ...remote,
+            ...this.state.entries.filter(
+              (item) => item.kind === 'safety' || item.kind === 'legacy',
+            ),
+          ].sort(
+            (a, b) =>
+              b.completedAt.localeCompare(a.completedAt) ||
+              b.id.localeCompare(a.id),
+          );
           this.state.latest =
-            this.state.entries.find((item) => item.verification === 'valid') ??
-            null;
-          if (!this.state.entries.some((item) => item.id === entry.id))
+            remote.find((item) => item.status === 'ready') ?? null;
+          if (!remote.some((item) => item.id === entry.id))
             this.state.warning = {
               code: 'FILE_NOT_FOUND',
               source: 'backup',
               message: 'La copia appena creata non è più disponibile.',
               action: 'Verifica la cartella e aggiorna la cronologia.',
             };
-          else if (
-            this.state.entries.some((item) => item.verification === 'invalid')
-          )
+          else if (this.state.entries.some((item) => item.status === 'damaged'))
             this.state.warning ??= {
-              code: 'VALIDATION',
+              code: 'DB_CORRUPT',
               source: 'backup',
               message:
-                'Una copia non supera la verifica. Non verrà eliminata dalla rotazione.',
-              action:
-                'Verifica la copia e scegli una copia valida per il ripristino.',
+                'Una copia risulta danneggiata. Non verrà eliminata automaticamente.',
+              action: 'Scegli un’altra copia per il ripristino.',
             };
         }
       } catch (cause) {
@@ -743,6 +952,12 @@ export class BackupManager {
           ? 'Backup manuale non riuscito.'
           : 'Backup automatico non riuscito.',
       );
+      void logEvent({
+        operation: manual ? 'backup-manual' : 'backup-automatic',
+        outcome: 'error',
+        error: problem,
+        recoverable: true,
+      });
       this.state.error = problem;
       this.state.destinationMissing = problem.code === 'FILE_NOT_FOUND';
       if (origin)
@@ -803,7 +1018,7 @@ export class BackupManager {
     const refreshed = await this.refresh();
     if (!refreshed.ok) return refreshed;
     if (initial && this.services.current()?.document) {
-      if (!this.services.dirty()) return this.run(true);
+      if (!this.services.dirty()) return this.run(false);
       this.initialPending = true;
     }
     await this.check();
@@ -852,14 +1067,16 @@ export class BackupManager {
     }, true);
   }
   async managedEntry(id: string): Promise<Result<BackupEntry>> {
-    if (typeof id !== 'string' || !managedName.test(id))
+    if (typeof id !== 'string' || !id)
       return err({
         code: 'VALIDATION',
         source: 'backup',
         message: 'Seleziona una copia nella cronologia.',
       });
     const refreshed = await this.refresh();
-    if (!refreshed.ok) return refreshed;
+    // Without a reachable destination the local copies are still listed.
+    if (!refreshed.ok && !this.state.entries.length) return refreshed;
+    // Ids are matched against the scanned catalog, never used as paths.
     const entry = this.state.entries.find((entry) => entry.id === id);
     return entry
       ? ok(entry)
@@ -889,39 +1106,69 @@ export class BackupManager {
     try {
       const entry = selected.value;
       this.verified.delete(entry.path);
-      const verified = await verifyArchiveCopy(entry.path, {
-        documentId: entry.documentId,
-        revision: entry.revision,
-      });
-      if (!verified.ok && verified.error.code === 'FILE_NOT_FOUND')
+      let next = await this.describe(
+        entry,
+        Infinity,
+        entry.kind === 'automatic' || entry.kind === 'manual'
+          ? { documentId: entry.documentId!, revision: entry.revision! }
+          : undefined,
+      );
+      if (next?.status === 'needs-migration') {
+        // Deep check: the migration runs on a temporary copy, never on the original.
+        const staged = await this.stageRestore(entry.path);
+        if (staged.ok) await this.releaseRestore(staged.value.path);
+        next = staged.ok
+          ? { ...next, status: 'migratable' }
+          : {
+              ...next,
+              status:
+                staged.error.code === 'SCHEMA_UNSUPPORTED'
+                  ? 'unsupported'
+                  : staged.error.code === 'DISK_FULL' ||
+                      staged.error.code === 'PERMISSION_DENIED'
+                    ? 'unavailable'
+                    : 'damaged',
+              error: staged.error,
+            };
+        const cached = this.verified.get(entry.path);
+        if (cached) cached.entry = next;
+      }
+      if (!next) {
         this.state.entries = this.state.entries.filter(
           (item) => item.id !== id,
         );
-      else
-        this.state.entries = this.state.entries.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                verification: verified.ok ? 'valid' : 'invalid',
-                error: verified.ok ? undefined : verified.error,
-                size: verified.ok ? verified.value.size : item.size,
-              }
-            : item,
-        );
-      this.state.latest =
-        this.state.entries.find((item) => item.verification === 'valid') ??
-        null;
-      if (!verified.ok) {
         this.state.warning = {
-          ...verified.error,
+          code: 'FILE_NOT_FOUND',
           source: 'backup',
-          action: 'Seleziona una copia valida o esegui un nuovo backup.',
+          message: 'La copia selezionata non è più disponibile.',
+          action: 'Aggiorna la cronologia o seleziona un’altra copia.',
+        };
+        return err(this.state.warning);
+      }
+      const verified = next;
+      this.state.entries = this.state.entries.map((item) =>
+        item.id === id ? verified : item,
+      );
+      this.state.latest =
+        this.state.entries.find(
+          (item) =>
+            (item.kind === 'automatic' || item.kind === 'manual') &&
+            item.status === 'ready',
+        ) ?? null;
+      if (!isRestorable(verified)) {
+        this.state.warning = {
+          ...(verified.error ?? {
+            code: 'DB_CORRUPT',
+            message: 'La copia non può essere ripristinata.',
+          }),
+          source: 'backup',
+          action: 'Seleziona un’altra copia o esegui un nuovo backup.',
         };
         return err(this.state.warning);
       }
       if (
-        !this.state.entries.some((item) => item.verification === 'invalid') &&
-        this.state.warning?.code === 'VALIDATION'
+        !this.state.entries.some((item) => item.status === 'damaged') &&
+        this.state.warning?.code === 'DB_CORRUPT'
       )
         this.state.warning = null;
       return ok(this.snapshot);
@@ -976,7 +1223,11 @@ export class BackupManager {
     } catch (cause) {
       if (path) await this.releaseRestore(path);
       return err(
-        caught(cause, 'Il file selezionato non è un backup Cash valido.'),
+        caught(
+          cause,
+          'Il file selezionato non è un backup Cash valido.',
+          'RESTORE_FAILED',
+        ),
       );
     }
   }

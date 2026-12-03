@@ -1,6 +1,6 @@
 import { normalizeSearch, templateSearchText } from '@/lib/template-search';
 import { SelectField } from '@/components/ui/selection-field';
-import { BookOpen, Layers3, Plus, Upload } from 'lucide-react';
+import { BookOpen, Layers3, Pencil, Plus, Search, Upload } from 'lucide-react';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { type CashDocument, type Template } from '../../domain/model';
 import {
@@ -13,26 +13,40 @@ import {
   parseTemplatePack,
 } from '../../domain/template-pack';
 import { WorkItemRow } from '@/components/WorkItemRow';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { DataTable } from '@/components/ui/data-table';
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { dateIt } from '@/lib/format';
 import type { AppState } from '../state';
 import type { DeleteTarget } from '../types';
 import { TemplateWorkspace } from '@/components/catalog/TemplateWorkspace';
 import {
   type Kind,
+  kindLabel,
   ReusableDialog,
   reusableDetail,
 } from '@/components/catalog/ReusableDialog';
-import { TemplateListRow, RowMenu } from '@/components/catalog/TemplateListRow';
+import {
+  RowMenu,
+  TemplatePreview,
+  templateCounts,
+} from '@/components/catalog/TemplatePreview';
 import {
   type TemplateImportPreview,
   TemplateImportDialog,
@@ -42,7 +56,10 @@ type VariantFilter = 'all' | 'with' | 'without';
 
 type ContentFilter = 'all' | Kind;
 
-type TemplateSort = 'name-asc' | 'name-desc' | 'recent';
+const kinds: Kind[] = ['time', 'expense', 'travel'];
+
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
 
 export function CatalogView({
   doc,
@@ -59,7 +76,7 @@ export function CatalogView({
   const [templateQuery, setTemplateQuery] = useState('');
   const [variantFilter, setVariantFilter] = useState<VariantFilter>('all');
   const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
-  const [templateSort, setTemplateSort] = useState<TemplateSort>('name-asc');
+  const [previewTemplateId, setPreviewTemplateId] = useState<string>();
   const [reusableQuery, setReusableQuery] = useState('');
   const [reusableKind, setReusableKind] = useState<ContentFilter>('all');
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -69,6 +86,10 @@ export function CatalogView({
   const template = editingTemplateId
     ? doc.catalog.templates.find((entry) => entry.id === editingTemplateId)
     : undefined;
+  const previewTemplate = doc.catalog.templates.find(
+    (entry) => entry.id === previewTemplateId,
+  );
+  const previewCounts = previewTemplate && templateCounts(previewTemplate);
   const filteredTemplates = useMemo(() => {
     const query = normalizeSearch(templateQuery);
     return doc.catalog.templates
@@ -85,22 +106,8 @@ export function CatalogView({
       .filter(
         (entry) =>
           contentFilter === 'all' || templateHasKind(entry, contentFilter),
-      )
-      .toSorted((left, right) => {
-        if (templateSort === 'recent')
-          return right.updatedAt.localeCompare(left.updatedAt);
-        const comparison = left.name.localeCompare(right.name, 'it', {
-          sensitivity: 'base',
-        });
-        return templateSort === 'name-desc' ? -comparison : comparison;
-      });
-  }, [
-    contentFilter,
-    doc.catalog.templates,
-    templateQuery,
-    templateSort,
-    variantFilter,
-  ]);
+      );
+  }, [contentFilter, doc.catalog.templates, templateQuery, variantFilter]);
   const filteredReusable = useMemo(() => {
     const query = normalizeSearch(reusableQuery);
     return doc.catalog.subItems.filter(
@@ -109,16 +116,10 @@ export function CatalogView({
         (reusableKind === 'all' || item.kind === reusableKind),
     );
   }, [doc.catalog.subItems, reusableKind, reusableQuery]);
-  const templateResultsFiltered =
-    Boolean(templateQuery.trim()) ||
-    variantFilter !== 'all' ||
-    contentFilter !== 'all';
-
   const resetTemplateFilters = () => {
     setTemplateQuery('');
     setVariantFilter('all');
     setContentFilter('all');
-    setTemplateSort('name-asc');
   };
 
   const readImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -253,39 +254,25 @@ export function CatalogView({
 
         <TabsContent value="templates">
           <Card>
-            <CardHeader className="border-b">
-              <CardTitle>Template</CardTitle>
-              <CardDescription>
-                Prepara le basi che userai più spesso nei preventivi.
-              </CardDescription>
-              <CardAction>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => importInputRef.current?.click()}
-                  >
-                    <Upload />
-                    Importa
-                  </Button>
-                  <Button onClick={() => setEditingTemplateId(null)}>
-                    <Plus />
-                    Nuovo template
-                  </Button>
-                </div>
-              </CardAction>
-            </CardHeader>
             <CardContent className="space-y-4">
-              {doc.catalog.templates.length ? (
-                <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      type="search"
-                      value={templateQuery}
-                      onChange={(event) => setTemplateQuery(event.target.value)}
-                      placeholder="Cerca template..."
-                      aria-label="Cerca template"
-                      className="min-w-64 flex-1 sm:max-w-md"
-                    />
+              {/* One toolbar for search, filters and actions (shadcn studio datatable-advanced-01). */}
+              <div className="flex flex-wrap items-center gap-2">
+                {doc.catalog.templates.length ? (
+                  <>
+                    <InputGroup className="min-w-64 flex-1 sm:max-w-md">
+                      <InputGroupAddon>
+                        <Search />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        type="search"
+                        value={templateQuery}
+                        onChange={(event) =>
+                          setTemplateQuery(event.target.value)
+                        }
+                        placeholder="Cerca template..."
+                        aria-label="Cerca template"
+                      />
+                    </InputGroup>
                     <SelectField
                       aria-label="Filtra per varianti"
                       value={variantFilter}
@@ -311,67 +298,131 @@ export function CatalogView({
                         { value: 'travel', label: 'Trasferte' },
                       ]}
                     />
-                    <SelectField
-                      aria-label="Ordina template"
-                      value={templateSort}
-                      onValueChange={(value) =>
-                        setTemplateSort(value as TemplateSort)
-                      }
-                      options={[
-                        { value: 'name-asc', label: 'Ordina: Nome A–Z' },
-                        { value: 'name-desc', label: 'Nome Z–A' },
-                        { value: 'recent', label: 'Modificati di recente' },
-                      ]}
-                    />
-                  </div>
-                  <p
-                    className="text-xs text-muted-foreground"
-                    aria-live="polite"
+                  </>
+                ) : null}
+                <div className="ml-auto flex gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => importInputRef.current?.click()}
                   >
-                    {templateResultsFiltered
-                      ? `${filteredTemplates.length} di ${doc.catalog.templates.length}`
-                      : doc.catalog.templates.length}{' '}
-                    template
-                  </p>
-                  {filteredTemplates.length ? (
-                    <div className="divide-y rounded-lg border">
-                      {filteredTemplates.map((entry) => (
-                        <TemplateListRow
-                          key={entry.id}
-                          template={entry}
-                          onEdit={() => setEditingTemplateId(entry.id)}
-                          onDelete={() =>
-                            requestDelete({
-                              kind: 'template',
-                              id: entry.id,
-                              label: entry.name,
-                            })
-                          }
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="grid min-h-48 place-items-center rounded-lg border border-dashed px-4 text-center">
-                      <div>
-                        <p className="font-medium">
-                          Nessun template corrisponde alla ricerca o ai filtri.
-                        </p>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          Prova a cambiare i criteri oppure riparti dall’elenco
-                          completo.
-                        </p>
-                        <Button
-                          className="mt-4"
-                          size="sm"
-                          variant="outline"
-                          onClick={resetTemplateFilters}
-                        >
-                          Reimposta filtri
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </>
+                    <Upload />
+                    Importa
+                  </Button>
+                  <Button onClick={() => setEditingTemplateId(null)}>
+                    <Plus />
+                    Nuovo template
+                  </Button>
+                </div>
+              </div>
+              {doc.catalog.templates.length ? (
+                <DataTable
+                  preferencesKey="catalog-templates"
+                  data={filteredTemplates}
+                  searchable={false}
+                  getRowKey={(entry) => entry.id}
+                  initialSort={{ id: 'name', direction: 'asc' }}
+                  onRowClick={(entry) => setPreviewTemplateId(entry.id)}
+                  getRowAriaLabel={(entry) => `Anteprima di ${entry.name}`}
+                  emptyMessage={
+                    <>
+                      Nessun template corrisponde alla ricerca o ai filtri.{' '}
+                      <Button
+                        variant="link"
+                        className="h-auto p-0"
+                        onClick={resetTemplateFilters}
+                      >
+                        Reimposta filtri
+                      </Button>
+                    </>
+                  }
+                  columns={[
+                    {
+                      id: 'name',
+                      header: 'Template',
+                      value: (entry) => entry.name,
+                      className: 'font-medium',
+                    },
+                    {
+                      id: 'content',
+                      header: 'Contenuto',
+                      value: (entry) =>
+                        kinds
+                          .filter((kind) => templateHasKind(entry, kind))
+                          .map(kindLabel)
+                          .join(', '),
+                      cell: (entry) => (
+                        <span className="flex gap-1">
+                          {kinds
+                            .filter((kind) => templateHasKind(entry, kind))
+                            .map((kind) => (
+                              <Badge key={kind} variant="outline">
+                                {kindLabel(kind)}
+                              </Badge>
+                            ))}
+                        </span>
+                      ),
+                    },
+                    {
+                      id: 'items',
+                      header: 'Voci',
+                      value: (entry) => templateCounts(entry).items,
+                      className: 'text-right tabular-nums',
+                      headClassName: 'text-right',
+                    },
+                    {
+                      id: 'included',
+                      header: 'Inclusi',
+                      value: (entry) => templateCounts(entry).included,
+                      className: 'text-right tabular-nums',
+                      headClassName: 'text-right',
+                    },
+                    {
+                      id: 'variants',
+                      header: 'Varianti',
+                      value: (entry) => templateCounts(entry).variants,
+                      className: 'text-right tabular-nums',
+                      headClassName: 'text-right',
+                    },
+                    {
+                      id: 'updated',
+                      header: 'Modificato',
+                      value: (entry) => entry.updatedAt,
+                      cell: (entry) => dateIt(entry.updatedAt),
+                      className: 'text-muted-foreground tabular-nums',
+                    },
+                    {
+                      id: 'actions',
+                      header: 'Azioni',
+                      value: () => undefined,
+                      sortable: false,
+                      configurable: false,
+                      cell: (entry) => (
+                        <span className="flex justify-end gap-1">
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={`Apri e modifica ${entry.name}`}
+                            title="Apri e modifica"
+                            onClick={() => setEditingTemplateId(entry.id)}
+                          >
+                            <Pencil />
+                          </Button>
+                          <RowMenu
+                            label={entry.name}
+                            onEdit={() => setEditingTemplateId(entry.id)}
+                            onDelete={() =>
+                              requestDelete({
+                                kind: 'template',
+                                id: entry.id,
+                                label: entry.name,
+                              })
+                            }
+                          />
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
               ) : (
                 <Empty
                   title="Crea il tuo primo template"
@@ -386,33 +437,24 @@ export function CatalogView({
 
         <TabsContent value="subitems">
           <Card>
-            <CardHeader className="border-b">
-              <CardTitle>Elementi singoli</CardTitle>
-              <CardDescription>
-                Attività, spese e trasferte salvati per riutilizzarli.
-              </CardDescription>
-              <CardAction>
-                <Button
-                  variant="outline"
-                  onClick={() => setEditingReusableId(null)}
-                >
-                  <Plus />
-                  Nuovo elemento
-                </Button>
-              </CardAction>
-            </CardHeader>
             <CardContent className="space-y-4">
-              {doc.catalog.subItems.length ? (
-                <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      type="search"
-                      value={reusableQuery}
-                      onChange={(event) => setReusableQuery(event.target.value)}
-                      placeholder="Cerca elementi..."
-                      aria-label="Cerca elementi singoli"
-                      className="min-w-64 flex-1 sm:max-w-md"
-                    />
+              <div className="flex flex-wrap items-center gap-2">
+                {doc.catalog.subItems.length ? (
+                  <>
+                    <InputGroup className="min-w-64 flex-1 sm:max-w-md">
+                      <InputGroupAddon>
+                        <Search />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        type="search"
+                        value={reusableQuery}
+                        onChange={(event) =>
+                          setReusableQuery(event.target.value)
+                        }
+                        placeholder="Cerca elementi..."
+                        aria-label="Cerca elementi singoli"
+                      />
+                    </InputGroup>
                     <SelectField
                       aria-label="Filtra elementi per tipo"
                       value={reusableKind}
@@ -426,7 +468,19 @@ export function CatalogView({
                         { value: 'travel', label: 'Trasferte' },
                       ]}
                     />
-                  </div>
+                  </>
+                ) : null}
+                <Button
+                  className="ml-auto"
+                  variant="outline"
+                  onClick={() => setEditingReusableId(null)}
+                >
+                  <Plus />
+                  Nuovo elemento
+                </Button>
+              </div>
+              {doc.catalog.subItems.length ? (
+                <>
                   {filteredReusable.length ? (
                     <div className="space-y-2">
                       {filteredReusable.map((item) => (
@@ -483,6 +537,45 @@ export function CatalogView({
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Row click opens a read-only preview (shadcnblocks project-list4, product-quick-view6). */}
+      <Sheet
+        open={!!previewTemplate}
+        onOpenChange={(open) => {
+          if (!open) setPreviewTemplateId(undefined);
+        }}
+      >
+        <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+          <SheetHeader className="pr-12">
+            <SheetTitle>{previewTemplate?.name}</SheetTitle>
+            {previewCounts ? (
+              <SheetDescription>
+                {plural(previewCounts.items, 'voce', 'voci')} ·{' '}
+                {plural(previewCounts.included, 'incluso', 'inclusi')} ·{' '}
+                {plural(previewCounts.variants, 'variante', 'varianti')}
+              </SheetDescription>
+            ) : null}
+          </SheetHeader>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="px-4 pb-6">
+              {previewTemplate ? (
+                <TemplatePreview template={previewTemplate} />
+              ) : null}
+            </div>
+          </ScrollArea>
+          <SheetFooter>
+            <Button
+              onClick={() => {
+                setEditingTemplateId(previewTemplateId);
+                setPreviewTemplateId(undefined);
+              }}
+            >
+              <Pencil />
+              Apri e modifica
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
 
       {editingReusableId !== undefined ? (
         <ReusableDialog

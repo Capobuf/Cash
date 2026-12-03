@@ -1,19 +1,42 @@
 import { DataTable } from '@/components/ui/data-table';
 import { useState } from 'react';
-import { FolderOpen, RefreshCw, ShieldCheck } from 'lucide-react';
-import type { BackupConfig, BackupState } from '../../shared/backup';
-import type { Result } from '../../domain/model';
+import {
+  ChevronDown,
+  ClipboardCopy,
+  Database,
+  FileDown,
+  FolderOpen,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  isRestorable,
+  type BackupConfig,
+  type BackupEntry,
+  type BackupState,
+  type CopyStatus,
+} from '../../shared/backup';
+import type { ArchiveInspection } from '../../shared/archive';
+import type { CashError, Result } from '../../domain/model';
 import type { AppState } from '../state';
 import { Alert, AlertDescription, AlertTitle } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from './ui/card';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from './ui/collapsible';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty';
 import { Field, FieldDescription, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
@@ -31,18 +54,37 @@ const phaseLabels = {
   copying: 'Copia',
   completing: 'Completamento',
 };
+const statusLabels: Record<CopyStatus, string> = {
+  ready: 'Disponibile',
+  'needs-migration': 'Disponibile, sarà aggiornata al ripristino',
+  migratable: 'Disponibile, aggiornamento verificato',
+  newer: 'Richiede una versione più recente di Cash',
+  unsupported: 'Formato non più supportato',
+  unavailable: 'Temporaneamente non disponibile',
+  damaged: 'Danneggiata',
+  pending: 'Da verificare',
+};
+const kindLabel = (entry: BackupEntry): string =>
+  entry.kind === 'automatic'
+    ? 'Automatico'
+    : entry.kind === 'manual'
+      ? 'Manuale'
+      : entry.kind === 'legacy'
+        ? 'Copia precedente'
+        : entry.reason === 'migration'
+          ? 'Sicurezza, prima di un aggiornamento dati'
+          : entry.reason === 'restore'
+            ? 'Sicurezza, prima di un ripristino'
+            : entry.reason === 'quarantine'
+              ? 'Archivio messo in quarantena'
+              : 'Sicurezza, inizio sessione';
 const date = (value?: string | null) =>
   value ? new Date(value).toLocaleString('it-IT') : '—';
-const size = (bytes: number) =>
-  bytes >= 1024 * 1024
-    ? `${(bytes / (1024 * 1024)).toLocaleString('it-IT', { maximumFractionDigits: 1 })} MB`
-    : `${(bytes / 1024).toLocaleString('it-IT', { maximumFractionDigits: 1 })} KB`;
 
-export function BackupSettingsPanel({ appState }: { appState: AppState }) {
+/** Impostazioni → Dati e backup: the single place for the user's data. */
+export function DataBackupPanel({ appState }: { appState: AppState }) {
   const [pending, setPending] = useState(false);
-  const [actionError, setActionError] = useState<
-    import('../../domain/model').CashError | null
-  >(null);
+  const [actionError, setActionError] = useState<CashError | null>(null);
   const backup = appState.backup;
   const config = backup?.config;
   const busy =
@@ -50,9 +92,7 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
   const saved = appState.status === 'Salvato';
   const action = async (
     task: () => Promise<
-      Result<
-        BackupState | void | import('../../shared/archive').ArchiveInspection
-      >
+      Result<BackupState | ArchiveInspection | string | void>
     >,
     success?: string,
   ) => {
@@ -62,7 +102,11 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
     try {
       const result = await task();
       if (result.ok) {
-        if (result.value && 'running' in result.value)
+        if (
+          result.value &&
+          typeof result.value === 'object' &&
+          'running' in result.value
+        )
           appState.acceptBackupState(result.value);
         if (success) toast.add({ type: 'success', title: success });
       } else if (result.error.code !== 'CANCELLED') {
@@ -72,10 +116,10 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
           toast.add({ type: 'error', title: result.error.message });
       }
     } catch (cause) {
-      const problem = {
-        code: 'IO' as const,
-        source: 'backup' as const,
-        message: 'Comunicazione con il backup interrotta.',
+      const problem: CashError = {
+        code: 'IO',
+        source: 'backup',
+        message: 'Comunicazione con Cash interrotta.',
         action: 'Aggiorna la cronologia e verifica l’esito prima di riprovare.',
         details: [String(cause)],
       };
@@ -112,7 +156,7 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
   );
   if (appState.backupLoading && !backup)
     return (
-      <div className="space-y-4" aria-label="Caricamento backup">
+      <div className="space-y-4" aria-label="Caricamento dati e backup">
         <Skeleton className="h-48 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -176,12 +220,69 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
           </Alert>
         ) : null,
       )}
+
       <Card>
         <CardHeader>
-          <CardTitle>Stato backup</CardTitle>
+          <CardTitle>Dati dell’applicazione</CardTitle>
           <CardDescription>
-            La copia protegge la revisione salvata indicata, indipendentemente
-            dallo stato “Salvato” dell’archivio.
+            L’archivio SQLite locale con tutti i dati di Cash.
+          </CardDescription>
+          <CardAction>
+            <Database className="size-5 text-muted-foreground" />
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <dt className="text-muted-foreground">File</dt>
+              <dd className="break-all">
+                {appState.session?.path.split(/[\\/]/).pop() ?? '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Stato</dt>
+              <dd>{appState.status}</dd>
+            </div>
+          </dl>
+          <p className="text-muted-foreground">
+            Conserva l’archivio attivo su disco locale, fuori da Google Drive,
+            OneDrive e condivisioni di rete. Attendi “Salvato” prima di chiudere
+            Cash.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {appState.session && !saved && !appState.session.readOnly ? (
+              <Button
+                variant="outline"
+                disabled={busy || appState.status === 'Salvataggio'}
+                onClick={() => void appState.save()}
+              >
+                <Save />
+                Salva ora
+              </Button>
+            ) : null}
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void appState.open()}
+            >
+              Apri altro archivio
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || !appState.session?.document}
+              onClick={() => void appState.recovery()}
+            >
+              Esporta copia di recupero
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Protezione dei dati</CardTitle>
+          <CardDescription>
+            Ogni copia viene verificata prima di essere considerata valida.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -190,9 +291,11 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
               ? phaseLabels[backup.phase ?? 'preparing']
               : backup?.error
                 ? 'Richiede attenzione'
-                : backup?.latest
-                  ? 'Copia verificata'
-                  : 'Nessuna copia valida'}
+                : !backup?.latest
+                  ? 'Nessun backup valido'
+                  : backup.unprotectedChanges
+                    ? 'Ultime modifiche non ancora protette'
+                    : 'Dati protetti'}
           </Badge>
           {backup?.running ? (
             <div role="status" aria-live="polite" className="space-y-2">
@@ -206,28 +309,12 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
                   value={(100 * (backup.bytesCopied ?? 0)) / backup.totalBytes}
                 />
               ) : null}
-              {backup.operationDocumentId &&
-              backup.operationDocumentId !==
-                appState.session?.token.documentId ? (
-                <p className="text-sm">
-                  Backup dell’archivio di origine: {backup.operationDocumentId}
-                </p>
-              ) : null}
             </div>
           ) : null}
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div>
               <dt className="text-muted-foreground">Ultimo backup valido</dt>
               <dd>{date(backup?.latest?.completedAt)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">
-                Revisione protetta / salvata
-              </dt>
-              <dd>
-                {backup?.latest?.revision ?? '—'} /{' '}
-                {appState.session?.token.revision ?? '—'}
-              </dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Prossimo backup</dt>
@@ -239,14 +326,8 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
                     : 'In attesa di una nuova modifica salvata'}
               </dd>
             </div>
-            <div className="min-w-0">
-              <dt className="text-muted-foreground">Destinazione</dt>
-              <dd className="break-all">
-                {config?.destination ?? 'Da configurare'}
-              </dd>
-            </div>
           </dl>
-          {!saved ? (
+          {appState.session && !saved ? (
             <p className="text-sm text-muted-foreground">
               Il backup sarà disponibile quando l’archivio risulta Salvato,
               senza conflitti.
@@ -263,32 +344,26 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
               }
             >
               <ShieldCheck />
-              Esegui backup ora
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || !config}
-              onClick={() => void action(() => window.cash.backup.openFolder())}
-            >
-              <FolderOpen />
-              Apri cartella
+              Crea backup ora
             </Button>
             <Button
               variant="outline"
               disabled={busy}
               onClick={() => void appState.restoreFromBackup()}
             >
-              Ripristina da backup
+              <RotateCcw />
+              Ripristina dati
             </Button>
           </div>
         </CardContent>
       </Card>
+
       <Card>
         <CardHeader>
-          <CardTitle>Configurazione</CardTitle>
+          <CardTitle>Configurazione backup</CardTitle>
           <CardDescription>
-            Preferenze specifiche di questa postazione. Ogni copia viene sempre
-            verificata.
+            Preferenze di questa postazione. I backup manuali e le copie di
+            sicurezza non vengono mai eliminati dalla rotazione.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -325,7 +400,7 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
             </Field>
             <Field>
               <FieldLabel htmlFor="backup-retention">
-                Numero di copie
+                Backup automatici conservati
               </FieldLabel>
               <SelectField
                 id="backup-retention"
@@ -363,91 +438,145 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
               >
                 Seleziona cartella
               </Button>
+              <Button
+                variant="outline"
+                disabled={busy || !config}
+                onClick={() =>
+                  void action(() => window.cash.backup.openFolder())
+                }
+              >
+                <FolderOpen />
+                Apri cartella
+              </Button>
             </div>
             <FieldDescription>
-              Backup automatici delle nuove modifiche salvate, mentre Cash è
-              aperto.
+              Con Google Drive, controlla che la sincronizzazione sia
+              completata.
             </FieldDescription>
           </Field>
-          <p className="text-sm text-muted-foreground">
-            Con Google Drive, controlla che la sincronizzazione sia completata.
-          </p>
         </CardContent>
       </Card>
+
+      <Collapsible>
+        <Card>
+          <CardHeader>
+            <CardTitle>Manutenzione e diagnostica</CardTitle>
+            <CardDescription>
+              Verifiche e informazioni per l’assistenza, senza dati personali.
+            </CardDescription>
+            <CardAction>
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="[&[data-panel-open]_svg]:rotate-180"
+                  />
+                }
+              >
+                Mostra
+                <ChevronDown />
+              </CollapsibleTrigger>
+            </CardAction>
+          </CardHeader>
+          <CollapsibleContent>
+            <CardContent className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void action(
+                    () => window.cash.backup.verifyFile(),
+                    'File di backup verificato',
+                  )
+                }
+              >
+                Verifica file di backup
+              </Button>
+              <Button
+                variant="outline"
+                disabled={pending}
+                onClick={() =>
+                  void action(
+                    () => window.cash.database.copyDiagnostics(),
+                    'Informazioni diagnostiche copiate',
+                  )
+                }
+              >
+                <ClipboardCopy />
+                Copia informazioni diagnostiche
+              </Button>
+              <Button
+                variant="outline"
+                disabled={pending}
+                onClick={() =>
+                  void action(
+                    () => window.cash.database.exportDiagnostics(),
+                    'Rapporto diagnostico esportato',
+                  )
+                }
+              >
+                <FileDown />
+                Esporta rapporto diagnostico
+              </Button>
+            </CardContent>
+          </CollapsibleContent>
+        </Card>
+      </Collapsible>
+
       <Card>
         <CardHeader>
-          <CardTitle>Cronologia</CardTitle>
+          <CardTitle>Cronologia e ripristino</CardTitle>
           <CardDescription>
-            Copie di questo archivio e di questa installazione nella
-            destinazione corrente.
+            Backup e copie di sicurezza dell’archivio aperto.
           </CardDescription>
+          <CardAction>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void appState.refreshBackups()}
+            >
+              <RefreshCw />
+              Aggiorna cronologia
+            </Button>
+          </CardAction>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => void appState.refreshBackups()}
-          >
-            <RefreshCw />
-            Aggiorna cronologia
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() =>
-              void action(
-                () => window.cash.backup.verifyFile(),
-                'File backup verificato',
-              )
-            }
-          >
-            Verifica file backup
-          </Button>
+        <CardContent>
           {backup?.entries.length ? (
             <DataTable
-              preferencesKey="backup-history"
+              preferencesKey="data-backup-history"
               data={backup.entries}
               getRowKey={(entry) => entry.id}
               emptyMessage="Nessun risultato."
               columns={[
                 {
                   id: 'date',
-                  header: 'Data',
+                  header: 'Data e ora',
                   value: (entry) => entry.completedAt,
                   cell: (entry) => date(entry.completedAt),
                 },
                 {
-                  id: 'size',
-                  header: 'Dimensione',
-                  value: (entry) => entry.size,
-                  cell: (entry) => size(entry.size),
+                  id: 'kind',
+                  header: 'Tipo',
+                  value: kindLabel,
+                  cell: kindLabel,
                 },
                 {
-                  id: 'revision',
-                  header: 'Revisione',
-                  value: (entry) => entry.revision,
-                  cell: (entry) => entry.revision,
-                },
-                {
-                  id: 'verification',
-                  header: 'Verifica',
-                  value: (entry) =>
-                    entry.verification === 'valid'
-                      ? 'Verificato'
-                      : 'Non valido',
+                  id: 'status',
+                  header: 'Disponibilità',
+                  value: (entry) => statusLabels[entry.status],
                   cell: (entry) => (
                     <Badge
                       variant={
-                        entry.verification === 'valid'
+                        isRestorable(entry)
                           ? 'outline'
-                          : 'destructive'
+                          : entry.status === 'damaged'
+                            ? 'destructive'
+                            : 'secondary'
                       }
                     >
-                      {entry.verification === 'valid'
-                        ? 'Verificato'
-                        : 'Non valido'}
+                      {statusLabels[entry.status]}
                     </Badge>
                   ),
                 },
@@ -462,6 +591,16 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={busy || !isRestorable(entry)}
+                        onClick={() =>
+                          void appState.restoreFromBackup(entry.id)
+                        }
+                      >
+                        Ripristina
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
                         disabled={busy}
                         onClick={() =>
                           void action(
@@ -471,16 +610,6 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
                         }
                       >
                         Verifica
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || entry.verification !== 'valid'}
-                        onClick={() =>
-                          void appState.restoreFromBackup(entry.id)
-                        }
-                      >
-                        Ripristina
                       </Button>
                       <Button
                         variant="ghost"
@@ -502,7 +631,7 @@ export function BackupSettingsPanel({ appState }: { appState: AppState }) {
               <EmptyHeader>
                 <EmptyTitle>Nessun backup disponibile</EmptyTitle>
                 <EmptyDescription>
-                  Esegui un backup oppure verifica la destinazione configurata.
+                  Crea un backup oppure verifica la destinazione configurata.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

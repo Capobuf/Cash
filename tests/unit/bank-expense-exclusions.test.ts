@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  deduplicateBankExpenses,
   filterBankExpenses,
   isBankExpenseExcluded,
   summarizeBankExpenses,
 } from '../../src/domain/bank-expenses';
 import { buildBankExpenseFlow } from '../../src/domain/bank-expense-flow';
+import { planBankImport } from '../../src/domain/bank-accounts';
 import {
   buildFinancialOverviewFlow,
   calculateFinancialOverview,
@@ -28,7 +28,7 @@ const expense = (overrides: Partial<BankExpense> = {}): BankExpense => ({
   ...meta(),
   date: '2026-10-04',
   description: 'Pagamento',
-  amount: '10.00',
+  amount: '-10.00',
   categoryIds: [],
   ...overrides,
 });
@@ -70,7 +70,7 @@ describe('ricerca completa dei movimenti', () => {
     'trova descrizione, importo, data, categorie effettive e stato per %s',
     (query) => {
       const { doc, child, personal } = fixture();
-      const row = expense({ amount: '1234.56', categoryIds: [child.id] });
+      const row = expense({ amount: '-1234.56', categoryIds: [child.id] });
       doc.bankExpenses = [
         row,
         expense({ description: 'Altra', date: '2025-01-01' }),
@@ -212,21 +212,21 @@ describe('esclusione dai conteggi bancari', () => {
     const { doc, parent, child, personal } = fixture();
     const included = [
       expense({ categoryIds: [child.id] }),
-      expense({ description: 'Non classificata', amount: '20.00' }),
+      expense({ description: 'Non classificata', amount: '-20.00' }),
     ];
     doc.bankExpenses = [
       ...included,
       expense({
         description: 'Ignorata',
-        amount: '30.00',
+        amount: '-30.00',
         excludedFromCalculations: true,
       }),
       expense({
         description: 'Personale',
-        amount: '40.00',
+        amount: '-40.00',
         categoryIds: [personal.id],
       }),
-      expense({ description: 'Automatica', amount: '50.00' }),
+      expense({ description: 'Automatica', amount: '-50.00' }),
     ];
     doc.bankExpenseRules = [
       { ...meta(), matchText: 'automatica', categoryId: personal.id },
@@ -287,7 +287,7 @@ describe('esclusione dai conteggi bancari', () => {
       const tax = doc.bankExpenseCategories[0]!;
       const taxExpense = expense({
         description: 'F24',
-        amount: '200.00',
+        amount: '-200.00',
         categoryIds: [tax.id],
       });
       doc.financialSnapshot = {
@@ -309,16 +309,16 @@ describe('esclusione dai conteggi bancari', () => {
       };
       doc.fiscalPaymentOverrides = [{ year: 2026, total: '300.00' }];
       doc.bankExpenses = [
-        expense({ description: 'Inclusa', amount: '100.00' }),
+        expense({ description: 'Inclusa', amount: '-100.00' }),
         taxExpense,
         expense({
           description: 'Ignorata',
-          amount: '500.00',
+          amount: '-500.00',
           excludedFromCalculations: true,
         }),
         expense({
           description: 'Personale',
-          amount: '30.00',
+          amount: '-30.00',
           categoryIds: [personal.id],
         }),
       ];
@@ -350,9 +350,9 @@ describe('esclusione dai conteggi bancari', () => {
       expect(flow.nodes.find((node) => node.key === 'bank')?.amount).toBe(
         '100.00',
       );
-      expect(
-        flow.nodes.some((node) => node.name === 'Imposte P.IVA già pagate'),
-      ).toBe(false);
+      expect(flow.nodes.some((node) => node.name === 'Imposte versate')).toBe(
+        false,
+      );
       if (source === 'spesa') taxExpense.excludedFromCalculations = false;
       else if (source === 'categoria') tax.excludedFromCalculations = false;
       else doc.bankExpenseRules = [];
@@ -362,7 +362,16 @@ describe('esclusione dai conteggi bancari', () => {
 
   it('conserva anni, identità di import e flag durante modifica di spesa o categoria', () => {
     const { doc, parent, personal } = fixture();
-    const row = expense({ date: '2024-01-01', excludedFromCalculations: true });
+    const row = expense({
+      date: '2024-01-01',
+      excludedFromCalculations: true,
+      accountId: 'conto',
+      source: {
+        date: '2024-01-01',
+        description: 'Pagamento',
+        amount: '-10.00',
+      },
+    });
     doc.bankExpenses = [
       row,
       expense({ date: '2023-01-01', categoryIds: [personal.id] }),
@@ -370,9 +379,9 @@ describe('esclusione dai conteggi bancari', () => {
     expect(financialYears(undefined, [], doc.bankExpenses)).toEqual([
       2024, 2023,
     ]);
-    expect(deduplicateBankExpenses(doc.bankExpenses, [row])).toMatchObject({
+    expect(planBankImport(doc.bankExpenses, 'conto', [row])).toMatchObject({
       added: [],
-      duplicates: 1,
+      present: 1,
     });
     expect(
       prepareBankExpense(doc, { ...row, amount: '15.00' }, row.id),
@@ -412,7 +421,7 @@ describe('esclusione dai conteggi bancari', () => {
       expense({ description: 'Ignorata', excludedFromCalculations: true }),
       expense({ description: 'Assente' }),
     ];
-    expect(doc.schemaVersion).toBe(12);
+    expect(doc.schemaVersion).toBe(13);
     expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
     for (const invalid of ['true', 1, null]) {
       expect(

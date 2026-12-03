@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { automaticCategoryIds } from '../../domain/bank-expenses';
 import {
   nowIso,
   type BankExpense,
@@ -30,7 +29,6 @@ export function BankManualCategoriesDialog({
   onClose(): void;
 }) {
   const [selected, setSelected] = useState(expense.categoryIds);
-  const auto = automaticCategoryIds(expense, doc.bankExpenseRules);
   const readOnly =
     appState.session?.readOnly || appState.status === 'Conflitto esterno';
   return (
@@ -52,7 +50,6 @@ export function BankManualCategoriesDialog({
         <BankCategoryChecklist
           categories={doc.bankExpenseCategories}
           selected={selected}
-          automatic={auto}
           disabled={readOnly}
           onChange={setSelected}
         />

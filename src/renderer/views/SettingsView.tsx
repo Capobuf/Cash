@@ -1,11 +1,5 @@
 import { DataTable } from '@/components/ui/data-table';
-import {
-  ArrowLeft,
-  Database,
-  MoreHorizontal,
-  Plus,
-  Settings2,
-} from 'lucide-react';
+import { ArrowLeft, MoreHorizontal, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { createManualProfile, type CashDocument } from '../../domain/model';
 import { ProfileEditor } from '@/components/ProfileEditor';
@@ -16,9 +10,8 @@ import {
 } from '@/components/integrations/FicWizard';
 import { ResourcesView } from './ResourcesView';
 import { UpdatesPanel } from '@/components/UpdatesPanel';
-import { BackupSettingsPanel } from '@/components/BackupSettingsPanel';
+import { DataBackupPanel } from '@/components/DataBackupPanel';
 import { BankAccountsSettings } from '@/components/BankAccounts';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -106,8 +99,7 @@ export function SettingsView({
           </TabsTrigger>
           <TabsTrigger value="bank-accounts">Conti bancari</TabsTrigger>
           <TabsTrigger value="integrations">Integrazioni</TabsTrigger>
-          <TabsTrigger value="archive">Archivio</TabsTrigger>
-          <TabsTrigger value="backup">Backup</TabsTrigger>
+          <TabsTrigger value="data">Dati e backup</TabsTrigger>
           <TabsTrigger value="application">Applicazione</TabsTrigger>
         </TabsList>
 
@@ -323,63 +315,8 @@ export function SettingsView({
         <TabsContent value="application">
           <UpdatesPanel appState={appState} />
         </TabsContent>
-        <TabsContent value="backup">
-          <BackupSettingsPanel appState={appState} />
-        </TabsContent>
-
-        <TabsContent value="archive">
-          <div className="grid grid-cols-2 gap-4">
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle>Archivio corrente</CardTitle>
-                  <CardDescription>
-                    Archivio SQLite locale dei dati di Cash.
-                  </CardDescription>
-                </div>
-                <CardAction>
-                  <Database className="size-5 text-muted-foreground" />
-                </CardAction>
-              </CardHeader>
-              <CardContent className="space-y-3 text-sm">
-                <Row
-                  label="File"
-                  value={
-                    (appState.session?.path ?? '').split(/[\\/]/).pop() ?? '—'
-                  }
-                />
-                <Row label="Revisione" value={String(doc.revision)} />
-                <Row label="Stato" value={appState.status} />
-                <div className="flex gap-2 pt-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => void appState.open()}
-                    disabled={appState.archiveOperationPending}
-                  >
-                    Apri altro archivio
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => void appState.recovery()}
-                    disabled={appState.archiveOperationPending}
-                  >
-                    Copia di recupero
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-            <Alert>
-              <Settings2 />
-              <AlertTitle>Archivio su disco locale</AlertTitle>
-              <AlertDescription>
-                Conserva l’archivio attivo fuori da Google Drive, OneDrive e
-                condivisioni di rete. Puoi sincronizzare copie di recupero
-                chiuse. Il passaggio fra postazioni tramite sincronizzazione del
-                file attivo non è più supportato. Attendi “Salvato” prima di
-                chiudere Cash.
-              </AlertDescription>
-            </Alert>
-          </div>
+        <TabsContent value="data">
+          <DataBackupPanel appState={appState} />
         </TabsContent>
       </Tabs>
 
@@ -428,14 +365,5 @@ export function SettingsView({
         </DialogContent>
       </Dialog>
     </>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <span className="text-muted-foreground">{label}</span>
-      <strong className="text-right font-medium">{value}</strong>
-    </div>
   );
 }

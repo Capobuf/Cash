@@ -28,7 +28,7 @@ Se possiedi già un archivio Cash, usa **Apri archivio**. Dalla stessa funzione 
 
 ![Archivio SQLite locale nelle impostazioni di Cash](images/screenshots/settings-archive.webp)
 
-Il pulsante **Archivio** in alto a destra consente di aprire un altro archivio, salvare e creare una copia di recupero. Lo stato **Salvato** indica che le modifiche all'archivio sono state registrate; non equivale alla presenza di un backup aggiornato.
+Da **Impostazioni → Dati e backup** puoi aprire un altro archivio e creare una copia di recupero. Lo stato **Salvato**, in alto a destra, indica che le modifiche all'archivio sono state registrate; non equivale alla presenza di un backup aggiornato.
 
 ## Avviare Cash dal codice sorgente
 
@@ -58,6 +58,6 @@ La CI esegue anche controlli di formattazione e test SQLite sulla versione Elect
 
 - **Versione installata:** controlla **Impostazioni → Applicazione** per le funzioni di aggiornamento disponibili.
 - **Versione portabile o di sviluppo:** consulta le [Releases](https://github.com/Capobuf/Cash/releases) e scarica manualmente la versione appropriata.
-- **Recupero dati:** usa **Impostazioni → Backup → Ripristina da backup**, oppure l'azione di ripristino disponibile prima di aprire un archivio. Verifica sempre l'archivio interessato prima di procedere.
+- **Recupero dati:** usa **Impostazioni → Dati e backup → Ripristina dati**, oppure **Ripristina dati** nella schermata iniziale se l'archivio non si apre. Se serve assistenza, allega il rapporto di **Manutenzione e diagnostica**.
 
 Per preparare profili, veicoli, sedi, servizi esterni e copie di sicurezza, continua con la [guida alla configurazione](configurazione-iniziale.md).

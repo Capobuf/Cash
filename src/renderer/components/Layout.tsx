@@ -1,6 +1,6 @@
 import { SelectField } from '@/components/ui/selection-field';
+import { INTRO_END_EVENT } from '@/components/AsciiHero';
 import {
-  Archive,
   ChartNoAxesCombined,
   BookOpen,
   CheckCircle2,
@@ -9,13 +9,12 @@ import {
   FileText,
   Gauge,
   LoaderCircle,
-  MoreHorizontal,
-  Save,
   Settings,
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { UpdateNotice, UpdatesPanel } from '@/components/UpdatesPanel';
 import type { AppState } from '../state';
@@ -39,6 +38,13 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb';
+import {
   Card,
   CardContent,
   CardDescription,
@@ -46,15 +52,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { toast } from '@/components/ui/toast';
 import { Separator } from '@/components/ui/separator';
 import {
   Sidebar,
@@ -80,7 +78,7 @@ const entries: Array<{ key: View; label: string; icon: typeof Gauge }> = [
   { key: 'catalog', label: 'Catalogo', icon: BookOpen },
   {
     key: 'financial-analysis',
-    label: 'Panoramica finanziaria',
+    label: 'Panoramica Finanziaria',
     icon: ChartNoAxesCombined,
   },
   { key: 'settings', label: 'Impostazioni', icon: Settings },
@@ -90,10 +88,10 @@ const titles: Record<View, string> = {
   dashboard: 'Panoramica',
   quotes: 'Preventivi',
   clients: 'Clienti',
-  'financial-analysis': 'Panoramica finanziaria',
-  'bank-summary': 'Spese · Riepilogo',
-  'bank-movements': 'Spese · Movimenti',
-  'bank-categories': 'Spese · Categorie',
+  'financial-analysis': 'Panoramica Finanziaria',
+  'bank-summary': 'Riepilogo Spese',
+  'bank-movements': 'Movimenti',
+  'bank-categories': 'Categorie di spesa',
   catalog: 'Catalogo',
   settings: 'Impostazioni',
 };
@@ -102,9 +100,21 @@ const descriptions: Partial<Record<View, string>> = {
   clients: 'Clienti Fatture in Cloud e sedi correlate',
 };
 
+const sections: Record<View, string> = {
+  dashboard: 'Preventivazione',
+  quotes: 'Preventivazione',
+  clients: 'Preventivazione',
+  catalog: 'Preventivazione',
+  'financial-analysis': 'Analisi finanziaria',
+  'bank-summary': 'Analisi finanziaria',
+  'bank-movements': 'Analisi finanziaria',
+  'bank-categories': 'Analisi finanziaria',
+  settings: 'Configurazione',
+};
+
 function BrandLogo({ className }: { className: string }) {
   return (
-    <span className={className} role="img" aria-label="Cash">
+    <span className={`cash-brand ${className}`} role="img" aria-label="Cash">
       <img
         src="assets/logo-light.svg"
         alt=""
@@ -116,6 +126,31 @@ function BrandLogo({ className }: { className: string }) {
         className="hidden size-full dark:block"
       />
     </span>
+  );
+}
+
+// Launch overlay: its logo morphs via a view transition into the logo now on screen
+// (dashboard hero, otherwise the BrandLogo).
+export function LaunchIntro({ ready }: { ready: boolean }) {
+  const [shown, setShown] = useState(true);
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer = setTimeout(() => setEntered(true), reduced ? 0 : 900);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!shown || !ready || !entered) return;
+    const end = () => window.dispatchEvent(new Event(INTRO_END_EVENT));
+    document
+      .startViewTransition(() => flushSync(() => setShown(false)))
+      .finished.then(end, end);
+  }, [shown, ready, entered]);
+  if (!shown) return null;
+  return (
+    <div className="cash-intro" aria-hidden="true">
+      <img src="assets/logo-dark.svg" alt="" className="cash-intro-logo" />
+    </div>
   );
 }
 
@@ -178,7 +213,9 @@ export function ArchiveLoading({ appState }: { appState: AppState }) {
           <BrandLogo className="mb-2 size-16" />
           <CardTitle>Caricamento archivio</CardTitle>
           <CardDescription role="status">
-            Apertura dell’ultimo archivio di Cash…
+            {appState.database?.phase === 'migrating'
+              ? 'Aggiornamento dell’archivio alla versione corrente di Cash: non chiudere l’applicazione…'
+              : 'Apertura dell’ultimo archivio di Cash…'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -243,8 +280,27 @@ export function Onboarding({ appState }: { appState: AppState }) {
               disabled={appState.archiveOperationPending}
               onClick={() => void appState.restoreFromBackup()}
             >
-              Ripristina da backup
+              Ripristina dati
             </Button>
+            {appState.error ? (
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  void window.cash.database.copyDiagnostics().then((result) =>
+                    toast.add(
+                      result.ok
+                        ? {
+                            type: 'success',
+                            title: 'Informazioni diagnostiche copiate',
+                          }
+                        : { type: 'error', title: result.error.message },
+                    ),
+                  )
+                }
+              >
+                Copia informazioni diagnostiche
+              </Button>
+            ) : null}
           </div>
         </CardFooter>
       </Card>
@@ -303,7 +359,7 @@ export function AppShell({
         className="cash-sidebar sticky top-0 h-svh shrink-0 self-start"
       >
         <SidebarHeader className="gap-4 p-4">
-          <div className="flex items-center">
+          <div className="flex items-center justify-center">
             <BrandLogo className="size-14 shrink-0" />
           </div>
           <div className="space-y-2">
@@ -397,15 +453,37 @@ export function AppShell({
       </Sidebar>
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b bg-background/95 px-6 py-3 backdrop-blur 2xl:px-8">
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-0.5">
+            <Breadcrumb>
+              <BreadcrumbList className="text-xs">
+                <BreadcrumbItem>{sections[view]}</BreadcrumbItem>
+                {view.startsWith('bank-') ? (
+                  <>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={
+                          <button
+                            type="button"
+                            onClick={() => onView('bank-summary')}
+                          />
+                        }
+                      >
+                        Spese
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                  </>
+                ) : null}
+              </BreadcrumbList>
+            </Breadcrumb>
+            <h1 className="text-xl font-semibold tracking-tight">
+              {titles[view]}
+            </h1>
             {descriptions[view] ? (
               <p className="text-sm text-muted-foreground">
                 {descriptions[view]}
               </p>
             ) : null}
-            <h1 className="text-xl font-semibold tracking-tight">
-              {titles[view]}
-            </h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {appState.backup?.error ||
@@ -430,66 +508,6 @@ export function AppShell({
               />
               {appState.status}
             </Badge>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-label="Azioni archivio"
-                  />
-                }
-              >
-                <Archive />
-                Archivio <MoreHorizontal />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>Archivio</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={appState.archiveOperationPending}
-                    onClick={() => void appState.open()}
-                  >
-                    Apri archivio
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={
-                      appState.status === 'Salvato' ||
-                      appState.archiveOperationPending
-                    }
-                    onClick={() => void appState.save()}
-                  >
-                    <Save />
-                    Salva ora
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={appState.archiveOperationPending}
-                    onClick={() => void appState.recovery()}
-                  >
-                    Copia di recupero
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={
-                      appState.archiveOperationPending ||
-                      appState.backup?.running
-                    }
-                    onClick={() => void appState.restoreFromBackup()}
-                  >
-                    Ripristina da backup
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={
-                      appState.archiveOperationPending ||
-                      appState.backup?.running
-                    }
-                    onClick={() => void appState.restoreBackup()}
-                  >
-                    Ripristina versione precedente
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
           </div>
         </header>
         <Separator />
