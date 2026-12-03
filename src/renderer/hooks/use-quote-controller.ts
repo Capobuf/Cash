@@ -6,7 +6,6 @@ import {
   calculateVehicleCost,
 } from '../../domain/calculations';
 import {
-  cloneTemplate,
   cloneQuoteItem,
   canReuseQuoteSubItem,
   reusableFromQuoteSubItem,
@@ -20,6 +19,7 @@ import {
 } from '../../domain/locations';
 import {
   meta,
+  newId,
   touch,
   type CashDocument,
   type CashError,
@@ -30,6 +30,8 @@ import {
   type QuoteSubItem,
   type ReusableSubItem,
   type SubItemDefinition,
+  type TemplateAnswers,
+  type TravelStep,
 } from '../../domain/model';
 import { addQuote } from '../../domain/quotes';
 import {
@@ -39,7 +41,13 @@ import {
 } from '../../domain/quote-layout';
 import type { QuoteLayoutEntry } from '../../domain/model';
 import { refreshQuote, snapshotProfile } from '../../domain/refresh';
-import { applyVariantSelections, changeVariant } from '../../domain/variants';
+import {
+  applyReconfiguration,
+  leafSubItem,
+  planReconfiguration,
+  rowChoices,
+  type ResolvedLeaf,
+} from '../../domain/template-steps';
 import type { AppState } from '../state';
 import type { DeleteTarget } from '../types';
 import { decimalInputValue } from '../lib/format';
@@ -455,8 +463,6 @@ export function useQuoteController({
             ...meta(),
             name: name.trim(),
             subItems: sub ? [sub] : [],
-            variantGroups: [],
-            variantSelections: [],
           },
         ],
         { containerId, afterItemId },
@@ -675,8 +681,7 @@ export function useQuoteController({
         target.items.find((entry) => entry.id === expected.id)!,
       );
       item.subItems = [];
-      item.variantGroups = [];
-      item.variantSelections = [];
+      delete item.instance;
     });
   };
 
@@ -695,7 +700,7 @@ export function useQuoteController({
     const item = current.items.find((entry) => entry.id === itemId);
     if (
       !item ||
-      (!subId && (item.variantGroups.length || item.subItems.length > 1))
+      (!subId && (rowChoices(item).length || item.subItems.length > 1))
     )
       return false;
     const previous = subId
@@ -743,8 +748,8 @@ export function useQuoteController({
           ...built,
           id: previous.id,
           createdAt: previous.createdAt,
-          ...(previous.variantOwner
-            ? { variantOwner: previous.variantOwner, manuallyModified: true }
+          ...(previous.origin
+            ? { origin: previous.origin, manuallyModified: true }
             : {}),
         }
       : built;
@@ -795,8 +800,7 @@ export function useQuoteController({
       );
       const current = touch(target.items.find((entry) => entry.id === itemId)!);
       current.subItems = sub ? [sub] : [];
-      current.variantGroups = [];
-      current.variantSelections = [];
+      delete current.instance;
       if (sub?.kind === 'travel' && !current.name.trim())
         current.name = sub.description;
     });
@@ -820,7 +824,7 @@ export function useQuoteController({
       if (existing && sub.kind === 'time' && existing.kind === 'time') {
         existing.description = sub.description;
         existing.minutes = sub.minutes;
-        if (existing.variantOwner) existing.manuallyModified = true;
+        if (existing.origin) existing.manuallyModified = true;
         touch(existing);
       } else if (
         existing &&
@@ -829,7 +833,7 @@ export function useQuoteController({
       ) {
         existing.description = sub.description;
         existing.amount = sub.amount;
-        if (existing.variantOwner) existing.manuallyModified = true;
+        if (existing.origin) existing.manuallyModified = true;
         touch(existing);
       } else item.subItems.push(sub);
     });
@@ -875,7 +879,7 @@ export function useQuoteController({
             doc.sites.find((site) => site.id === quote.mainSite?.sourceId),
           );
       if (
-        !item.variantGroups.length &&
+        !rowChoices(item).length &&
         (item.subItems.length === 0 ||
           (item.subItems.length === 1 && index === 0)) &&
         (!item.name.trim() || item.name === previousName)
@@ -888,8 +892,8 @@ export function useQuoteController({
           id: previous.id,
           createdAt: previous.createdAt,
           updatedAt: new Date().toISOString(),
-          ...(previous.variantOwner
-            ? { variantOwner: previous.variantOwner, manuallyModified: true }
+          ...(previous.origin
+            ? { origin: previous.origin, manuallyModified: true }
             : {}),
         };
       } else item.subItems.push(built);
@@ -936,8 +940,6 @@ export function useQuoteController({
               ...meta(),
               name: reusable.description,
               subItems: [sub!],
-              variantGroups: [],
-              variantSelections: [],
             },
           ],
           target,
@@ -950,8 +952,7 @@ export function useQuoteController({
       if (replaceItem) {
         item.name = reusable.description;
         item.subItems = [sub!];
-        item.variantGroups = [];
-        item.variantSelections = [];
+        delete item.instance;
       } else item.subItems.push(sub!);
     });
   };
@@ -975,33 +976,71 @@ export function useQuoteController({
       : false;
   };
 
-  const switchVariant = async (
-    itemId: string,
-    groupId: string,
-    optionId: string,
+  // Explicit template endpoints win over the shared travel context; a missing
+  // one is an error, never replaced by another site.
+  const materializeLeafTravel = async (
+    leaf: ResolvedLeaf,
+    targetQuote: Quote,
     context: TravelContext,
-    force: boolean,
   ) => {
-    if (!quote) return false;
-    const isCurrent = guardQuoteContext();
-    if (!isCurrent()) return false;
-    const item = quote.items.find((entry) => entry.id === itemId);
-    const option = item?.variantGroups
-      .find((entry) => entry.id === groupId)
-      ?.options.find((entry) => entry.id === optionId);
-    if (!item || !option) return false;
-    const queue: QuoteSubItem[] = [];
-    for (const definition of option.subItems)
-      if (definition.kind === 'travel') {
-        const travel = await materializeTravel(definition, quote, context);
-        if (!isCurrent() || !travel) return false;
-        queue.push(travel);
-      }
-    const result = changeVariant(item, groupId, optionId, force, {
-      materializeTravel: () => {
-        const travel = queue.shift();
-        return travel
-          ? { ok: true, value: travel }
+    const step = leaf.step as TravelStep;
+    const siteFor = (ref: ResolvedLeaf['departure']) => {
+      const id =
+        ref?.kind === 'site'
+          ? ref.siteId
+          : ref?.kind === 'quote_main_site'
+            ? targetQuote.mainSite?.sourceId
+            : doc.settings.defaultDepartureSiteId;
+      return id && doc.sites.some((site) => site.id === id) ? id : undefined;
+    };
+    const departureSiteId = leaf.departure && siteFor(leaf.departure);
+    const destinationSiteId = leaf.destination && siteFor(leaf.destination);
+    const vehicleId =
+      leaf.vehicle?.kind === 'vehicle' ? leaf.vehicle.vehicleId : undefined;
+    if (
+      (leaf.departure && !departureSiteId) ||
+      (leaf.destination && !destinationSiteId) ||
+      (vehicleId && !doc.vehicles.some((vehicle) => vehicle.id === vehicleId))
+    ) {
+      appState.setError({
+        code: 'MISSING_DATA',
+        field: 'travel',
+        message: `Trasferta “${step.description || 'senza nome'}”: sede o veicolo del template non disponibile. Sceglili esplicitamente.`,
+      });
+      return undefined;
+    }
+    return materializeTravel(step, targetQuote, {
+      ...context,
+      ...(departureSiteId ? { departureSiteId } : {}),
+      ...(destinationSiteId ? { destinationSiteId } : {}),
+      ...(vehicleId ? { vehicleId } : {}),
+    });
+  };
+
+  /** Plans and materializes every row first: nothing is written on failure. */
+  const prepareRows = async (
+    rows: QuoteItem[],
+    answers: TemplateAnswers,
+    context: TravelContext,
+    isCurrent: () => boolean,
+    initial: boolean,
+    confirmed: boolean,
+  ) => {
+    const prepared: QuoteItem[] = [];
+    for (const row of rows) {
+      const plan = planReconfiguration(row, answers, initial);
+      const travels = new Map<string, QuoteSubItem>();
+      if (!plan.missing.length && (confirmed || !plan.warnings.length))
+        for (const leaf of plan.create)
+          if (leaf.step.kind === 'travel') {
+            const travel = await materializeLeafTravel(leaf, quote!, context);
+            if (!isCurrent() || !travel) return undefined;
+            travels.set(leaf.step.id, travel);
+          }
+      const applied = applyReconfiguration(row, plan, confirmed, (leaf) => {
+        const sub = leafSubItem(leaf) ?? travels.get(leaf.step.id);
+        return sub
+          ? { ok: true, value: sub }
           : {
               ok: false,
               error: {
@@ -1009,27 +1048,78 @@ export function useQuoteController({
                 message: 'Dati della trasferta non disponibili.',
               },
             };
-      },
-    });
-    if (!result.ok) {
-      appState.setError(result.error);
-      return false;
+      });
+      if (!applied.ok) {
+        appState.setError(applied.error);
+        return undefined;
+      }
+      prepared.push(applied.value);
     }
-    return appState.mutate((document) =>
-      Object.assign(
-        touch(
-          touch(
-            document.quotes.find((entry) => entry.id === quote.id)!,
-          ).items.find((entry) => entry.id === itemId)!,
-        ),
-        result.value,
-      ),
+    return prepared;
+  };
+
+  /** Rows inserted together share answers, so they are reconfigured together. */
+  const reconfigureItem = async (
+    itemId: string,
+    answers: TemplateAnswers,
+    context: TravelContext,
+    force: boolean,
+  ) => {
+    if (!quote) return false;
+    const isCurrent = guardQuoteContext();
+    if (!isCurrent()) return false;
+    const instanceId = quote.items.find((entry) => entry.id === itemId)
+      ?.instance?.id;
+    if (!instanceId) return false;
+    const rows = quote.items.filter(
+      (entry) => entry.instance?.id === instanceId,
     );
+    const prepared = await prepareRows(
+      rows,
+      answers,
+      context,
+      isCurrent,
+      false,
+      force,
+    );
+    if (!prepared || !isCurrent()) return false;
+    return appState.mutate((document) => {
+      const target = touch(
+        document.quotes.find((entry) => entry.id === quote.id)!,
+      );
+      for (const row of prepared)
+        Object.assign(
+          touch(target.items.find((entry) => entry.id === row.id)!),
+          row,
+        );
+    });
+  };
+
+  const switchVariant = (
+    itemId: string,
+    choiceId: string,
+    optionId: string,
+    context: TravelContext,
+    force: boolean,
+  ) => {
+    const answers = quote?.items.find((entry) => entry.id === itemId)?.instance
+      ?.answers;
+    return answers
+      ? reconfigureItem(
+          itemId,
+          {
+            ...answers,
+            choices: { ...answers.choices, [choiceId]: [optionId] },
+          },
+          context,
+          force,
+        )
+      : Promise.resolve(false);
   };
 
   const insertTemplate = async (
     templateId: string,
-    choices: Record<string, string>,
+    answers: TemplateAnswers,
     context: TravelContext,
     containerId?: string,
     afterItemId?: string,
@@ -1060,140 +1150,53 @@ export function useQuoteController({
       });
       return false;
     }
-    const sourceTemplate = doc.catalog.templates.find(
+    const source = doc.catalog.templates.find(
       (entry) => entry.id === templateId,
     );
-    if (!sourceTemplate?.items.length) return false;
-    // The dialog returns IDs from the catalog template. Cloning deliberately
-    // regenerates every group/option ID, so preserve the user's choices by
-    // position and resolve them against the cloned identities below.
-    const selectedOptionIndexes = sourceTemplate.items.map((item) =>
-      item.variantGroups.map((group) => {
-        const selectedId = choices[group.id] || group.defaultOptionId;
-        return group.options.findIndex((option) => option.id === selectedId);
+    if (!source?.items.length) return false;
+    // Each row keeps its own copy: ids are scoped to the row, so the
+    // answers given for the catalog template apply unchanged.
+    const instanceId = newId();
+    const merged = Boolean(replaceItemId || singleRow);
+    const rows: QuoteItem[] = (
+      merged ? [source.items] : source.items.map((voce) => [voce])
+    ).map((voci) => ({
+      ...meta(),
+      name: merged ? source.name : voci[0]!.name,
+      subItems: [],
+      ...(!merged && voci[0]!.referencePrice
+        ? { referencePrice: { ...voci[0]!.referencePrice } }
+        : {}),
+      instance: structuredClone({
+        id: instanceId,
+        parameters: source.parameters,
+        references: source.references,
+        items: source.items,
+        itemIds: voci.map((voce) => voce.id),
+        answers,
       }),
+    }));
+    const prepared = await prepareRows(
+      rows,
+      answers,
+      context,
+      isCurrent,
+      true,
+      true,
     );
-    const template = cloneTemplate(sourceTemplate);
-    const prepared: QuoteItem[] = [];
-    for (const [itemIndex, source] of template.items.entries()) {
-      const item: QuoteItem = {
-        ...meta(),
-        name: source.name,
-        subItems: [],
-        variantGroups: source.variantGroups,
-        variantSelections: [],
-        ...(source.referencePrice
-          ? { referencePrice: { ...source.referencePrice } }
-          : {}),
-      };
-      for (const reusable of source.subItems) {
-        if (reusable.kind === 'time')
-          item.subItems.push({
-            ...meta(),
-            kind: 'time',
-            description: reusable.description,
-            minutes: reusable.minutes,
-          });
-        else if (reusable.kind === 'expense')
-          item.subItems.push({
-            ...meta(),
-            kind: 'expense',
-            description: reusable.description,
-            amount: reusable.amount,
-          });
-        else {
-          const travel = await materializeTravel(reusable, quote, context);
-          if (!isCurrent() || !travel) return false;
-          item.subItems.push(travel);
-        }
-      }
-      const resolved: Record<string, string> = {};
-      const queue: QuoteSubItem[] = [];
-      for (const [groupIndex, group] of item.variantGroups.entries()) {
-        const optionIndex =
-          selectedOptionIndexes[itemIndex]?.[groupIndex] ?? -1;
-        const option =
-          optionIndex >= 0 ? group.options[optionIndex] : undefined;
-        if (!option) {
-          appState.setError({
-            code: 'MISSING_DATA',
-            message: `Scegli un’opzione per ${group.name}.`,
-          });
-          return false;
-        }
-        resolved[group.id] = option.id;
-        for (const definition of option.subItems)
-          if (definition.kind === 'travel') {
-            const travel = await materializeTravel(definition, quote, context);
-            if (!isCurrent() || !travel) return false;
-            queue.push(travel);
-          }
-      }
-      const applied = applyVariantSelections(item, resolved, {
-        materializeTravel: () => {
-          const travel = queue.shift();
-          return travel
-            ? { ok: true, value: travel }
-            : {
-                ok: false,
-                error: {
-                  code: 'MISSING_DATA',
-                  message: 'Dati della trasferta non disponibili.',
-                },
-              };
-        },
-      });
-      if (!applied.ok) {
-        appState.setError(applied.error);
-        return false;
-      }
-      prepared.push(applied.value);
-    }
-    if (replaceItemId || singleRow) {
-      // Group names are unique within a row; different template items may reuse them.
-      const groups = prepared.flatMap((item) => item.variantGroups);
-      const normalize = (name: string) => name.trim().toLocaleLowerCase('it');
-      const originalNames = groups.map((group) => normalize(group.name));
-      const names = new Set(groups.map((group) => normalize(group.name)));
-      for (const item of prepared) {
-        for (const group of item.variantGroups) {
-          if (
-            originalNames.filter((name) => name === normalize(group.name))
-              .length < 2
-          )
-            continue;
-          const base = `${item.name} · ${group.name}`;
-          let name = base;
-          let suffix = 2;
-          while (names.has(normalize(name))) name = `${base} (${suffix++})`;
-          group.name = name;
-          names.add(normalize(name));
-        }
-      }
-    }
-    if (!isCurrent() || appState.archiveOperationPending) return false;
+    if (!prepared || !isCurrent() || appState.archiveOperationPending)
+      return false;
     return appState.mutate((document) => {
       const target = touch(
         document.quotes.find((entry) => entry.id === quote.id)!,
       );
-      if (replaceItemId || singleRow) {
-        const item: QuoteItem = replaceItemId
-          ? touch(target.items.find((entry) => entry.id === replaceItemId)!)
-          : {
-              ...meta(),
-              name: '',
-              subItems: [],
-              variantGroups: [],
-              variantSelections: [],
-            };
-        item.name = template.name;
-        item.subItems = prepared.flatMap((entry) => entry.subItems);
-        item.variantGroups = prepared.flatMap((entry) => entry.variantGroups);
-        item.variantSelections = prepared.flatMap(
-          (entry) => entry.variantSelections,
+      if (replaceItemId) {
+        const item = touch(
+          target.items.find((entry) => entry.id === replaceItemId)!,
         );
-        if (!replaceItemId)
-          insertQuoteItems(target, [item], { containerId, afterItemId });
+        item.name = source.name;
+        item.subItems = prepared[0]!.subItems;
+        item.instance = prepared[0]!.instance;
       } else insertQuoteItems(target, prepared, { containerId, afterItemId });
     });
   };
@@ -1201,12 +1204,12 @@ export function useQuoteController({
   const applyTemplateToItem = (
     itemId: string,
     templateId: string,
-    choices: Record<string, string>,
+    answers: TemplateAnswers,
     context: TravelContext,
   ) => {
     const item = quote?.items.find((entry) => entry.id === itemId);
     return item
-      ? insertTemplate(templateId, choices, context, undefined, undefined, item)
+      ? insertTemplate(templateId, answers, context, undefined, undefined, item)
       : Promise.resolve(false);
   };
 

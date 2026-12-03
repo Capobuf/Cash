@@ -60,7 +60,7 @@ describe('dati fiscali nello schema corrente', () => {
 
   it('crea e valida documenti correnti senza il contenitore abbandonato', () => {
     const document = createEmptyDocument();
-    expect(document.schemaVersion).toBe(13);
+    expect(document.schemaVersion).toBe(14);
     expect(document).not.toHaveProperty('financialProvisions');
     expect(
       parseDocument({

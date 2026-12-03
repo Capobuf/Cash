@@ -4,7 +4,7 @@ import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
 import { tagged } from './diagnostics';
 
-export const STORAGE_VERSION = 7;
+export const STORAGE_VERSION = 8;
 export const APPLICATION_ID = 0x43415348;
 
 type Row = Record<string, SQLInputValue>;
@@ -68,7 +68,8 @@ const tables: Table[] = [
   },
   {
     name: 'catalog_templates',
-    fields: `${meta}, name TEXT NOT NULL, items TEXT NOT NULL`,
+    // Storage v8 added payload (parameters, references) with ALTER TABLE.
+    fields: `${meta}, name TEXT NOT NULL, items TEXT NOT NULL, payload TEXT NOT NULL`,
     keys: ['id'],
     json: ['items'],
   },

@@ -17,6 +17,12 @@ import {
   type CashDocument,
   type Result,
 } from '../../src/domain/model';
+import {
+  convertLegacyQuoteItem,
+  convertLegacyTemplateItem,
+  type LegacyQuoteItem,
+  type LegacyTemplateItem,
+} from '../../src/domain/legacy-templates';
 import { BackupManager } from '../../src/native/backups';
 import { DatabaseManager } from '../../src/native/database-manager';
 import {
@@ -65,6 +71,59 @@ const userVersion = (path: string) => {
     db.close();
   }
 };
+/**
+ * The v0.1.8 document as the storage 8 migration rewrites it. Ids created by
+ * the conversion differ on every run: the schema checks that they link up.
+ */
+const migratedRelease = async () => {
+  const raw = await readFile(release('v0.1.8', 'document.json'), 'utf8');
+  // v0.1.8 still stored the FIC references of JSON archives, no longer read.
+  const legacy = JSON.parse(raw, (key, value) =>
+    key === 'legacyReferences' ? undefined : value,
+  ) as Omit<CashDocument, 'catalog' | 'quotes'> & {
+    catalog: Omit<CashDocument['catalog'], 'templates'> & {
+      templates: (Omit<
+        CashDocument['catalog']['templates'][number],
+        'items'
+      > & {
+        items: LegacyTemplateItem[];
+      })[];
+    };
+    quotes: (Omit<CashDocument['quotes'][number], 'items'> & {
+      items: LegacyQuoteItem[];
+    })[];
+  };
+  const withoutNewIds = (value: unknown) =>
+    JSON.parse(JSON.stringify(value), (_key, entry: unknown) =>
+      typeof entry === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        entry,
+      ) &&
+      !raw.includes(entry)
+        ? 'new'
+        : entry,
+    ) as CashDocument;
+  return {
+    withoutNewIds,
+    expected: withoutNewIds({
+      ...legacy,
+      schemaVersion: 14,
+      catalog: {
+        ...legacy.catalog,
+        templates: legacy.catalog.templates.map((template) => ({
+          ...template,
+          parameters: [],
+          references: [],
+          items: template.items.map(convertLegacyTemplateItem),
+        })),
+      },
+      quotes: legacy.quotes.map((quote) => ({
+        ...quote,
+        items: quote.items.map(convertLegacyQuoteItem),
+      })),
+    }),
+  };
+};
 const content = (document: CashDocument | undefined) => ({
   ...document!,
   revision: 0,
@@ -87,8 +146,8 @@ afterEach(async () => {
 });
 
 describe('compatibilità con le release distribuite', () => {
-  // A current release is not migrated.
-  it('apre un archivio v0.1.8 senza migrarlo e ne riconosce la copia di sessione', async () => {
+  // v0.1.8 is storage 7: opened after the storage 8 migration.
+  it('apre e migra un archivio v0.1.8 e ne riconosce la copia di sessione', async () => {
     const path = join(root, 'Cash.sqlite');
     await copyFile(release('v0.1.8', 'archive.sqlite'), path);
     const sessions = release('v0.1.8', 'Cash-Sicurezza/archive');
@@ -98,17 +157,13 @@ describe('compatibilità con le release distribuite', () => {
       join(sessions, session!),
       join(safetyFolder(path), session!),
     );
-    // v0.1.8 still stored the FIC references of JSON archives, no longer read.
-    const before = JSON.parse(
-      await readFile(release('v0.1.8', 'document.json'), 'utf8'),
-      (key, value) => (key === 'legacyReferences' ? undefined : value),
-    ) as CashDocument;
+    const { expected: before, withoutNewIds } = await migratedRelease();
     const opened = unwrap(await openArchive(path));
     expect(opened.storageVersion).toBe(STORAGE_VERSION);
-    expect(opened.document).toEqual(before);
-    expect((await listLocalCopies(path)).map((copy) => copy.reason)).toEqual([
-      'session',
-    ]);
+    expect(withoutNewIds(opened.document)).toEqual(before);
+    expect(
+      (await listLocalCopies(path)).map((copy) => copy.reason).sort(),
+    ).toEqual(['migration', 'session']);
     const changed = structuredClone(opened.document!);
     changed.settings.fuelTerritory = 'Umbria';
     expect(
@@ -120,11 +175,7 @@ describe('compatibilità con le release distribuite', () => {
     const source = join(root, 'backup.sqlite');
     await copyFile(release('v0.1.8', 'backup.sqlite'), source);
     const bytes = await readFile(source);
-    // v0.1.8 still stored the FIC references of JSON archives, no longer read.
-    const before = JSON.parse(
-      await readFile(release('v0.1.8', 'document.json'), 'utf8'),
-      (key, value) => (key === 'legacyReferences' ? undefined : value),
-    ) as CashDocument;
+    const { expected: before, withoutNewIds } = await migratedRelease();
     const backups = new BackupManager({
       current: () => null,
       dirty: () => false,
@@ -139,7 +190,7 @@ describe('compatibilità con le release distribuite', () => {
       await restoreArchiveCopy(staged.path, join(root, 'Cash.sqlite')),
     );
     await backups.releaseRestore(staged.path);
-    expect(content(restored.document)).toEqual(content(before));
+    expect(withoutNewIds(content(restored.document))).toEqual(content(before));
     expect(restored.token.documentId).toBe(before.documentId);
     expect(await readFile(source)).toEqual(bytes);
   });
@@ -167,10 +218,14 @@ describe('migrazioni', () => {
     ).rejects.toMatchObject({ cashCode: 'MIGRATION_FAILED' });
     expect(userVersion(path)).toBe(STORAGE_VERSION);
     expect(unwrap(await openArchive(path)).document).toEqual(before);
-    const preventive = (await listLocalCopies(path)).find(
+    // One copy before the v0.1.8 (storage 7) migration, one before the failed step.
+    const preventive = (await listLocalCopies(path)).filter(
       (copy) => copy.reason === 'migration',
     );
-    expect(userVersion(preventive!.path)).toBe(STORAGE_VERSION);
+    expect(preventive.map((copy) => userVersion(copy.path)).sort()).toEqual([
+      7,
+      STORAGE_VERSION,
+    ]);
     await logEvent({ operation: 'flush', outcome: 'ok' });
     const events = (await readFile(join(root, 'logs', 'database.log'), 'utf8'))
       .trim()

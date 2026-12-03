@@ -10,6 +10,8 @@ import {
   type ExportGroup,
 } from '../../src/domain/model';
 import { snapshotProfile } from '../../src/domain/refresh';
+import { rowChoices } from '../../src/domain/template-steps';
+import { choice, expense, option, time, voce } from './template-steps';
 import { addQuote } from '../../src/domain/quotes';
 import {
   removeQuoteItem,
@@ -112,18 +114,13 @@ export async function setup(empty = false) {
     name,
     chosenPrice: '100.00',
     subItems: [{ ...meta(), kind: 'time', description: name, minutes: 60 }],
-    variantGroups: [],
-    variantSelections: [],
   }));
   doc.catalog.templates.push({
     ...meta(),
     name: 'Rete completa',
-    items: ['LAN', 'Wi-Fi'].map((name) => ({
-      ...meta(),
-      name,
-      subItems: [],
-      variantGroups: [],
-    })),
+    parameters: [],
+    references: [],
+    items: ['LAN', 'Wi-Fi'].map((name) => voce([], name)),
   });
   if (empty) {
     quote.items = [];
@@ -133,67 +130,22 @@ export async function setup(empty = false) {
       description: 'Cancelleria',
       amount: '12.00',
     });
-    const basic = {
-      ...meta(),
-      name: 'Base',
-      subItems: [
-        {
-          kind: 'time' as const,
-          description: 'Configurazione NAS',
-          minutes: 60,
-        },
-        {
-          kind: 'expense' as const,
-          description: 'Licenza NAS base',
-          amount: '25.00',
-        },
-      ],
-    };
-    const advanced = {
-      ...meta(),
-      name: 'Avanzata',
-      subItems: [
-        {
-          kind: 'time' as const,
-          description: 'Configurazione NAS avanzata',
-          minutes: 120,
-        },
-        {
-          kind: 'expense' as const,
-          description: 'Licenza NAS avanzata',
-          amount: '80.00',
-        },
-      ],
-    };
+    const basic = option('Base', [
+      time('Configurazione NAS', 60),
+      expense('Licenza NAS base', '25.00'),
+    ]);
+    const advanced = option('Avanzata', [
+      time('Configurazione NAS avanzata', 120),
+      expense('Licenza NAS avanzata', '80.00'),
+    ]);
     doc.catalog.templates.push({
       ...meta(),
       name: 'Infrastruttura',
+      parameters: [],
+      references: [],
       items: [
-        {
-          ...meta(),
-          name: 'Storage',
-          subItems: [],
-          variantGroups: [
-            {
-              ...meta(),
-              name: 'Configurazione',
-              options: [basic, advanced],
-            },
-          ],
-        },
-        {
-          ...meta(),
-          name: 'Backup',
-          subItems: [
-            {
-              ...meta(),
-              kind: 'expense',
-              description: 'Disco',
-              amount: '80.00',
-            },
-          ],
-          variantGroups: [],
-        },
+        voce([choice('Configurazione', [basic, advanced])], 'Storage'),
+        voce([expense('Disco', '80.00')], 'Backup'),
       ],
     });
     doc.sites.push(
@@ -572,7 +524,7 @@ export async function runQuickEntryChecks() {
   await choose('#quote-template-picker', 'Infrastruttura');
   const group = state.document!.catalog.templates.find(
     (entry) => entry.name === 'Infrastruttura',
-  )!.items[0]!.variantGroups[0]!;
+  )!.items[0]!.steps[0]!;
   await choose(`#template-choice-${group.id}`, 'Base');
   await click('Annulla');
   assert(
@@ -589,7 +541,7 @@ export async function runQuickEntryChecks() {
     current().items.length === 3 &&
       inserted.name === 'Infrastruttura' &&
       inserted.subItems.length === 3 &&
-      inserted.variantGroups.length === 1,
+      rowChoices(inserted).length === 1,
     'Template accorpato in una riga con tutte le varianti',
   );
   await setReadOnly(true);
@@ -656,9 +608,7 @@ export async function runTypeConversionChecks() {
   await setup();
   state.mutate((doc) => {
     for (const item of doc.catalog.templates[0]!.items)
-      item.subItems = [
-        { ...meta(), kind: 'time', description: item.name, minutes: 30 },
-      ];
+      item.steps = [time(item.name, 30)];
   });
   await settle();
   const assert = (condition: unknown, message: string) => {
@@ -770,8 +720,6 @@ export async function runTypeConversionChecks() {
       ...meta(),
       name: 'Nota',
       subItems: [],
-      variantGroups: [],
-      variantSelections: [],
     });
   });
   await settle();
@@ -808,7 +756,7 @@ export async function runTypeConversionChecks() {
   await click('Converti');
   assert(
     item().subItems.length === 0 &&
-      item().variantGroups.length === 0 &&
+      !item().instance &&
       item().chosenPrice === '100.00',
     'Riga generica conserva prezzo e rimuove struttura',
   );
@@ -1203,7 +1151,7 @@ export async function runOperationalChecks() {
   const previewQuote = JSON.stringify(current());
   const group = state.document!.catalog.templates.find(
     (entry) => entry.name === 'Infrastruttura',
-  )!.items[0]!.variantGroups[0]!;
+  )!.items[0]!.steps[0]!;
   const confirm = [...panel.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === 'Inserisci 2 voci',
   )!;
@@ -1223,7 +1171,7 @@ export async function runOperationalChecks() {
   const storage = () =>
     current().items.find((item) => item.name === 'Storage')!;
   await click('Apri o chiudi Storage');
-  const variantSelector = `#variant-${storage().id}-${storage().variantGroups[0]!.id}`;
+  const variantSelector = `#variant-${storage().id}-${rowChoices(storage())[0]!.id}`;
   const firstVariantRow = document.querySelector<HTMLElement>(
     `[data-quote-item="${storage().id}"] [data-quote-variant-selector]`,
   )!;
@@ -1264,14 +1212,14 @@ export async function runOperationalChecks() {
   );
   assert(
     storageRows[storageRows.length - 1]!.getAttribute('data-quote-sub') ===
-      manualId && storage().subItems.at(-1)!.variantOwner === undefined,
+      manualId && storage().subItems.at(-1)!.origin === undefined,
     'Nuove sottovoci dopo quelle prodotte dalle varianti',
   );
   await commit(`#quote-sub-description-${manualId}`, 'Verifica finale');
   await commit('input[aria-label="Durata Verifica finale"]', '15m');
   await choose(variantSelector, 'Avanzata');
   const variantTime = () =>
-    storage().subItems.find((sub) => sub.kind === 'time' && sub.variantOwner)!;
+    storage().subItems.find((sub) => sub.kind === 'time' && sub.origin)!;
   assert(
     variantTime().kind === 'time' &&
       (variantTime() as { minutes?: number }).minutes === 120,
@@ -1595,8 +1543,8 @@ export async function runOperationalChecks() {
     'Dati tecnici di entrambe le voci preservati',
   );
   assert(
-    converted().variantGroups.length === 1 &&
-      converted().variantSelections.length === 1,
+    rowChoices(converted()).length === 1 &&
+      converted().instance!.answers.choices[group.id]?.length === 1,
     'Varianti mantenute nella riga convertita',
   );
   assert(

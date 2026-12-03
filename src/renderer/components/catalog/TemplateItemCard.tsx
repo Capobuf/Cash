@@ -12,14 +12,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import {
-  meta,
-  touch,
-  type SubItemDefinition,
-  type TemplateItem,
-  type VariantGroup,
-  type VariantOption,
-} from '../../../domain/model';
+import { meta, touch, type SubItemDefinition } from '../../../domain/model';
+import type {
+  LegacyTemplateItem as TemplateItem,
+  LegacyVariantGroup as VariantGroup,
+} from '../../../domain/legacy-templates';
+
+type VariantOption = VariantGroup['options'][number];
 import { WorkItemRow } from '@/components/WorkItemRow';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';

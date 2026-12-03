@@ -7,11 +7,17 @@ import {
   type QuoteSubItem,
 } from '../../src/domain/model';
 import {
+  convertLegacyQuoteItem,
+  type LegacyQuoteItem,
+  type LegacyVariantGroup,
+} from '../../src/domain/legacy-templates';
+import {
   QuoteItemRow,
   type QuoteItemActions,
 } from '../../src/renderer/components/quotes/QuoteItemRow';
 
-function nasItem(): QuoteItem {
+/** Built in the v0.1.8 shape and converted like the schema 14 migration. */
+function legacyNas() {
   const option = { ...meta(), name: 'Nessuna', subItems: [] };
   const group = {
     ...meta(),
@@ -23,12 +29,18 @@ function nasItem(): QuoteItem {
     name: 'Installazione/configurazione NAS',
     chosenPrice: '0.00',
     subItems: [
-      { ...meta(), kind: 'time', description: 'Installazione', minutes: 60 },
-    ],
-    variantGroups: [group],
+      {
+        ...meta(),
+        kind: 'time' as const,
+        description: 'Installazione',
+        minutes: 60,
+      },
+    ] as LegacyQuoteItem['subItems'],
+    variantGroups: [group] as LegacyVariantGroup[],
     variantSelections: [{ groupId: group.id, optionId: option.id }],
   };
 }
+const nasItem = (): QuoteItem => convertLegacyQuoteItem(legacyNas());
 
 function actions(): QuoteItemActions {
   return {
@@ -72,8 +84,6 @@ describe('azioni della voce del preventivo', () => {
         ...meta(),
         name: 'Installazione',
         subItems: [sub],
-        variantGroups: [],
-        variantSelections: [],
       };
       const html = renderToStaticMarkup(
         <QuoteItemRow
@@ -107,8 +117,6 @@ describe('azioni della voce del preventivo', () => {
       ...meta(),
       name: 'Installazione',
       subItems: [sub],
-      variantGroups: [],
-      variantSelections: [],
     };
     const html = renderToStaticMarkup(
       <QuoteItemRow
@@ -143,8 +151,6 @@ describe('azioni della voce del preventivo', () => {
           amount: '20.00',
         },
       ],
-      variantGroups: [],
-      variantSelections: [],
     };
     const render = () =>
       renderToStaticMarkup(
@@ -167,8 +173,6 @@ describe('azioni della voce del preventivo', () => {
       ...meta(),
       name: 'Installazione',
       subItems: [],
-      variantGroups: [],
-      variantSelections: [],
     };
     const html = renderToStaticMarkup(
       <QuoteItemRow
@@ -221,7 +225,8 @@ describe('azioni della voce del preventivo', () => {
   });
 
   it('rivela varianti e selezione quando si apre un dato tecnico mancante', () => {
-    const item = nasItem();
+    const legacy = legacyNas();
+    const item = convertLegacyQuoteItem(legacy);
     const html = renderToStaticMarkup(
       <QuoteItemRow
         item={item}
@@ -240,21 +245,37 @@ describe('azioni della voce del preventivo', () => {
 
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('Configurazione iniziale / storage / RAID');
-    expect(html).toContain(`value="${item.variantSelections[0]!.optionId}"`);
+    expect(html).toContain(`value="${legacy.variantSelections[0]!.optionId}"`);
     expect(html).toContain('data-quote-sub=');
     expect(html).toContain('Completa le attività.');
   });
   it('affianca ogni selettore alle proprie spese senza mescolare gruppi o duplicare il prezzo scelto', () => {
-    const item = nasItem();
-    const firstGroup = item.variantGroups[0]!;
-    const secondOption = { ...meta(), name: 'Esteso', subItems: [] };
+    const legacy = legacyNas();
+    const firstGroup = legacy.variantGroups[0]!;
+    // Variant subs come from their option's definitions.
+    firstGroup.options[0]!.subItems.push({
+      kind: 'expense',
+      description: 'Dischi RAID',
+      amount: '100.00',
+    });
+    const secondOption = {
+      ...meta(),
+      name: 'Esteso',
+      subItems: [
+        {
+          kind: 'expense' as const,
+          description: 'Licenza supporto',
+          amount: '20.00',
+        },
+      ],
+    };
     const secondGroup = {
       ...meta(),
       name: 'Supporto',
       options: [secondOption],
     };
-    item.variantGroups.push(secondGroup);
-    item.variantSelections.push({
+    legacy.variantGroups.push(secondGroup);
+    legacy.variantSelections.push({
       groupId: secondGroup.id,
       optionId: secondOption.id,
     });
@@ -280,7 +301,8 @@ describe('azioni della voce del preventivo', () => {
         definitionIndex: 0,
       },
     };
-    item.subItems.push(secondExpense, firstExpense);
+    legacy.subItems.push(secondExpense, firstExpense);
+    const item = convertLegacyQuoteItem(legacy);
     const html = renderToStaticMarkup(
       <QuoteItemRow
         item={item}
@@ -318,6 +340,6 @@ describe('azioni della voce del preventivo', () => {
       `aria-describedby="variant-${item.id}-${secondGroup.id}-label"`,
     );
     expect(html.match(/aria-label="Prezzo scelto di /g)).toHaveLength(1);
-    expect(item.subItems.at(-1)).toBe(firstExpense);
+    expect(item.subItems.at(-1)!.id).toBe(firstExpense.id);
   });
 });

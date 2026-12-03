@@ -32,8 +32,6 @@ describe('obiettivi prestazionali MVP', () => {
       ...meta(),
       name: `Voce ${index + 1}`,
       chosenPrice: '150.00',
-      variantGroups: [],
-      variantSelections: [],
       subItems: [
         {
           ...meta(),

@@ -98,14 +98,22 @@ describe('destinazioni delle trasferte', () => {
         roundTrip: true,
         occurrences: 1,
       };
-      const option = { ...meta(), name: 'Visita', subItems: [travel] };
-      const group = { ...meta(), name: 'Modalita', options: [option] };
+      const option = { ...meta(), name: 'Visita', steps: [travel] };
+      const group = {
+        ...meta(),
+        kind: 'choice' as const,
+        name: 'Modalita',
+        mode: 'single' as const,
+        required: true,
+        defaultOptionIds: [],
+        options: [option],
+      };
       doc.catalog.templates.push({
         ...meta(),
         name: 'Template',
-        items: [
-          { ...meta(), name: 'Lavoro', subItems: [travel], variantGroups: [] },
-        ],
+        parameters: [],
+        references: [],
+        items: [{ ...meta(), name: 'Lavoro', steps: [travel] }],
       });
       const close = () => undefined;
       const views = [
@@ -128,6 +136,7 @@ describe('destinazioni delle trasferte', () => {
             quote,
             group,
             optionId: option.id,
+            needsTravel: true,
             hasManualChanges: false,
             onClose: close,
             onChange: async () => true,
@@ -165,7 +174,9 @@ describe('destinazioni delle trasferte', () => {
     doc.catalog.templates.push({
       ...meta(),
       name: 'Template',
-      items: [{ ...meta(), name: 'Lavoro', subItems: [], variantGroups: [] }],
+      parameters: [],
+      references: [],
+      items: [{ ...meta(), name: 'Lavoro', steps: [] }],
     });
     const markup = renderToStaticMarkup(
       createElement(InsertTemplateEditor, {

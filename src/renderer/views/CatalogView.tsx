@@ -3,6 +3,7 @@ import { SelectField } from '@/components/ui/selection-field';
 import { BookOpen, Layers3, Pencil, Plus, Search, Upload } from 'lucide-react';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { type CashDocument, type Template } from '../../domain/model';
+import { choiceCount, flattenSteps } from '../../domain/template-steps';
 import {
   cashDocumentSchema,
   validationErrorFromIssues,
@@ -22,15 +23,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from '@/components/ui/input-group';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { dateIt } from '@/lib/format';
 import type { AppState } from '../state';
@@ -42,11 +34,7 @@ import {
   ReusableDialog,
   reusableDetail,
 } from '@/components/catalog/ReusableDialog';
-import {
-  RowMenu,
-  TemplatePreview,
-  templateCounts,
-} from '@/components/catalog/TemplatePreview';
+import { RowMenu } from '@/components/catalog/RowMenu';
 import {
   type TemplateImportPreview,
   TemplateImportDialog,
@@ -57,9 +45,6 @@ type VariantFilter = 'all' | 'with' | 'without';
 type ContentFilter = 'all' | Kind;
 
 const kinds: Kind[] = ['time', 'expense', 'travel'];
-
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
 
 export function CatalogView({
   doc,
@@ -76,7 +61,6 @@ export function CatalogView({
   const [templateQuery, setTemplateQuery] = useState('');
   const [variantFilter, setVariantFilter] = useState<VariantFilter>('all');
   const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
-  const [previewTemplateId, setPreviewTemplateId] = useState<string>();
   const [reusableQuery, setReusableQuery] = useState('');
   const [reusableKind, setReusableKind] = useState<ContentFilter>('all');
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -86,18 +70,12 @@ export function CatalogView({
   const template = editingTemplateId
     ? doc.catalog.templates.find((entry) => entry.id === editingTemplateId)
     : undefined;
-  const previewTemplate = doc.catalog.templates.find(
-    (entry) => entry.id === previewTemplateId,
-  );
-  const previewCounts = previewTemplate && templateCounts(previewTemplate);
   const filteredTemplates = useMemo(() => {
     const query = normalizeSearch(templateQuery);
     return doc.catalog.templates
       .filter((entry) => !query || templateSearchText(entry).includes(query))
       .filter((entry) => {
-        const hasVariants = entry.items.some(
-          (item) => item.variantGroups.length > 0,
-        );
+        const hasVariants = choiceCount(entry.items) > 0;
         return (
           variantFilter === 'all' ||
           (variantFilter === 'with' ? hasVariants : !hasVariants)
@@ -326,7 +304,7 @@ export function CatalogView({
                   searchable={false}
                   getRowKey={(entry) => entry.id}
                   initialSort={{ id: 'name', direction: 'asc' }}
-                  onRowClick={(entry) => setPreviewTemplateId(entry.id)}
+                  onRowClick={(entry) => setEditingTemplateId(entry.id)}
                   getRowAriaLabel={(entry) => `Anteprima di ${entry.name}`}
                   emptyMessage={
                     <>
@@ -370,21 +348,14 @@ export function CatalogView({
                     {
                       id: 'items',
                       header: 'Voci',
-                      value: (entry) => templateCounts(entry).items,
+                      value: (entry) => entry.items.length,
                       className: 'text-right tabular-nums',
                       headClassName: 'text-right',
                     },
                     {
-                      id: 'included',
-                      header: 'Inclusi',
-                      value: (entry) => templateCounts(entry).included,
-                      className: 'text-right tabular-nums',
-                      headClassName: 'text-right',
-                    },
-                    {
-                      id: 'variants',
-                      header: 'Varianti',
-                      value: (entry) => templateCounts(entry).variants,
+                      id: 'choices',
+                      header: 'Scelte',
+                      value: (entry) => choiceCount(entry.items),
                       className: 'text-right tabular-nums',
                       headClassName: 'text-right',
                     },
@@ -543,45 +514,6 @@ export function CatalogView({
         </TabsContent>
       </Tabs>
 
-      {/* Row click opens a read-only preview (shadcnblocks project-list4, product-quick-view6). */}
-      <Sheet
-        open={!!previewTemplate}
-        onOpenChange={(open) => {
-          if (!open) setPreviewTemplateId(undefined);
-        }}
-      >
-        <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
-          <SheetHeader className="pr-12">
-            <SheetTitle>{previewTemplate?.name}</SheetTitle>
-            {previewCounts ? (
-              <SheetDescription>
-                {plural(previewCounts.items, 'voce', 'voci')} ·{' '}
-                {plural(previewCounts.included, 'incluso', 'inclusi')} ·{' '}
-                {plural(previewCounts.variants, 'variante', 'varianti')}
-              </SheetDescription>
-            ) : null}
-          </SheetHeader>
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="px-4 pb-6">
-              {previewTemplate ? (
-                <TemplatePreview template={previewTemplate} />
-              ) : null}
-            </div>
-          </ScrollArea>
-          <SheetFooter>
-            <Button
-              onClick={() => {
-                setEditingTemplateId(previewTemplateId);
-                setPreviewTemplateId(undefined);
-              }}
-            >
-              <Pencil />
-              Apri e modifica
-            </Button>
-          </SheetFooter>
-        </SheetContent>
-      </Sheet>
-
       {editingReusableId !== undefined ? (
         <ReusableDialog
           key={editingReusableId ?? 'new'}
@@ -641,14 +573,8 @@ export function CatalogView({
 }
 
 function templateHasKind(template: Template, kind: Kind): boolean {
-  return template.items.some(
-    (item) =>
-      item.subItems.some((subItem) => subItem.kind === kind) ||
-      item.variantGroups.some((group) =>
-        group.options.some((option) =>
-          option.subItems.some((subItem) => subItem.kind === kind),
-        ),
-      ),
+  return template.items.some((item) =>
+    flattenSteps(item.steps).some((step) => step.kind === kind),
   );
 }
 

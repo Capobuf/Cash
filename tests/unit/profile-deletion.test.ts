@@ -73,8 +73,6 @@ it('elimina il profilo sorgente conservando calcoli storici e diagnosi di aggior
           subItems: [
             { ...meta(), kind: 'time', description: 'Analisi', minutes: 60 },
           ],
-          variantGroups: [],
-          variantSelections: [],
         },
       ],
     });

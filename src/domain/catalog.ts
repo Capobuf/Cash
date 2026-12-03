@@ -1,6 +1,7 @@
 import {
   err,
   meta,
+  newId,
   ok,
   type QuoteItem,
   type QuoteSubItem,
@@ -9,30 +10,18 @@ import {
   type SubItemDefinition,
   type Template,
   type TemplateItem,
-  type VariantGroup,
-  type VariantOption,
+  type TemplateParameter,
+  type TemplateReference,
+  type TemplateStep,
 } from './model';
-
-const copyDefinition = (definition: SubItemDefinition): ReusableSubItem =>
-  ({ ...structuredClone(definition), ...meta() }) as ReusableSubItem;
-const copyOption = (option: VariantOption): VariantOption => ({
-  ...structuredClone(option),
-  ...meta(),
-  subItems: structuredClone(option.subItems),
-});
-const copyGroup = (group: VariantGroup): VariantGroup => {
-  const oldDefault = group.defaultOptionId;
-  const options = group.options.map(copyOption);
-  const oldIndex = group.options.findIndex(
-    (option) => option.id === oldDefault,
-  );
-  return {
-    ...meta(),
-    name: group.name,
-    options,
-    ...(oldIndex >= 0 ? { defaultOptionId: options[oldIndex]!.id } : {}),
-  };
-};
+import {
+  flattenSteps,
+  leafFromDefinition,
+  leafFromReusable,
+  mapSteps,
+  renewIds,
+  templateIssues,
+} from './template-steps';
 
 export function cloneReusableSubItem(item: ReusableSubItem): ReusableSubItem {
   const {
@@ -41,74 +30,22 @@ export function cloneReusableSubItem(item: ReusableSubItem): ReusableSubItem {
     updatedAt: _updatedAt,
     ...definition
   } = item;
-  return copyDefinition(definition);
+  return { ...structuredClone(definition), ...meta() } as ReusableSubItem;
 }
 
+/** Every id renewed, internal references (rules, defaults, parameters) remapped. */
 export function cloneTemplate(source: Template, name = source.name): Template {
-  return {
-    ...meta(),
-    name,
-    items: source.items.map((item) => cloneTemplateItem(item)),
-  };
+  return { ...renewIds(source), name };
 }
 
-export function templateRequiresTravel(
-  template: Template,
-  choices: Record<string, string>,
-): boolean {
-  return template.items.some((item) => {
-    if (item.subItems.some((subItem) => subItem.kind === 'travel')) return true;
-    return item.variantGroups.some((group) => {
-      const optionId = choices[group.id] ?? group.defaultOptionId;
-      return (
-        group.options
-          .find((option) => option.id === optionId)
-          ?.subItems.some((subItem) => subItem.kind === 'travel') ?? false
-      );
-    });
-  });
-}
-
-export function cloneTemplateItem(source: TemplateItem): TemplateItem {
-  return {
-    ...meta(),
-    name: source.name,
-    ...(source.referencePrice
-      ? { referencePrice: structuredClone(source.referencePrice) }
-      : {}),
-    subItems: source.subItems.map(cloneReusableSubItem),
-    variantGroups: source.variantGroups.map(copyGroup),
-  };
-}
-
+/**
+ * Step ids are scoped to the row's own template copy, so a duplicate keeps
+ * them; a new instance id makes the copy independent from its siblings.
+ */
 export function cloneQuoteItem(source: QuoteItem): QuoteItem {
   const copy = { ...structuredClone(source), ...meta() };
-  copy.variantGroups = source.variantGroups.map(copyGroup);
-  const ids = new Map<string, string>();
-  source.variantGroups.forEach((group, index) => {
-    const clonedGroup = copy.variantGroups[index]!;
-    ids.set(group.id, clonedGroup.id);
-    group.options.forEach((option, optionIndex) => {
-      ids.set(option.id, clonedGroup.options[optionIndex]!.id);
-    });
-  });
-  copy.variantSelections = source.variantSelections.map((selection) => ({
-    groupId: ids.get(selection.groupId)!,
-    optionId: ids.get(selection.optionId)!,
-  }));
-  copy.subItems = copy.subItems.map((sub) => ({
-    ...sub,
-    ...meta(),
-    ...(sub.variantOwner
-      ? {
-          variantOwner: {
-            ...sub.variantOwner,
-            groupId: ids.get(sub.variantOwner.groupId)!,
-            optionId: ids.get(sub.variantOwner.optionId)!,
-          },
-        }
-      : {}),
-  }));
+  copy.subItems = copy.subItems.map((sub) => ({ ...sub, ...meta() }));
+  if (copy.instance) copy.instance.id = newId();
   return copy;
 }
 
@@ -152,15 +89,80 @@ export function reusableFromQuoteSubItem(
     description: source.description,
     roundTrip: source.roundTrip,
     occurrences: source.occurrences,
-    ...(source.distanceSource === 'manual' &&
-    source.distanceKmPerOccurrence !== undefined
+    ...(source.distanceKmPerOccurrence !== undefined &&
+    source.distanceSource === 'manual'
       ? { distanceKmPerOccurrence: source.distanceKmPerOccurrence }
       : {}),
-    ...(source.durationSource === 'manual' &&
-    source.travelMinutesPerOccurrence !== undefined
+    ...(source.travelMinutesPerOccurrence !== undefined &&
+    source.durationSource === 'manual'
       ? { travelMinutesPerOccurrence: source.travelMinutesPerOccurrence }
       : {}),
   };
+}
+
+const definitionOf = (sub: CompleteQuoteSubItem): SubItemDefinition => {
+  const {
+    id: _id,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...definition
+  } = reusableFromQuoteSubItem(sub);
+  return definition as SubItemDefinition;
+};
+
+/** The row's steps with hand edits written back, then subs added by hand. */
+function stepsFromRow(item: QuoteItem): TemplateStep[] {
+  const edits = new Map(
+    item.subItems.flatMap((sub) =>
+      sub.origin && sub.manuallyModified && canReuseQuoteSubItem(sub)
+        ? [[sub.origin.stepId, sub]]
+        : [],
+    ),
+  );
+  const own = item.instance?.items.filter((voce) =>
+    item.instance!.itemIds.includes(voce.id),
+  );
+  const generated: TemplateStep[] = !own
+    ? []
+    : own.length === 1
+      ? own[0]!.steps
+      : own.map((voce) => ({
+          ...meta(),
+          kind: 'group',
+          name: voce.name,
+          steps: voce.steps,
+        }));
+  const edited = mapSteps(structuredClone(generated), (step) => {
+    const sub = edits.get(step.id);
+    if (!sub) return step;
+    const { id, createdAt, updatedAt } = step;
+    const leaf = leafFromDefinition(definitionOf(sub), {
+      id,
+      createdAt,
+      updatedAt,
+    });
+    // Template endpoints and vehicle stay: a quote sub only holds snapshots.
+    return step.kind === 'travel' && leaf.kind === 'travel'
+      ? {
+          ...leaf,
+          ...(step.departure ? { departure: step.departure } : {}),
+          ...(step.destination ? { destination: step.destination } : {}),
+          ...(step.vehicle ? { vehicle: step.vehicle } : {}),
+        }
+      : leaf;
+  });
+  const steps: TemplateStep[] = [];
+  let placed = false;
+  for (const sub of item.subItems) {
+    if (!sub.origin && canReuseQuoteSubItem(sub))
+      steps.push(leafFromReusable(reusableFromQuoteSubItem(sub)));
+    else if (sub.origin && !placed) {
+      steps.push(...edited);
+      placed = true;
+    }
+  }
+  if (!placed) steps.push(...edited);
+  return steps;
 }
 
 export function templateFromQuote(
@@ -180,46 +182,36 @@ export function templateFromQuote(
       field: 'template.items',
       message: 'Selezionare almeno una voce.',
     });
-  const reusableSubs = new Map<string, ReusableSubItem>();
-  for (const item of items)
-    for (const sub of item.subItems) {
-      if (!canReuseQuoteSubItem(sub))
-        return err({
-          code: 'MISSING_DATA',
-          field: `quote-sub-${sub.id}`,
-          message:
-            'Completa descrizione e valori delle sottorighe prima di salvarle in un template.',
-        });
-      reusableSubs.set(sub.id, reusableFromQuoteSubItem(sub));
-    }
-  return ok({
-    ...meta(),
-    name: cleanName,
-    items: items.map((item) => {
-      const groups = structuredClone(item.variantGroups);
-      for (const sub of item.subItems.filter(
-        (candidate) => candidate.variantOwner && candidate.manuallyModified,
-      )) {
-        const owner = sub.variantOwner!;
-        const option = groups
-          .find((group) => group.id === owner.groupId)
-          ?.options.find((candidate) => candidate.id === owner.optionId);
-        if (
-          option &&
-          owner.definitionIndex !== undefined &&
-          option.subItems[owner.definitionIndex]
-        ) {
-          const reusable = reusableSubs.get(sub.id)!;
-          const {
-            id: _id,
-            createdAt: _createdAt,
-            updatedAt: _updatedAt,
-            ...definition
-          } = reusable;
-          option.subItems[owner.definitionIndex] = definition;
-        }
-      }
-      return {
+  // Generated subs left untouched come back from their step, parameters included.
+  const incomplete = items
+    .flatMap((item) => item.subItems)
+    .find(
+      (sub) =>
+        (!sub.origin || sub.manuallyModified) && !canReuseQuoteSubItem(sub),
+    );
+  if (incomplete)
+    return err({
+      code: 'MISSING_DATA',
+      field: `quote-sub-${incomplete.id}`,
+      message:
+        'Completa descrizione e valori delle sottorighe prima di salvarle in un template.',
+    });
+  // Rows of one insertion share ids; duplicated rows reuse them too, so ids
+  // are renewed per insertion before the voci are joined.
+  const byInstance = new Map<string, QuoteItem[]>();
+  for (const item of items) {
+    const key = item.instance?.id ?? item.id;
+    byInstance.set(key, [...(byInstance.get(key) ?? []), item]);
+  }
+  const parameters: TemplateParameter[] = [];
+  const references: TemplateReference[] = [];
+  const voci: TemplateItem[] = [];
+  for (const rows of byInstance.values()) {
+    const instance = rows[0]!.instance;
+    const part = renewIds({
+      parameters: instance?.parameters ?? [],
+      references: instance?.references ?? [],
+      items: rows.map((item): TemplateItem => ({
         ...meta(),
         name: item.name,
         ...(item.referencePrice
@@ -230,11 +222,34 @@ export function templateFromQuote(
               },
             }
           : {}),
-        subItems: item.subItems
-          .filter((sub) => !sub.variantOwner)
-          .map((sub) => reusableSubs.get(sub.id)!),
-        variantGroups: groups.map(copyGroup),
-      };
-    }),
-  });
+        steps: stepsFromRow(item),
+      })),
+    });
+    parameters.push(...part.parameters);
+    references.push(...part.references);
+    voci.push(...part.items);
+  }
+  const template: Template = {
+    ...meta(),
+    name: cleanName,
+    parameters,
+    references,
+    items: voci,
+  };
+  const issues = templateIssues(template);
+  if (issues.length)
+    return err({
+      code: 'VALIDATION',
+      field: 'template.items',
+      message:
+        'Le voci selezionate dipendono da scelte di voci non selezionate: salvale insieme.',
+      details: issues,
+    });
+  return ok(template);
 }
+
+/** Whether a voce can be materialized as work (activity or travel). */
+export const voceHasWork = (item: TemplateItem) =>
+  flattenSteps(item.steps).some(
+    (step) => step.kind === 'time' || step.kind === 'travel',
+  );

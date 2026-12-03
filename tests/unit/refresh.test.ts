@@ -63,8 +63,6 @@ describe('snapshot e aggiornamento atomico', () => {
       {
         ...meta(),
         name: 'Intervento',
-        variantGroups: [],
-        variantSelections: [],
         subItems: [
           {
             ...meta(),

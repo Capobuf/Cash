@@ -42,8 +42,6 @@ describe('preventivo', () => {
       ...meta(),
       name: 'Gestione cliente',
       chosenPrice: '5.00',
-      variantGroups: [],
-      variantSelections: [],
       subItems: [
         { ...meta(), kind: 'time', description: 'Tempo noto', minutes: 60 },
         { ...meta(), kind: 'time', description: '' },
@@ -181,8 +179,6 @@ describe('preventivo', () => {
     const item: QuoteItem = {
       ...meta(),
       name: 'Lavoro',
-      variantGroups: [],
-      variantSelections: [],
       subItems: [
         {
           ...meta(),
@@ -201,8 +197,6 @@ describe('preventivo', () => {
     const item: QuoteItem = {
       ...meta(),
       name: 'Lavoro',
-      variantGroups: [],
-      variantSelections: [],
       chosenPrice: '50.00',
       subItems: [
         { ...meta(), kind: 'time', description: 'Tecnica', minutes: 60 },
@@ -222,16 +216,12 @@ describe('preventivo', () => {
     const complete: QuoteItem = {
       ...meta(),
       name: 'A',
-      variantGroups: [],
-      variantSelections: [],
       chosenPrice: '100',
       subItems: [{ ...meta(), kind: 'time', description: 'T', minutes: 60 }],
     };
     const incomplete: QuoteItem = {
       ...meta(),
       name: 'B',
-      variantGroups: [],
-      variantSelections: [],
       chosenPrice: '10',
       subItems: [],
     };
@@ -250,8 +240,6 @@ const commercialItem = (chosenPrice?: string): QuoteItem => ({
   name: 'Server',
   chosenPrice,
   subItems: [],
-  variantGroups: [],
-  variantSelections: [],
 });
 
 describe('disponibilità indipendente dei valori economici', () => {

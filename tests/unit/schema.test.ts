@@ -7,6 +7,7 @@ import {
 } from '../../src/domain/model';
 import { cashDocumentSchema, foiEvidenceSchema } from '../../src/domain/schema';
 import { parseTemplatePack } from '../../src/domain/template-pack';
+import { choice, option, voce } from '../fixtures/template-steps';
 
 describe('periodi mensili', () => {
   const periods = [
@@ -43,8 +44,6 @@ describe('periodi mensili', () => {
             name: 'Lavoro',
             referencePrice,
             subItems: [],
-            variantGroups: [],
-            variantSelections: [],
           },
         ],
       });
@@ -53,13 +52,14 @@ describe('periodi mensili', () => {
       document.catalog.templates.push({
         ...meta(),
         name: 'Modello',
+        parameters: [],
+        references: [],
         items: [
           {
             ...meta(),
             name: 'Lavoro',
             referencePrice,
-            subItems: [],
-            variantGroups: [],
+            steps: [],
           },
         ],
       });
@@ -123,8 +123,6 @@ describe('schema archivio corrente', () => {
           occurrences: 1,
         },
       ],
-      variantGroups: [],
-      variantSelections: [],
     };
     document.nextQuoteNumber = 2;
     document.quotes.push({
@@ -145,32 +143,22 @@ describe('schema archivio corrente', () => {
     document.catalog.templates.push({
       ...meta(),
       name: 'Modello',
+      parameters: [],
+      references: [],
       items: [
-        {
-          ...meta(),
-          name: 'Voce',
-          subItems: [],
-          variantGroups: [
-            {
-              ...meta(),
-              name: 'Modalità',
-              options: [
-                {
-                  ...meta(),
-                  name: 'In presenza',
-                  subItems: [
-                    {
-                      kind: 'travel',
-                      description: '',
-                      roundTrip: true,
-                      occurrences: 1,
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
+        voce([
+          choice('Modalità', [
+            option('In presenza', [
+              {
+                ...meta(),
+                kind: 'travel',
+                description: '',
+                roundTrip: true,
+                occurrences: 1,
+              },
+            ]),
+          ]),
+        ]),
       ],
     });
 

@@ -24,6 +24,7 @@ import { TemplateWorkspace } from '../../src/renderer/components/catalog/Templat
 import { DefinitionDialog } from '../../src/renderer/components/quotes/DefinitionDialog';
 import { SubItemDialog } from '../../src/renderer/components/quotes/SubItemDialog';
 import { AppState } from '../../src/renderer/state';
+import { time, voce } from '../fixtures/template-steps';
 
 const harness = vi.hoisted(() => ({
   submit: undefined as
@@ -342,14 +343,11 @@ describe('precisione degli input nei form', () => {
       const source: Template = {
         ...meta(),
         name: 'Modello',
+        parameters: [],
+        references: [],
         items: [
           {
-            ...meta(),
-            name: 'Lavoro',
-            subItems: [
-              { ...meta(), kind: 'time', description: 'Attività', minutes: 60 },
-            ],
-            variantGroups: [],
+            ...voce([time('Attività', 60)], 'Lavoro'),
             referencePrice: { amount, period: '2026-01' },
           },
         ],

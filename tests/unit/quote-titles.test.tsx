@@ -23,8 +23,6 @@ describe('titoli e riepilogo nelle viste dei preventivi', () => {
         name: 'Nome voce commerciale',
         chosenPrice: '400.00',
         subItems: [],
-        variantGroups: [],
-        variantSelections: [],
       },
     ];
     const appState = new AppState();
@@ -105,8 +103,6 @@ describe('titoli e riepilogo nelle viste dei preventivi', () => {
         name: 'Voce',
         chosenPrice,
         subItems: [],
-        variantGroups: [],
-        variantSelections: [],
       }),
     );
     expect(render()).toContain('800,00');

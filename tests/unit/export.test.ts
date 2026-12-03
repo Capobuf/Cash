@@ -27,16 +27,12 @@ const quote: Quote = {
       name: 'A',
       chosenPrice: '100.00',
       subItems: [],
-      variantGroups: [],
-      variantSelections: [],
     },
     {
       ...meta(),
       name: 'B',
       chosenPrice: '50.00',
       subItems: [],
-      variantGroups: [],
-      variantSelections: [],
     },
   ],
 };

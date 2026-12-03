@@ -7,7 +7,14 @@ import {
   CURRENT_SCHEMA_VERSION,
   type CashDocument,
   type CashError,
+  type TemplateStep,
 } from './model';
+import {
+  flattenSteps,
+  isLeaf,
+  templateIssues,
+  type StepSource,
+} from './template-steps';
 import {
   normalizeBankDescription,
   normalizeBankRuleText,
@@ -189,15 +196,10 @@ export const foiEvidenceSchema = z.object({
   acquiredAt: iso,
 });
 
-const variantOwner = z.object({
-  groupId: uuid,
-  optionId: uuid,
-  definitionIndex: z.number().int().nonnegative().optional(),
-});
 const baseSub = {
   ...entity,
   description: nonBlank,
-  variantOwner: variantOwner.optional(),
+  origin: z.object({ stepId: uuid }).optional(),
   manuallyModified: z.boolean().optional(),
 };
 const quoteTravelSchema = z
@@ -289,68 +291,135 @@ const reusableSubItemSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ ...entity, ...reusableTravelFields }),
 ]);
-const definitionSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('time'),
-    description: nonBlank,
-    minutes: z.number().int().positive(),
-  }),
-  z.object({
-    kind: z.literal('expense'),
-    description: nonBlank,
-    amount: moneyInput,
-  }),
-  z.object(reusableTravelFields),
+const siteRefSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('default_departure') }),
+  z.object({ kind: z.literal('quote_main_site') }),
+  z.object({ kind: z.literal('site'), siteId: uuid }),
+  z.object({ kind: z.literal('reference'), referenceId: uuid }),
 ]);
-const variantOptionSchema = z.object({
-  ...entity,
-  name: nonBlank,
-  subItems: z.array(definitionSchema),
-});
-const variantGroupSchema = z
-  .object({
+const vehicleRefSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('default') }),
+  z.object({ kind: z.literal('vehicle'), vehicleId: uuid }),
+  z.object({ kind: z.literal('reference'), referenceId: uuid }),
+]);
+const positiveMinutes = z.number().int().positive();
+const valueSource = <T extends z.ZodType>(value: T) =>
+  z.union([z.object({ value }), z.object({ parameterId: uuid })]);
+const stepSchema: z.ZodType<TemplateStep> = z.lazy(() =>
+  z.discriminatedUnion('kind', [
+    z.object({
+      ...entity,
+      kind: z.literal('time'),
+      description: nonBlank,
+      minutes: valueSource(positiveMinutes),
+    }),
+    z.object({
+      ...entity,
+      kind: z.literal('expense'),
+      description: nonBlank,
+      amount: valueSource(moneyInput),
+    }),
+    z.object({
+      ...entity,
+      ...reusableTravelFields,
+      departure: siteRefSchema.optional(),
+      destination: siteRefSchema.optional(),
+      vehicle: vehicleRefSchema.optional(),
+    }),
+    z.object({
+      ...entity,
+      kind: z.literal('group'),
+      name: nonBlank,
+      steps: z.array(stepSchema),
+    }),
+    z.object({
+      ...entity,
+      kind: z.literal('choice'),
+      name: nonBlank,
+      mode: z.enum(['single', 'multiple']),
+      required: z.boolean(),
+      defaultOptionIds: z.array(uuid),
+      options: z.array(
+        z.object({ ...entity, name: nonBlank, steps: z.array(stepSchema) }),
+      ),
+    }),
+    z.object({
+      ...entity,
+      kind: z.literal('optional'),
+      name: nonBlank,
+      defaultIncluded: z.boolean(),
+      steps: z.array(stepSchema),
+    }),
+    z.object({
+      ...entity,
+      kind: z.literal('condition'),
+      name: nonBlank,
+      match: z.enum(['all', 'any']),
+      rules: z.array(
+        z.discriminatedUnion('kind', [
+          z.object({
+            kind: z.literal('choice'),
+            choiceId: uuid,
+            optionId: uuid,
+            selected: z.boolean(),
+          }),
+          z.object({
+            kind: z.literal('optional'),
+            optionalId: uuid,
+            included: z.boolean(),
+          }),
+        ]),
+      ),
+      then: z.array(stepSchema),
+      otherwise: z.array(stepSchema),
+    }),
+  ]),
+);
+const templateParameterSchema = z.discriminatedUnion('type', [
+  z.object({
     ...entity,
-    name: nonBlank,
-    options: z.array(variantOptionSchema).min(1),
-    defaultOptionId: uuid.optional(),
-  })
-  .superRefine((group, ctx) => {
-    const names = new Set<string>();
-    for (const [index, option] of group.options.entries()) {
-      const key = option.name.trim().toLocaleLowerCase('it');
-      if (names.has(key))
-        ctx.addIssue({
-          code: 'custom',
-          path: ['options', index, 'name'],
-          message: 'nome opzione duplicato nel gruppo',
-        });
-      names.add(key);
-    }
-    if (
-      group.defaultOptionId &&
-      !group.options.some((option) => option.id === group.defaultOptionId)
-    )
-      ctx.addIssue({
-        code: 'custom',
-        path: ['defaultOptionId'],
-        message: 'opzione predefinita non appartenente al gruppo',
-      });
-  });
-const variantGroupsSchema = z
-  .array(variantGroupSchema)
-  .superRefine((groups, ctx) => {
-    const names = new Set<string>();
-    for (const [index, group] of groups.entries()) {
-      const key = group.name.trim().toLocaleLowerCase('it');
-      if (names.has(key))
-        ctx.addIssue({
-          code: 'custom',
-          path: [index, 'name'],
-          message: 'nome gruppo variante duplicato',
-        });
-      names.add(key);
-    }
-  });
+    label: nonBlank,
+    required: z.boolean(),
+    type: z.literal('minutes'),
+    defaultValue: positiveMinutes.optional(),
+  }),
+  z.object({
+    ...entity,
+    label: nonBlank,
+    required: z.boolean(),
+    type: z.literal('amount'),
+    defaultValue: moneyInput.optional(),
+  }),
+]);
+const templateReferenceSchema = z.discriminatedUnion('kind', [
+  z.object({
+    ...entity,
+    label: nonBlank,
+    kind: z.literal('site'),
+    defaultSite: z
+      .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('default_departure') }),
+        z.object({ kind: z.literal('quote_main_site') }),
+        z.object({ kind: z.literal('site'), siteId: uuid }),
+      ])
+      .optional(),
+  }),
+  z.object({
+    ...entity,
+    label: nonBlank,
+    kind: z.literal('vehicle'),
+    defaultVehicle: z
+      .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('default') }),
+        z.object({ kind: z.literal('vehicle'), vehicleId: uuid }),
+      ])
+      .optional(),
+  }),
+]);
+const stepIssues = (source: StepSource, ctx: z.RefinementCtx) => {
+  for (const message of templateIssues(source))
+    ctx.addIssue({ code: 'custom', message });
+};
 
 const fiscalSchema = z.object({
   atecoCode: z.string(),
@@ -448,36 +517,68 @@ const priceReferenceSchema = z.object({
   period,
   foiEvidence: foiEvidenceSchema.optional(),
 });
+const templateItemSchema = z.object({
+  ...entity,
+  name: nonBlank,
+  referencePrice: z.object({ amount: moneyInput, period }).optional(),
+  steps: z.array(stepSchema),
+});
+const templateInstanceSchema = z
+  .object({
+    id: uuid,
+    parameters: z.array(templateParameterSchema),
+    references: z.array(templateReferenceSchema),
+    items: z.array(templateItemSchema).min(1),
+    itemIds: z.array(uuid).min(1),
+    answers: z.object({
+      choices: z.record(uuid, z.array(uuid)),
+      optionals: z.record(uuid, z.boolean()),
+      values: z.record(uuid, z.union([positiveMinutes, moneyInput])),
+      references: z.record(uuid, uuid),
+    }),
+  })
+  .superRefine((instance, ctx) => {
+    stepIssues(instance, ctx);
+    if (
+      instance.itemIds.some(
+        (id) => !instance.items.some((item) => item.id === id),
+      )
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['itemIds'],
+        message: 'voce del template inesistente',
+      });
+  });
 const quoteItemSchema = z
   .object({
     ...entity,
     name: z.string(),
     subItems: z.array(quoteSubItemSchema),
-    variantGroups: variantGroupsSchema,
-    variantSelections: z.array(z.object({ groupId: uuid, optionId: uuid })),
+    instance: templateInstanceSchema.optional(),
     referencePrice: priceReferenceSchema.optional(),
     chosenPrice: moneyInput.optional(),
   })
   .superRefine((item, ctx) => {
-    const selected = new Set<string>();
-    for (const [index, selection] of item.variantSelections.entries()) {
-      const group = item.variantGroups.find(
-        (candidate) => candidate.id === selection.groupId,
-      );
-      if (!group?.options.some((option) => option.id === selection.optionId))
+    // Step ids are scoped to the row's own copy of the template.
+    const leaves = new Set(
+      item.instance?.items.flatMap((entry) =>
+        flattenSteps(entry.steps).flatMap((step) =>
+          isLeaf(step) ? [step.id] : [],
+        ),
+      ),
+    );
+    const origins = new Set<string>();
+    item.subItems.forEach((sub, index) => {
+      if (!sub.origin) return;
+      if (!leaves.has(sub.origin.stepId) || origins.has(sub.origin.stepId))
         ctx.addIssue({
           code: 'custom',
-          path: ['variantSelections', index],
-          message: 'selezione variante non appartenente alla voce',
+          path: ['subItems', index, 'origin'],
+          message: 'provenienza della sottoriga non valida',
         });
-      if (selected.has(selection.groupId))
-        ctx.addIssue({
-          code: 'custom',
-          path: ['variantSelections', index],
-          message: 'gruppo variante selezionato più volte',
-        });
-      selected.add(selection.groupId);
-    }
+      origins.add(sub.origin.stepId);
+    });
   });
 const exportLineSchema = z.object({
   itemIds: z.array(uuid).min(1),
@@ -495,18 +596,15 @@ const exportAttemptSchema = z.object({
   remoteDocumentId: z.string().optional(),
   diagnostic: z.string().optional(),
 });
-const templateItemSchema = z.object({
-  ...entity,
-  name: nonBlank,
-  referencePrice: z.object({ amount: moneyInput, period }).optional(),
-  subItems: z.array(reusableSubItemSchema),
-  variantGroups: variantGroupsSchema,
-});
-const templateSchema = z.object({
-  ...entity,
-  name: nonBlank,
-  items: z.array(templateItemSchema).min(1),
-});
+const templateSchema = z
+  .object({
+    ...entity,
+    name: nonBlank,
+    parameters: z.array(templateParameterSchema),
+    references: z.array(templateReferenceSchema),
+    items: z.array(templateItemSchema).min(1),
+  })
+  .superRefine(stepIssues);
 
 const financialPaymentSchema = z
   .object({
@@ -831,18 +929,6 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         });
       entityIds.add(entity.id);
     };
-    const registerGroups = (
-      groups: z.infer<typeof variantGroupSchema>[],
-      path: (string | number)[],
-    ) => {
-      groups.forEach((group, index) => {
-        const groupPath = [...path, index];
-        register(group, groupPath);
-        group.options.forEach((option, optionIndex) =>
-          register(option, [...groupPath, 'options', optionIndex]),
-        );
-      });
-    };
     for (const key of [
       'profiles',
       'businessCosts',
@@ -860,13 +946,17 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
     document.catalog.templates.forEach((template, index) => {
       const path = ['catalog', 'templates', index];
       register(template, path);
+      [...template.parameters, ...template.references].forEach((entry) =>
+        register(entry, path),
+      );
       template.items.forEach((item, itemIndex) => {
         const itemPath = [...path, 'items', itemIndex];
         register(item, itemPath);
-        item.subItems.forEach((subItem, subIndex) =>
-          register(subItem, [...itemPath, 'subItems', subIndex]),
-        );
-        registerGroups(item.variantGroups, [...itemPath, 'variantGroups']);
+        for (const step of flattenSteps(item.steps)) {
+          register(step, itemPath);
+          if (step.kind === 'choice')
+            step.options.forEach((option) => register(option, itemPath));
+        }
       });
     });
     const quoteNumbers = new Set<number>();
@@ -918,7 +1008,6 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         item.subItems.forEach((subItem, subIndex) =>
           register(subItem, [...itemPath, 'subItems', subIndex]),
         );
-        registerGroups(item.variantGroups, [...itemPath, 'variantGroups']);
       });
       quote.exportAttempts.forEach((attempt, attemptIndex) =>
         register(attempt, [...path, 'exportAttempts', attemptIndex]),

@@ -22,7 +22,16 @@ import { cn } from 'cn';
 import { calculateQuote } from '../../domain/calculations';
 import { quoteTitle } from '../../domain/quotes';
 import { defaultTravelName } from '../../domain/locations';
-import { type CashDocument, type QuoteItem } from '../../domain/model';
+import {
+  type CashDocument,
+  type ChoiceStep,
+  type QuoteItem,
+} from '../../domain/model';
+import {
+  planReconfiguration,
+  rowChoices,
+  selectedOptionIds,
+} from '../../domain/template-steps';
 import { Analysis } from '@/components/Analysis';
 import { SiteDialog } from '@/components/EntityDialogs';
 import {
@@ -107,8 +116,10 @@ type Overlay =
   | {
       kind: 'variant-change';
       itemId: string;
-      groupId: string;
+      group: ChoiceStep;
       optionId: string;
+      needsTravel: boolean;
+      hasManualChanges: boolean;
     }
   | ({
       kind: 'insert-template';
@@ -284,8 +295,7 @@ export function QuotesView({
     const item = appState
       .document!.quotes.find((entry) => entry.id === quote.id)!
       .items.find((entry) => entry.id === itemId)!;
-    const simple =
-      item.subItems.length === 1 && item.variantGroups.length === 0;
+    const simple = item.subItems.length === 1 && !rowChoices(item).length;
     setOverlay(
       simple && kind === 'travel'
         ? { kind: 'sub', itemId, subId: id }
@@ -311,7 +321,7 @@ export function QuotesView({
   const itemActions: QuoteItemActions = {
     makeGeneric: (item) => {
       if (readOnly) return;
-      if (item.subItems.length || item.variantGroups.length) {
+      if (item.subItems.length || item.instance) {
         setOverlay({ kind: 'make-generic', expected: item });
       } else {
         setRowKinds((current) => ({ ...current, [item.id]: 'generic' }));
@@ -378,26 +388,34 @@ export function QuotesView({
       controller.saveSubToCatalog(itemId, subId);
     },
     changeVariant: (itemId, group, optionId) => {
-      const item = quote.items.find((entry) => entry.id === itemId);
+      const instance = quote.items.find(
+        (entry) => entry.id === itemId,
+      )?.instance;
       if (
-        !item ||
-        item.variantSelections.find((entry) => entry.groupId === group.id)
-          ?.optionId === optionId
+        !instance ||
+        selectedOptionIds(group, instance.answers)[0] === optionId
       )
         return;
-      const hasTravel = group.options
-        .find((entry) => entry.id === optionId)
-        ?.subItems.some((entry) => entry.kind === 'travel');
-      const hasManualChanges = item.subItems.some(
-        (entry) =>
-          entry.variantOwner?.groupId === group.id && entry.manuallyModified,
+      const answers = {
+        ...instance.answers,
+        choices: { ...instance.answers.choices, [group.id]: [optionId] },
+      };
+      // Rows inserted together are reconfigured together.
+      const plans = quote.items
+        .filter((entry) => entry.instance?.id === instance.id)
+        .map((entry) => planReconfiguration(entry, answers));
+      const needsTravel = plans.some((plan) =>
+        plan.create.some((leaf) => leaf.step.kind === 'travel'),
       );
-      if (hasTravel || hasManualChanges)
+      const hasManualChanges = plans.some((plan) => plan.warnings.length > 0);
+      if (needsTravel || hasManualChanges)
         setOverlay({
           kind: 'variant-change',
           itemId,
-          groupId: group.id,
+          group,
           optionId,
+          needsTravel,
+          hasManualChanges,
         });
       else void controller.switchVariant(itemId, group.id, optionId, {}, true);
     },
@@ -445,10 +463,6 @@ export function QuotesView({
   const overlaySub =
     overlay?.kind === 'sub'
       ? overlayItem?.subItems.find((sub) => sub.id === overlay.subId)
-      : undefined;
-  const overlayGroup =
-    overlay?.kind === 'variant-change'
-      ? overlayItem?.variantGroups.find((group) => group.id === overlay.groupId)
       : undefined;
 
   return (
@@ -996,22 +1010,19 @@ export function QuotesView({
           onSelect={selectCustomer}
         />
       ) : null}
-      {overlay?.kind === 'variant-change' && overlayItem && overlayGroup ? (
+      {overlay?.kind === 'variant-change' && overlayItem ? (
         <VariantChangeDialog
-          group={overlayGroup}
+          group={overlay.group}
           optionId={overlay.optionId}
           doc={doc}
           quote={quote}
-          hasManualChanges={overlayItem.subItems.some(
-            (sub) =>
-              sub.variantOwner?.groupId === overlay.groupId &&
-              sub.manuallyModified,
-          )}
+          needsTravel={overlay.needsTravel}
+          hasManualChanges={overlay.hasManualChanges}
           onClose={() => setOverlay(undefined)}
           onChange={(context, force) =>
             controller.switchVariant(
               overlay.itemId,
-              overlay.groupId,
+              overlay.group.id,
               overlay.optionId,
               context,
               force,

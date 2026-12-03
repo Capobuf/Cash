@@ -7,8 +7,6 @@ const item = (chosenPrice?: string): QuoteItem => ({
   name: 'Server',
   chosenPrice,
   subItems: [],
-  variantGroups: [],
-  variantSelections: [],
 });
 
 describe('destinazioni dei totali parziali', () => {

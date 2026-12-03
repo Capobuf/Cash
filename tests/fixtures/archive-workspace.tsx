@@ -35,7 +35,9 @@ export async function runWorkspaceChecks() {
   archive.catalog.templates.push({
     ...meta(),
     name: 'Template A',
-    items: [{ ...meta(), name: 'Lavoro A', subItems: [], variantGroups: [] }],
+    parameters: [],
+    references: [],
+    items: [{ ...meta(), name: 'Lavoro A', steps: [] }],
   });
   archive.nextQuoteNumber = 2;
   archive.quotes.push({
@@ -49,8 +51,6 @@ export async function runWorkspaceChecks() {
         ...meta(),
         name: 'Preventivo A',
         subItems: [],
-        variantGroups: [],
-        variantSelections: [],
       },
     ],
   });
@@ -743,8 +743,6 @@ export async function runWorkspaceChecks() {
           ...meta(),
           name: 'Voce senza dati',
           subItems: [],
-          variantGroups: [],
-          variantSelections: [],
         });
       });
     });

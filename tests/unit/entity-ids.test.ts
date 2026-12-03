@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest';
 import { cloneTemplate } from '../../src/domain/catalog';
-import { createEmptyDocument, meta } from '../../src/domain/model';
+import {
+  createEmptyDocument,
+  meta,
+  type ChoiceStep,
+} from '../../src/domain/model';
 import { cashDocumentSchema } from '../../src/domain/schema';
+import { choice, option, time, voce } from '../fixtures/template-steps';
 
 function fixture() {
   const doc = createEmptyDocument();
@@ -17,23 +22,22 @@ function fixture() {
     annualTax: '0',
     annualMaintenance: '0',
   });
-  const option = { ...meta(), name: 'Standard', subItems: [] };
-  const item = {
+  const standard = option('Standard');
+  doc.catalog.templates.push({
     ...meta(),
-    name: 'Work',
-    subItems: [
-      { ...meta(), kind: 'time' as const, description: 'Work', minutes: 60 },
+    name: 'Template',
+    parameters: [],
+    references: [],
+    items: [
+      voce(
+        [
+          time('Work', 60),
+          choice('Mode', [standard], { defaultOptionIds: [standard.id] }),
+        ],
+        'Work',
+      ),
     ],
-    variantGroups: [
-      {
-        ...meta(),
-        name: 'Mode',
-        options: [option],
-        defaultOptionId: option.id,
-      },
-    ],
-  };
-  doc.catalog.templates.push({ ...meta(), name: 'Template', items: [item] });
+  });
   doc.nextQuoteNumber = 2;
   doc.quotes.push({
     number: 1,
@@ -63,25 +67,16 @@ it.each(['sites', 'vehicles', 'quotes'] as const)(
 
 it('rejects nested UUID collisions across collections', () => {
   const doc = fixture();
-  doc.catalog.templates[0]!.items[0]!.variantGroups[0]!.options[0]!.id =
-    doc.sites[0]!.id;
+  const mode = doc.catalog.templates[0]!.items[0]!.steps[1] as ChoiceStep;
+  mode.options[0]!.id = doc.sites[0]!.id;
+  mode.defaultOptionIds = [doc.sites[0]!.id];
   const result = cashDocumentSchema.safeParse(doc);
   expect(result.success).toBe(false);
   if (!result.success)
     expect(result.error.issues).toContainEqual(
       expect.objectContaining({
-        path: [
-          'catalog',
-          'templates',
-          0,
-          'items',
-          0,
-          'variantGroups',
-          0,
-          'options',
-          0,
-          'id',
-        ],
+        // Steps are checked as part of their voce.
+        path: ['catalog', 'templates', 0, 'items', 0, 'id'],
       }),
     );
 });

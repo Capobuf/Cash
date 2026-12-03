@@ -4,21 +4,39 @@ import {
   cloneTemplate,
   reusableFromQuoteSubItem,
   templateFromQuote,
-  templateRequiresTravel,
 } from '../../src/domain/catalog';
 import {
   meta,
+  type ChoiceStep,
+  type QuoteItem,
   type ReusableSubItem,
   type Template,
+  type TemplateItem,
+  type TravelStep,
 } from '../../src/domain/model';
+import { resolveTemplate } from '../../src/domain/template-steps';
+import {
+  answers,
+  choice,
+  option,
+  row,
+  time,
+  voce,
+} from '../fixtures/template-steps';
+
+const template = (items: TemplateItem[]): Template => ({
+  ...meta(),
+  name: 'Template',
+  parameters: [],
+  references: [],
+  items,
+});
 
 describe('copie indipendenti', () => {
   it('non trasforma sottorighe tecniche incomplete in template apparentemente completi', () => {
     const item = {
       ...meta(),
       name: 'Lavoro',
-      variantGroups: [],
-      variantSelections: [],
       subItems: [{ ...meta(), kind: 'time' as const, description: '' }],
     };
     expect(templateFromQuote('Template', [item])).toMatchObject({
@@ -40,35 +58,21 @@ describe('copie indipendenti', () => {
     expect(copy.id).not.toBe(sub.id);
     expect(sub.description).toBe('Gestione');
   });
-  it('rinnova template, voci, gruppi, opzioni e default', () => {
-    const option = { ...meta(), name: 'Sì', subItems: [] };
-    const group = {
-      ...meta(),
-      name: 'Firmware',
-      options: [option],
-      defaultOptionId: option.id,
-    };
-    const source: Template = {
-      ...meta(),
-      name: 'Server',
-      items: [
-        { ...meta(), name: 'Config', subItems: [], variantGroups: [group] },
-      ],
-    };
+  it('rinnova template, voci, scelte, opzioni e default', () => {
+    const yes = option('Sì');
+    const source = template([
+      voce([choice('Firmware', [yes], { defaultOptionIds: [yes.id] })]),
+    ]);
     const copy = cloneTemplate(source);
+    const copied = copy.items[0]!.steps[0] as ChoiceStep;
     expect(copy.id).not.toBe(source.id);
-    expect(copy.items[0]!.variantGroups[0]!.defaultOptionId).toBe(
-      copy.items[0]!.variantGroups[0]!.options[0]!.id,
-    );
+    expect(copy.items[0]!.id).not.toBe(source.items[0]!.id);
+    expect(copied.id).not.toBe(source.items[0]!.steps[0]!.id);
+    expect(copied.options[0]!.id).not.toBe(yes.id);
+    expect(copied.defaultOptionIds).toEqual([copied.options[0]!.id]);
   });
   it('salva sottovoci e template senza Sedi, Veicolo o dati automatici di routing', () => {
-    const option = { ...meta(), name: 'Sì', subItems: [] };
-    const group = {
-      ...meta(),
-      name: 'G',
-      options: [option],
-      defaultOptionId: option.id,
-    };
+    const group = choice('G', [option('Sì')]);
     const travel = {
       ...meta(),
       kind: 'travel' as const,
@@ -109,49 +113,35 @@ describe('copie indipendenti', () => {
     expect(reusable).not.toHaveProperty('departure');
     expect(reusable).not.toHaveProperty('vehicleId');
     expect(reusable).not.toHaveProperty('distanceKmPerOccurrence');
-    const source = {
-      ...meta(),
+    const source: QuoteItem = {
+      ...row([voce([group])]),
       name: 'Voce',
       subItems: [travel],
-      variantGroups: [group],
-      variantSelections: [],
     };
     const built = templateFromQuote('T', [source]);
     expect(built.ok).toBe(true);
     if (!built.ok) return;
+    const [leaf, copied] = built.value.items[0]!.steps;
     expect(built.value.items[0]?.id).not.toBe(source.id);
-    expect(built.value.items[0]?.variantGroups[0]?.id).not.toBe(group.id);
+    expect(leaf).toMatchObject({ kind: 'travel', roundTrip: true });
+    expect(leaf).not.toHaveProperty('departure');
+    expect(leaf).not.toHaveProperty('vehicle');
+    expect(copied).toMatchObject({ kind: 'choice', name: 'G' });
+    expect(copied!.id).not.toBe(group.id);
   });
   it('riporta nell’opzione corretta le modifiche manuali generate dalla variante', () => {
-    const option = {
-      ...meta(),
-      name: 'Completa',
-      subItems: [
-        { kind: 'time' as const, description: 'Originale', minutes: 30 },
-      ],
-    };
-    const group = {
-      ...meta(),
-      name: 'Servizio',
-      options: [option],
-      defaultOptionId: option.id,
-    };
-    const source = {
-      ...meta(),
-      name: 'Voce',
-      variantGroups: [group],
-      variantSelections: [{ groupId: group.id, optionId: option.id }],
+    const leaf = time('Originale', 30);
+    const full = option('Completa', [leaf]);
+    const group = choice('Servizio', [full], { defaultOptionIds: [full.id] });
+    const source: QuoteItem = {
+      ...row([voce([group])], answers({ choices: { [group.id]: [full.id] } })),
       subItems: [
         {
           ...meta(),
-          kind: 'time' as const,
+          kind: 'time',
           description: 'Personalizzata',
           minutes: 45,
-          variantOwner: {
-            groupId: group.id,
-            optionId: option.id,
-            definitionIndex: 0,
-          },
+          origin: { stepId: leaf.id },
           manuallyModified: true,
         },
       ],
@@ -159,105 +149,73 @@ describe('copie indipendenti', () => {
     const built = templateFromQuote('Personalizzato', [source]);
     expect(built.ok).toBe(true);
     if (!built.ok) return;
-    expect(
-      built.value.items[0]?.variantGroups[0]?.options[0]?.subItems[0],
-    ).toEqual({ kind: 'time', description: 'Personalizzata', minutes: 45 });
+    const copied = built.value.items[0]!.steps[0] as ChoiceStep;
+    expect(copied.options[0]!.steps[0]).toMatchObject({
+      kind: 'time',
+      description: 'Personalizzata',
+      minutes: { value: 45 },
+    });
+    expect(copied.options[0]!.steps[0]!.id).not.toBe(leaf.id);
   });
 });
 
+/** The insert dialog asks for Sede and Veicolo only when a Trasferta applies. */
 describe('contesto Trasferte dei template', () => {
-  const time = { kind: 'time' as const, description: 'Attività', minutes: 30 };
-  const travel = {
-    kind: 'travel' as const,
+  const travel = (): TravelStep => ({
+    ...meta(),
+    kind: 'travel',
     description: 'Viaggio',
     roundTrip: true,
     occurrences: 1,
-  };
+  });
+  const kinds = (source: Template, given = answers()) =>
+    resolveTemplate(source, given).leaves.map((leaf) => leaf.step.kind);
 
   it('richiede il contesto per una Trasferta sempre inclusa', () => {
-    const template: Template = {
-      ...meta(),
-      name: 'Template',
-      items: [
-        {
-          ...meta(),
-          name: 'Voce',
-          subItems: [{ ...meta(), ...travel }],
-          variantGroups: [],
-        },
-      ],
-    };
-    expect(templateRequiresTravel(template, {})).toBe(true);
+    expect(kinds(template([voce([travel()])]))).toEqual(['travel']);
   });
 
-  it('ignora la Trasferta presente soltanto in un\u2019opzione non selezionata', () => {
-    const selected = { ...meta(), name: 'Remoto', subItems: [time] };
-    const unselected = { ...meta(), name: 'In sede', subItems: [travel] };
-    const group = {
-      ...meta(),
-      name: 'Modalità',
-      options: [selected, unselected],
-      defaultOptionId: selected.id,
-    };
-    const template: Template = {
-      ...meta(),
-      name: 'Template',
-      items: [
-        { ...meta(), name: 'Voce', subItems: [], variantGroups: [group] },
-      ],
-    };
-    expect(templateRequiresTravel(template, {})).toBe(false);
+  it('ignora la Trasferta presente soltanto in un’opzione non selezionata', () => {
+    const remote = option('Remoto', [time('Attività', 30)]);
+    const onSite = option('In sede', [travel()]);
+    const group = choice('Modalità', [remote, onSite], {
+      defaultOptionIds: [remote.id],
+    });
+    expect(kinds(template([voce([group])]))).toEqual(['time']);
   });
 
-  it('richiede il contesto per la Trasferta dell\u2019opzione scelta esplicitamente', () => {
-    const remote = { ...meta(), name: 'Remoto', subItems: [time] };
-    const onSite = { ...meta(), name: 'In sede', subItems: [travel] };
-    const group = { ...meta(), name: 'Modalità', options: [remote, onSite] };
-    const template: Template = {
-      ...meta(),
-      name: 'Template',
-      items: [
-        { ...meta(), name: 'Voce', subItems: [], variantGroups: [group] },
-      ],
-    };
-    expect(templateRequiresTravel(template, { [group.id]: onSite.id })).toBe(
-      true,
-    );
+  it('richiede il contesto per la Trasferta dell’opzione scelta esplicitamente', () => {
+    const remote = option('Remoto', [time('Attività', 30)]);
+    const onSite = option('In sede', [travel()]);
+    const group = choice('Modalità', [remote, onSite]);
+    expect(
+      kinds(
+        template([voce([group])]),
+        answers({ choices: { [group.id]: [onSite.id] } }),
+      ),
+    ).toEqual(['travel']);
   });
 
   it('valuta i default di più Varianti e più Voci', () => {
-    const remote = { ...meta(), name: 'Remoto', subItems: [time] };
-    const remoteGroup = {
-      ...meta(),
-      name: 'Assistenza',
-      options: [remote],
-      defaultOptionId: remote.id,
-    };
-    const onSite = { ...meta(), name: 'In sede', subItems: [travel] };
-    const onSiteGroup = {
-      ...meta(),
-      name: 'Installazione',
-      options: [onSite],
-      defaultOptionId: onSite.id,
-    };
-    const template: Template = {
-      ...meta(),
-      name: 'Template',
-      items: [
-        {
-          ...meta(),
-          name: 'Analisi',
-          subItems: [],
-          variantGroups: [remoteGroup],
-        },
-        {
-          ...meta(),
-          name: 'Installazione',
-          subItems: [],
-          variantGroups: [onSiteGroup],
-        },
-      ],
-    };
-    expect(templateRequiresTravel(template, {})).toBe(true);
+    const remote = option('Remoto', [time('Attività', 30)]);
+    const onSite = option('In sede', [travel()]);
+    expect(
+      kinds(
+        template([
+          voce(
+            [choice('Assistenza', [remote], { defaultOptionIds: [remote.id] })],
+            'Analisi',
+          ),
+          voce(
+            [
+              choice('Installazione', [onSite], {
+                defaultOptionIds: [onSite.id],
+              }),
+            ],
+            'Installazione',
+          ),
+        ]),
+      ),
+    ).toEqual(['time', 'travel']);
   });
 });

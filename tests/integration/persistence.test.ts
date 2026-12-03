@@ -18,6 +18,7 @@ import {
 import { runSchemaMigrations } from '../../src/native/sqlite-migrations';
 import { listLocalCopies } from '../../src/native/safety-copies';
 import { comprehensiveDocument } from '../fixtures/sqlite-document';
+import { STORAGE_VERSION } from '../../src/native/sqlite-document';
 import { addQuote } from '../../src/domain/quotes';
 import { snapshotSite } from '../../src/domain/locations';
 
@@ -445,15 +446,21 @@ describe('riconoscimento e versioni SQL', () => {
     const path = join(await directory(), 'Cash.sqlite');
     const created = unwrap(await createArchive(path, comprehensiveDocument()));
     closeArchive(path);
+    const next = STORAGE_VERSION + 1;
     const safety = await runSchemaMigrations(
       path,
-      [{ version: 8, sql: 'CREATE INDEX test_migration ON quotes(position)' }],
-      8,
+      [
+        {
+          version: next,
+          sql: 'CREATE INDEX test_migration ON quotes(position)',
+        },
+      ],
+      next,
     );
     expect(safety).toBeDefined();
     const db = new DatabaseSync(path);
     try {
-      expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
+      expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(next);
       expect(
         db
           .prepare("SELECT name FROM sqlite_master WHERE name='test_migration'")
@@ -467,18 +474,18 @@ describe('riconoscimento e versioni SQL', () => {
         path,
         [
           {
-            version: 9,
+            version: next + 1,
             sql: 'ALTER TABLE quotes ADD COLUMN migration_test TEXT; SELECT * FROM no_such_table',
           },
         ],
-        9,
+        next + 1,
       ),
     ).rejects.toThrow('Archivio originale conservato');
     const rolledBack = new DatabaseSync(path);
     try {
       expect(
         rolledBack.prepare('PRAGMA user_version').get()!.user_version,
-      ).toBe(8);
+      ).toBe(next);
       expect(
         rolledBack
           .prepare('PRAGMA table_info(quotes)')

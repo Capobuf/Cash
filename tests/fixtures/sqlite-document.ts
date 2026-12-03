@@ -3,10 +3,15 @@ import {
   createFiscalPreset2026,
   meta,
   type CashDocument,
-  type VariantGroup,
 } from '../../src/domain/model';
+import {
+  convertLegacyQuoteItem,
+  convertLegacyTemplateItem,
+  type LegacyVariantGroup,
+} from '../../src/domain/legacy-templates';
 
-const groups = (): VariantGroup[] => {
+// Variant groups in the v0.1.8 shape: converted below, like the schema 14 migration does.
+const groups = (): LegacyVariantGroup[] => {
   const option = {
     ...meta(),
     name: 'Completa',
@@ -114,8 +119,10 @@ export function comprehensiveDocument(): CashDocument {
     {
       ...meta(),
       name: 'Template',
+      parameters: [],
+      references: [],
       items: [
-        {
+        convertLegacyTemplateItem({
           ...meta(),
           name: 'Attività',
           referencePrice: { amount: '200.00', period: '2025-01' },
@@ -123,12 +130,12 @@ export function comprehensiveDocument(): CashDocument {
             { ...meta(), kind: 'time', description: 'Lavoro', minutes: 60 },
           ],
           variantGroups: groups(),
-        },
+        }),
       ],
     },
   ];
   const variants = groups();
-  const item = {
+  const item = convertLegacyQuoteItem({
     ...meta(),
     name: 'Intervento',
     chosenPrice: '1000.00',
@@ -206,7 +213,7 @@ export function comprehensiveDocument(): CashDocument {
         acquiredAt: document.createdAt,
       },
     },
-  };
+  });
   document.nextQuoteNumber = 2;
   document.quotes = [
     {

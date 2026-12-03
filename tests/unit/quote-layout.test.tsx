@@ -6,8 +6,19 @@ import {
   meta,
   ok,
   err,
+  type ChoiceStep,
   type QuoteLayoutEntry,
 } from '../../src/domain/model';
+import { emptyAnswers, rowChoices } from '../../src/domain/template-steps';
+import {
+  answers,
+  choice,
+  expense,
+  option,
+  row as instanceRow,
+  time,
+  voce,
+} from '../fixtures/template-steps';
 import { addQuote } from '../../src/domain/quotes';
 import {
   quoteLayout,
@@ -33,19 +44,14 @@ function setup() {
     ...meta(),
     name,
     chosenPrice: '100.00',
-    variantGroups: [],
-    variantSelections: [],
     subItems: [{ ...meta(), kind: 'time', description: name, minutes: 60 }],
   }));
   const template = {
     ...meta(),
     name: 'Rete',
-    items: ['LAN', 'Wi-Fi'].map((name) => ({
-      ...meta(),
-      name,
-      subItems: [],
-      variantGroups: [],
-    })),
+    parameters: [],
+    references: [],
+    items: ['LAN', 'Wi-Fi'].map((name) => voce([], name)),
   };
   doc.catalog.templates.push(template);
   const state = new AppState();
@@ -142,16 +148,14 @@ describe('disposizione dei preventivi', () => {
   it('inserisce un template accorpato nella nuova riga senza sostituire le voci esistenti', async () => {
     const { controller, current, state, template } = setup();
     state.document!.catalog.templates[0]!.items.forEach((item) => {
-      item.subItems = [
-        { ...meta(), kind: 'time', description: item.name, minutes: 30 },
-      ];
+      item.steps = [time(item.name, 30)];
     });
     const original = structuredClone(current().items);
     const source = structuredClone(state.document!.catalog.templates[0]);
     expect(
       await controller().insertTemplate(
         template.id,
-        {},
+        emptyAnswers(),
         {},
         undefined,
         original[0]!.id,
@@ -233,26 +237,16 @@ describe('disposizione dei preventivi', () => {
     async (grouped) => {
       const { controller, current, state, container } = setup();
       const source = current().items[0]!;
-      const option = {
-        ...meta(),
-        name: 'Base',
-        subItems: [
-          { kind: 'time' as const, description: 'Attività', minutes: 30 },
-        ],
-      };
-      const group = {
-        ...meta(),
-        name: 'Configurazione',
-        options: [option],
-        defaultOptionId: option.id,
-      };
-      source.variantGroups = [group];
-      source.variantSelections = [{ groupId: group.id, optionId: option.id }];
-      source.subItems[0]!.variantOwner = {
-        groupId: group.id,
-        optionId: option.id,
-        definitionIndex: 0,
-      };
+      const leaf = time('Attività', 30);
+      const base = option('Base', [leaf]);
+      const group = choice('Configurazione', [base], {
+        defaultOptionIds: [base.id],
+      });
+      source.instance = instanceRow(
+        [voce([group], source.name)],
+        answers({ choices: { [group.id]: [base.id] } }),
+      ).instance;
+      source.subItems[0]!.origin = { stepId: leaf.id };
       source.subItems[0]!.manuallyModified = true;
       source.subItems.push({
         ...meta(),
@@ -290,21 +284,14 @@ describe('disposizione dei preventivi', () => {
       expect(copy.subItems.map((sub) => sub.id)).not.toEqual(
         before.subItems.map((sub) => sub.id),
       );
-      const copiedGroup = copy.variantGroups[0]!;
-      expect(copiedGroup.id).not.toBe(group.id);
-      expect(copiedGroup.options[0]!.id).not.toBe(option.id);
-      expect(copiedGroup.defaultOptionId).toBe(copiedGroup.options[0]!.id);
-      expect(copy.variantSelections).toEqual([
-        { groupId: copiedGroup.id, optionId: copiedGroup.options[0]!.id },
-      ]);
+      // Step ids are scoped to the row's copy; a new instance id detaches it.
+      expect(copy.instance!.id).not.toBe(before.instance!.id);
+      expect(copy.instance!.items).toEqual(before.instance!.items);
+      expect(copy.instance!.answers).toEqual(before.instance!.answers);
       expect(copy.subItems[0]).toMatchObject({
         minutes: 60,
         manuallyModified: true,
-        variantOwner: {
-          groupId: copiedGroup.id,
-          optionId: copiedGroup.options[0]!.id,
-          definitionIndex: 0,
-        },
+        origin: { stepId: leaf.id },
       });
       expect(copy.subItems[1]).toMatchObject({
         kind: 'travel',
@@ -354,7 +341,7 @@ describe('disposizione dei preventivi', () => {
     );
     item = current().items[0]!;
     expect(item.subItems).toEqual([]);
-    expect(item.variantGroups).toEqual([]);
+    expect(item).not.toHaveProperty('instance');
     expect(item.chosenPrice).toBe(original.chosenPrice);
     expect(cashDocumentSchema.safeParse(state.document).success).toBe(true);
     await state.save();
@@ -363,12 +350,12 @@ describe('disposizione dei preventivi', () => {
   it('sostituisce dal catalogo senza aggiungere sottorighe residue o perdere il prezzo', async () => {
     const { controller, current, state } = setup();
     const original = structuredClone(current().items[0]!);
-    const option = { ...meta(), name: 'A', subItems: [] };
-    const group = { ...meta(), name: 'Scelta', options: [option] };
-    current().items[0]!.variantGroups = [group];
-    current().items[0]!.variantSelections = [
-      { groupId: group.id, optionId: option.id },
-    ];
+    const a = option('A');
+    const group = choice('Scelta', [a]);
+    current().items[0]!.instance = instanceRow(
+      [voce([group])],
+      answers({ choices: { [group.id]: [a.id] } }),
+    ).instance;
     const entry = {
       ...meta(),
       kind: 'expense' as const,
@@ -388,9 +375,8 @@ describe('disposizione dei preventivi', () => {
     expect(item).toMatchObject({
       name: entry.description,
       chosenPrice: original.chosenPrice,
-      variantGroups: [],
-      variantSelections: [],
     });
+    expect(item).not.toHaveProperty('instance');
     expect(cashDocumentSchema.safeParse(state.document).success).toBe(true);
     await state.save();
   });
@@ -400,37 +386,23 @@ describe('disposizione dei preventivi', () => {
     const original = structuredClone(current().items[0]!);
     const layout = quoteLayout(current());
     const template = state.document!.catalog.templates[0]!;
-    for (const [index, item] of template.items.entries()) {
-      item.subItems = [
-        { ...meta(), kind: 'time', description: item.name, minutes: 30 },
+    for (const [index, item] of template.items.entries())
+      item.steps = [
+        time(item.name, 30),
+        choice('Configurazione', [
+          option('Base', [expense(item.name, `${index + 1}.00`)]),
+        ]),
       ];
-      const option = {
-        ...meta(),
-        name: 'Base',
-        subItems: [
-          {
-            kind: 'expense' as const,
-            description: item.name,
-            amount: `${index + 1}.00`,
-          },
-        ],
-      };
-      item.variantGroups = [
-        { ...meta(), name: 'Configurazione', options: [option] },
-      ];
-    }
     const source = structuredClone(template);
+    const groups = template.items.map((item) => item.steps[1] as ChoiceStep);
     const choices = Object.fromEntries(
-      template.items.map((item) => [
-        item.variantGroups[0]!.id,
-        item.variantGroups[0]!.options[0]!.id,
-      ]),
+      groups.map((group) => [group.id, [group.options[0]!.id]]),
     );
     expect(
       await controller().applyTemplateToItem(
         original.id,
         template.id,
-        choices,
+        answers({ choices }),
         {},
       ),
     ).toBe(true);
@@ -449,22 +421,18 @@ describe('disposizione dei preventivi', () => {
       'Wi-Fi',
       'Wi-Fi',
     ]);
-    expect(item.variantGroups.map((group) => group.name)).toEqual([
+    expect(rowChoices(item).map((group) => group.name)).toEqual([
       'LAN · Configurazione',
       'Wi-Fi · Configurazione',
     ]);
-    expect(item.variantSelections).toHaveLength(2);
-    for (const [index, group] of item.variantGroups.entries()) {
-      expect(group.id).not.toBe(source.items[index]!.variantGroups[0]!.id);
-      expect(item.variantSelections[index]).toEqual({
-        groupId: group.id,
-        optionId: group.options[0]!.id,
+    expect(item.instance!.itemIds).toEqual(
+      template.items.map((entry) => entry.id),
+    );
+    expect(item.instance!.answers.choices).toEqual(choices);
+    for (const [index, group] of groups.entries())
+      expect(item.subItems[index * 2 + 1]!.origin).toEqual({
+        stepId: group.options[0]!.steps[0]!.id,
       });
-      expect(item.subItems[index * 2 + 1]!.variantOwner).toMatchObject({
-        groupId: group.id,
-        optionId: group.options[0]!.id,
-      });
-    }
     expect(state.document!.catalog.templates[0]).toEqual(source);
     expect(cashDocumentSchema.safeParse(state.document).success).toBe(true);
     await state.save();
@@ -474,18 +442,12 @@ describe('disposizione dei preventivi', () => {
     const { controller, current, state } = setup();
     const before = structuredClone(current());
     const template = state.document!.catalog.templates[0]!;
-    template.items[1]!.variantGroups = [
-      {
-        ...meta(),
-        name: 'Configurazione',
-        options: [{ ...meta(), name: 'Base', subItems: [] }],
-      },
-    ];
+    template.items[1]!.steps = [choice('Configurazione', [option('Base')])];
     expect(
       await controller().applyTemplateToItem(
         before.items[0]!.id,
         template.id,
-        {},
+        emptyAnswers(),
         {},
       ),
     ).toBe(false);
@@ -496,7 +458,7 @@ describe('disposizione dei preventivi', () => {
     const { controller, current, state } = setup();
     const before = structuredClone(current());
     const template = state.document!.catalog.templates[0]!;
-    template.items[1]!.subItems = [
+    template.items[1]!.steps = [
       {
         ...meta(),
         kind: 'travel',
@@ -508,7 +470,7 @@ describe('disposizione dei preventivi', () => {
     const operation = controller().applyTemplateToItem(
       before.items[0]!.id,
       template.id,
-      {},
+      emptyAnswers(),
       {},
     );
     state.session!.readOnly = true;
@@ -518,7 +480,7 @@ describe('disposizione dei preventivi', () => {
       await controller().applyTemplateToItem(
         before.items[0]!.id,
         template.id,
-        {},
+        emptyAnswers(),
         {},
       ),
     ).toBe(false);
@@ -673,7 +635,13 @@ describe('disposizione dei preventivi', () => {
     const { controller, current, container, template, state } = setup();
     const first = current().items[0]!.id;
     expect(
-      await controller().insertTemplate(template.id, {}, {}, undefined, first),
+      await controller().insertTemplate(
+        template.id,
+        emptyAnswers(),
+        {},
+        undefined,
+        first,
+      ),
     ).toBe(true);
     expect(orderedQuoteItems(current()).map((item) => item.name)).toEqual([
       'Router',
@@ -689,7 +657,13 @@ describe('disposizione dei preventivi', () => {
     const anchor = current().items.at(-1)!.id;
     expect(controller().addItem('B', id)).toBe(true);
     expect(
-      await controller().insertTemplate(template.id, {}, {}, id, anchor),
+      await controller().insertTemplate(
+        template.id,
+        emptyAnswers(),
+        {},
+        id,
+        anchor,
+      ),
     ).toBe(true);
     expect(
       container().itemIds.map(
@@ -711,7 +685,13 @@ describe('disposizione dei preventivi', () => {
     const before = structuredClone(current());
     expect(previous.addItem('Stale', undefined, first)).toBe(false);
     expect(
-      await controller().insertTemplate(template.id, {}, {}, undefined, first),
+      await controller().insertTemplate(
+        template.id,
+        emptyAnswers(),
+        {},
+        undefined,
+        first,
+      ),
     ).toBe(false);
     expect(current()).toEqual(before);
     const stale = controller();
@@ -792,9 +772,9 @@ describe('disposizione dei preventivi', () => {
     controller().addContainer();
     const id = container().id;
     expect(controller().addItem('', id)).toBe(true);
-    expect(await controller().insertTemplate(template.id, {}, {}, id)).toBe(
-      true,
-    );
+    expect(
+      await controller().insertTemplate(template.id, emptyAnswers(), {}, id),
+    ).toBe(true);
     const ids = container().itemIds;
     expect(ids).toHaveLength(3);
     expect(
@@ -862,14 +842,17 @@ describe('disposizione dei preventivi', () => {
   it('un template non valido non inserisce voci parziali né riferimenti', async () => {
     const { controller, current, container, template, state } = setup();
     controller().addContainer();
-    state.document!.catalog.templates[0]!.items[1]!.variantGroups.push({
-      ...meta(),
-      name: 'Scelta',
-      options: [{ ...meta(), name: 'A', subItems: [] }],
-    });
+    state.document!.catalog.templates[0]!.items[1]!.steps.push(
+      choice('Scelta', [option('A')]),
+    );
     const before = structuredClone(current());
     expect(
-      await controller().insertTemplate(template.id, {}, {}, container().id),
+      await controller().insertTemplate(
+        template.id,
+        emptyAnswers(),
+        {},
+        container().id,
+      ),
     ).toBe(false);
     expect(current()).toEqual(before);
     await state.save();

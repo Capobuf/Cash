@@ -10,44 +10,31 @@ import {
   templateSearchText,
 } from '../../src/renderer/lib/template-search';
 import { siteOptions } from '../../src/renderer/lib/site-options';
+import {
+  choice,
+  expense,
+  option,
+  time,
+  voce,
+} from '../fixtures/template-steps';
 
 describe('ricerca e sedi dell’editor operativo', () => {
   it('trova testi presenti solo nelle sottovoci e nelle opzioni di variante come nel Catalogo', () => {
     const template: Template = {
       ...meta(),
       name: 'Infrastruttura',
+      parameters: [],
+      references: [],
       items: [
-        {
-          ...meta(),
-          name: 'Installazione',
-          subItems: [
-            {
-              ...meta(),
-              kind: 'time',
-              description: 'Configurazione NAS',
-              minutes: 60,
-            },
+        voce(
+          [
+            time('Configurazione NAS', 60),
+            choice('Archiviazione', [
+              option('Ridondanza', [expense('Disco sostitutivo', '90.00')]),
+            ]),
           ],
-          variantGroups: [
-            {
-              ...meta(),
-              name: 'Archiviazione',
-              options: [
-                {
-                  ...meta(),
-                  name: 'Ridondanza',
-                  subItems: [
-                    {
-                      kind: 'expense',
-                      description: 'Disco sostitutivo',
-                      amount: '90.00',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
+          'Installazione',
+        ),
       ],
     };
     for (const query of [

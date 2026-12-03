@@ -19,18 +19,28 @@ import {
   QuoteVariantRow,
   QuoteVariantSelect,
 } from './QuoteItemRow';
-import { Fragment, useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { templateRequiresTravel } from '../../../domain/catalog';
 import {
   type CashDocument,
+  type ChoiceStep,
   type Quote,
   type ReusableSubItem,
-  type VariantGroup,
+  type TemplateAnswers,
   type TemplateItem,
-  type SubItemDefinition,
+  type TravelStep,
   type QuoteSubItem,
 } from '../../../domain/model';
+import {
+  emptyAnswers,
+  flattenSteps,
+  leafChoices,
+  leafSubItem,
+  resolveTemplate,
+  selectedOptionIds,
+  type ResolvedLeaf,
+  type Resolution,
+} from '../../../domain/template-steps';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -265,7 +275,7 @@ export function InsertTemplateEditor({
   onClose: () => void;
   onInsert: (
     templateId: string,
-    choices: Record<string, string>,
+    answers: TemplateAnswers,
     context: { siteId?: string; vehicleId?: string },
   ) => Promise<boolean>;
 }) {
@@ -273,21 +283,18 @@ export function InsertTemplateEditor({
   const template = doc.catalog.templates.find(
     (entry) => entry.id === templateId,
   );
-  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<TemplateAnswers>(emptyAnswers);
   const [siteId, setSiteId] = useState(quote.mainSite?.sourceId ?? '');
   const [vehicleId, setVehicleId] = useState(
     doc.settings.defaultVehicleId ?? '',
   );
   const [busy, setBusy] = useState(false);
-  const groups = template?.items.flatMap((item) => item.variantGroups) ?? [];
-  const hasTravel = template
-    ? templateRequiresTravel(template, choices)
-    : false;
+  const resolution = template ? resolveTemplate(template, answers) : undefined;
+  const hasTravel =
+    resolution?.leaves.some((leaf) => leaf.step.kind === 'travel') ?? false;
   const complete =
-    groups.every((group) => {
-      const id = choices[group.id] ?? group.defaultOptionId;
-      return Boolean(id && group.options.some((option) => option.id === id));
-    }) &&
+    resolution !== undefined &&
+    !resolution.missing.length &&
     (!hasTravel || Boolean(siteId && vehicleId));
   return (
     <section
@@ -330,7 +337,7 @@ export function InsertTemplateEditor({
           disabled={disabled || busy}
           onValueChange={(id) => {
             setTemplateId(id);
-            setChoices({});
+            setAnswers(emptyAnswers());
           }}
           options={[
             { value: '', label: 'Scegli template', disabled: true },
@@ -342,7 +349,7 @@ export function InsertTemplateEditor({
           ]}
         />
       </div>
-      {template ? (
+      {template && resolution ? (
         <>
           <div role="table" aria-label={`Anteprima ${template.name}`}>
             <QuoteTableHeader />
@@ -352,12 +359,13 @@ export function InsertTemplateEditor({
                   key={item.id}
                   item={item}
                   hourly={quote.profileSnapshot?.hourlyTarget}
-                  choices={choices}
+                  resolution={resolution}
+                  answers={answers}
                   disabled={disabled || busy}
-                  onChoice={(groupId, optionId) =>
-                    setChoices((current) => ({
+                  onChoice={(choiceId, optionId) =>
+                    setAnswers((current) => ({
                       ...current,
-                      [groupId]: optionId,
+                      choices: { ...current.choices, [choiceId]: [optionId] },
                     }))
                   }
                 />
@@ -412,7 +420,7 @@ export function InsertTemplateEditor({
               return;
             setBusy(true);
             try {
-              if (await onInsert(template.id, choices, { siteId, vehicleId }))
+              if (await onInsert(template.id, answers, { siteId, vehicleId }))
                 onClose();
             } finally {
               setBusy(false);
@@ -440,43 +448,54 @@ export function InsertTemplateEditor({
 function TemplatePreviewItem({
   item,
   hourly,
-  choices,
+  resolution,
+  answers,
   disabled,
   onChoice,
 }: {
   item: TemplateItem;
   hourly?: string;
-  choices: Record<string, string>;
+  resolution: Resolution;
+  answers: TemplateAnswers;
   disabled: boolean;
-  onChoice: (groupId: string, optionId: string) => void;
+  onChoice: (choiceId: string, optionId: string) => void;
 }) {
-  const sections: { group?: VariantGroup; subItems: SubItemDefinition[] }[] = [
-    { subItems: item.subItems },
-    ...item.variantGroups.map((group) => ({
-      group,
-      subItems:
-        group.options.find(
-          (option) =>
-            option.id === (choices[group.id] ?? group.defaultOptionId),
-        )?.subItems ?? [],
-    })),
-  ];
-  const projectSub = (sub: SubItemDefinition): QuoteSubItem => {
-    if (sub.kind !== 'travel') return { ...item, ...sub };
-    const totals = calculateTravel(sub);
-    return { ...item, ...sub, ...(totals.ok ? totals.value : {}) };
-  };
+  const owners = leafChoices([item]);
+  const leaves = resolution.leaves.filter((leaf) => leaf.itemId === item.id);
+  // shortcut: only single choices get a control, as in quote rows; multiple choices and optionals need the Fase 5 configurator.
+  const choices = flattenSteps(item.steps).filter(
+    (step): step is ChoiceStep =>
+      step.kind === 'choice' &&
+      step.mode === 'single' &&
+      resolution.questions.some((question) => question.id === step.id),
+  );
+  const value = (choice: ChoiceStep) =>
+    selectedOptionIds(choice, answers)[0] ?? '';
+  const ownerOf = (leaf: ResolvedLeaf) => owners.get(leaf.step.id)?.choice;
   // UI-only projections for the existing calculators. No identifiers or rows are saved.
-  const subItems = sections
-    .flatMap((section) => section.subItems)
-    .map(projectSub);
-  const preview = { ...item, variantSelections: [], subItems };
+  const projectSub = (leaf: ResolvedLeaf): QuoteSubItem => {
+    const sub = leafSubItem(leaf);
+    if (sub) return sub;
+    const {
+      departure: _departure,
+      destination: _destination,
+      vehicle: _vehicle,
+      ...travel
+    } = leaf.step as TravelStep;
+    const totals = calculateTravel(travel);
+    return { ...travel, ...(totals.ok ? totals.value : {}) };
+  };
+  const subItems = leaves.map(projectSub);
+  const preview = { ...item, subItems };
   const analysis = calculateItem(preview, hourly);
+  const emptyChoices = choices.filter(
+    (choice) => !leaves.some((leaf) => ownerOf(leaf)?.id === choice.id),
+  );
   return (
     <>
       <div
         role="row"
-        className={`${quoteColumns} min-h-10 border-b text-sm ${subItems.length || item.variantGroups.length ? 'bg-primary/8 ring-1 ring-inset ring-primary/20' : 'bg-muted/30'}`}
+        className={`${quoteColumns} min-h-10 border-b text-sm ${subItems.length || choices.length ? 'bg-primary/8 ring-1 ring-inset ring-primary/20' : 'bg-muted/30'}`}
       >
         <div role="cell" className="flex justify-center">
           <ListTree className="size-4 text-muted-foreground" />
@@ -501,97 +520,91 @@ function TemplatePreviewItem({
         <div role="cell" className="text-right text-muted-foreground" />
         <div role="cell" />
       </div>
-      {sections.map(({ group, subItems: definitions }) => (
-        <Fragment key={group?.id ?? 'manual'}>
-          {group && !definitions.length ? (
-            <QuoteVariantRow
-              group={group}
-              id={`template-choice-${group.id}`}
-              disabled={disabled}
-              value={choices[group.id] ?? group.defaultOptionId ?? ''}
-              onValueChange={(id) => onChoice(group.id, id)}
-            />
-          ) : null}
-          {definitions.map((definition, index) => {
-            const sub = projectSub(definition);
-            const subAnalysis = calculateItem(
-              { ...preview, subItems: [sub] },
-              hourly,
-            );
-            const Icon =
-              sub.kind === 'time'
-                ? ListChecks
-                : sub.kind === 'expense'
-                  ? ReceiptEuro
-                  : Route;
-            return (
-              <div
-                role="row"
-                key={index}
-                aria-describedby={
-                  group ? `template-choice-${group.id}-label` : undefined
-                }
-                data-quote-variant-selector={
-                  group && index === 0 ? group.id : undefined
-                }
-                className={`${quoteColumns} min-h-9 border-b text-sm`}
-              >
-                <div
-                  role="cell"
-                  className={`flex h-full items-center justify-end pr-3 ${group ? 'border-r-2 border-primary/40' : 'border-r'}`}
-                >
-                  {group ? (
-                    <GitBranch className="mr-2 size-3.5 text-muted-foreground" />
-                  ) : null}
-                  <Icon className="size-3.5 text-muted-foreground" />
-                </div>
-                <div
-                  role="cell"
-                  className="flex min-w-0 items-center gap-2 pl-2"
-                >
-                  <span
-                    className="min-w-0 flex-1 truncate"
-                    title={sub.description}
-                  >
-                    {sub.description}
-                  </span>
-                  {group && index === 0 ? (
-                    <QuoteVariantSelect
-                      group={group}
-                      id={`template-choice-${group.id}`}
-                      disabled={disabled}
-                      value={choices[group.id] ?? group.defaultOptionId ?? ''}
-                      onValueChange={(id) => onChoice(group.id, id)}
-                    />
-                  ) : null}
-                </div>
-                <div role="cell" className="text-right tabular-nums">
-                  {subAnalysis.minutes === undefined
-                    ? ''
-                    : hours(subAnalysis.minutes)}
-                </div>
-                <div role="cell" className="text-right tabular-nums">
-                  {subAnalysis.expenses === undefined
-                    ? ''
-                    : eur(subAnalysis.expenses)}
-                </div>
-                <div role="cell" className="text-right tabular-nums">
-                  {subAnalysis.theoreticalValue === undefined
-                    ? ''
-                    : eur(subAnalysis.theoreticalValue)}
-                  {subAnalysis.theoreticalPartial ? (
-                    <span className="ml-1 text-xs text-muted-foreground">
-                      parziale
-                    </span>
-                  ) : null}
-                </div>
-                <div role="cell" className="text-right text-muted-foreground" />
-                <div role="cell" />
-              </div>
-            );
-          })}
-        </Fragment>
+      {emptyChoices.map((choice) => (
+        <QuoteVariantRow
+          key={choice.id}
+          group={choice}
+          id={`template-choice-${choice.id}`}
+          disabled={disabled}
+          value={value(choice)}
+          onValueChange={(id) => onChoice(choice.id, id)}
+        />
       ))}
+      {leaves.map((leaf, index) => {
+        const sub = subItems[index]!;
+        const group = ownerOf(leaf);
+        const first =
+          group !== undefined &&
+          leaves.findIndex((entry) => ownerOf(entry)?.id === group.id) ===
+            index;
+        const subAnalysis = calculateItem(
+          { ...preview, subItems: [sub] },
+          hourly,
+        );
+        const Icon =
+          sub.kind === 'time'
+            ? ListChecks
+            : sub.kind === 'expense'
+              ? ReceiptEuro
+              : Route;
+        return (
+          <div
+            role="row"
+            key={leaf.step.id}
+            aria-describedby={
+              group ? `template-choice-${group.id}-label` : undefined
+            }
+            data-quote-variant-selector={first ? group.id : undefined}
+            className={`${quoteColumns} min-h-9 border-b text-sm`}
+          >
+            <div
+              role="cell"
+              className={`flex h-full items-center justify-end pr-3 ${group ? 'border-r-2 border-primary/40' : 'border-r'}`}
+            >
+              {group ? (
+                <GitBranch className="mr-2 size-3.5 text-muted-foreground" />
+              ) : null}
+              <Icon className="size-3.5 text-muted-foreground" />
+            </div>
+            <div role="cell" className="flex min-w-0 items-center gap-2 pl-2">
+              <span className="min-w-0 flex-1 truncate" title={sub.description}>
+                {sub.description}
+              </span>
+              {first ? (
+                <QuoteVariantSelect
+                  group={group}
+                  id={`template-choice-${group.id}`}
+                  disabled={disabled}
+                  value={value(group)}
+                  onValueChange={(id) => onChoice(group.id, id)}
+                />
+              ) : null}
+            </div>
+            <div role="cell" className="text-right tabular-nums">
+              {subAnalysis.minutes === undefined
+                ? ''
+                : hours(subAnalysis.minutes)}
+            </div>
+            <div role="cell" className="text-right tabular-nums">
+              {subAnalysis.expenses === undefined
+                ? ''
+                : eur(subAnalysis.expenses)}
+            </div>
+            <div role="cell" className="text-right tabular-nums">
+              {subAnalysis.theoreticalValue === undefined
+                ? ''
+                : eur(subAnalysis.theoreticalValue)}
+              {subAnalysis.theoreticalPartial ? (
+                <span className="ml-1 text-xs text-muted-foreground">
+                  parziale
+                </span>
+              ) : null}
+            </div>
+            <div role="cell" className="text-right text-muted-foreground" />
+            <div role="cell" />
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -601,14 +614,16 @@ export function VariantChangeDialog({
   optionId,
   doc,
   quote,
+  needsTravel,
   hasManualChanges,
   onClose,
   onChange,
 }: {
-  group: VariantGroup;
+  group: ChoiceStep;
   optionId: string;
   doc: CashDocument;
   quote: Quote;
+  needsTravel: boolean;
   hasManualChanges: boolean;
   onClose: () => void;
   onChange: (
@@ -617,8 +632,6 @@ export function VariantChangeDialog({
   ) => Promise<boolean>;
 }) {
   const option = group.options.find((entry) => entry.id === optionId);
-  const needsTravel =
-    option?.subItems.some((entry) => entry.kind === 'travel') ?? false;
   const [siteId, setSiteId] = useState(quote.mainSite?.sourceId ?? '');
   const [vehicleId, setVehicleId] = useState(
     doc.settings.defaultVehicleId ?? '',

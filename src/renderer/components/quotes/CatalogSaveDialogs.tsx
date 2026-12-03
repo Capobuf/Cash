@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { orderedQuoteItems } from '../../../domain/quote-layout';
 import { type Quote } from '../../../domain/model';
+import { choiceCount } from '../../../domain/template-steps';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -34,7 +35,7 @@ export function SaveTemplateEditor({
   );
   const changed = quote.items.flatMap((item) =>
     item.subItems
-      .filter((sub) => sub.variantOwner && sub.manuallyModified)
+      .filter((sub) => sub.origin && sub.manuallyModified)
       .map((sub) => `${item.name} / ${sub.description}`),
   );
   return (
@@ -81,8 +82,8 @@ export function SaveTemplateEditor({
             <span>
               <span className="block text-sm font-medium">{item.name}</span>
               <span className="text-xs text-muted-foreground">
-                {item.subItems.filter((sub) => !sub.variantOwner).length} sempre
-                inclusi · {item.variantGroups.length} varianti
+                {item.subItems.length} sottovoci ·{' '}
+                {item.instance ? choiceCount(item.instance.items) : 0} scelte
               </span>
             </span>
           </label>

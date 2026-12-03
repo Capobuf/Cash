@@ -68,8 +68,6 @@ describe('creazione condivisa del preventivo', () => {
       updatedAt: quote.updatedAt,
       name: 'Server',
       subItems: [],
-      variantGroups: [],
-      variantSelections: [],
     });
     expect(quoteTitle(quote)).toBe('MCH Italia - Preventivo #12');
     quote.items.pop();

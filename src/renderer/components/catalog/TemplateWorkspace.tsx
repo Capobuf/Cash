@@ -9,7 +9,12 @@ import {
   type SubItemDefinition,
   type Template,
 } from '../../../domain/model';
-import { validateVariantGroups } from '../../../domain/variants';
+import {
+  convertLegacyTemplateItem,
+  legacyEditorView,
+  type LegacyTemplateItem,
+} from '../../../domain/legacy-templates';
+import { templateIssues } from '../../../domain/template-steps';
 import { DefinitionDialog } from '@/components/quotes/DefinitionDialog';
 import {
   AlertDialog,
@@ -35,6 +40,9 @@ import {
 
 type BaseEditor = { itemIndex: number; subIndex?: number; initialKind?: Kind };
 
+// shortcut: edits the schema-13 view of each voce; replaced by the Builder/Lista editor (issue #102, Fase 2).
+type Draft = Omit<Template, 'items'> & { items: LegacyTemplateItem[] };
+
 type DefinitionEditor = {
   itemIndex: number;
   groupIndex: number;
@@ -56,16 +64,21 @@ export function TemplateWorkspace({
   onClose: () => void;
   onSave: (template: Template) => void;
 }) {
-  const [initialDraft] = useState<Template>(() =>
-    source
-      ? structuredClone(source)
-      : {
-          ...meta(),
-          name: '',
-          items: [{ ...meta(), name: '', subItems: [], variantGroups: [] }],
-        },
-  );
-  const [draft, setDraft] = useState<Template>(() =>
+  const [initialDraft] = useState<Draft | undefined>(() => {
+    if (!source)
+      return {
+        ...meta(),
+        name: '',
+        parameters: [],
+        references: [],
+        items: [{ ...meta(), name: '', subItems: [], variantGroups: [] }],
+      };
+    const items = source.items.map(legacyEditorView);
+    return items.every(Boolean)
+      ? { ...structuredClone(source), items: items as LegacyTemplateItem[] }
+      : undefined;
+  });
+  const [draft, setDraft] = useState<Draft | undefined>(() =>
     structuredClone(initialDraft),
   );
   const [baseEditor, setBaseEditor] = useState<BaseEditor>();
@@ -80,9 +93,24 @@ export function TemplateWorkspace({
     else onClose();
   };
 
-  const updateDraft = (mutate: (next: Template) => void) => {
+  if (!draft)
+    return (
+      <div className="space-y-5">
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          <ArrowLeft />
+          Catalogo
+        </Button>
+        <p className="mx-auto max-w-5xl text-sm text-muted-foreground">
+          “{source?.name}” usa passaggi (condizioni, scelte multiple, parametri
+          o riferimenti) che questo editor non può mostrare senza perdere
+          informazioni: resta disponibile per i preventivi.
+        </p>
+      </div>
+    );
+
+  const updateDraft = (mutate: (next: Draft) => void) => {
     setDraft((current) => {
-      const next = structuredClone(current);
+      const next = structuredClone(current!);
       mutate(next);
       touch(next);
       return next;
@@ -103,9 +131,18 @@ export function TemplateWorkspace({
     }
     const prepared = structuredClone(draft);
     for (const item of prepared.items) {
-      const valid = validateVariantGroups(item.variantGroups);
-      if (!valid.ok) {
-        appState.setError(valid.error);
+      const issues = templateIssues({
+        parameters: prepared.parameters,
+        references: prepared.references,
+        items: [convertLegacyTemplateItem(item)],
+      });
+      if (issues.length) {
+        appState.setError({
+          code: 'VALIDATION',
+          field: 'template.items',
+          message: `Voce “${item.name}”: ${issues[0]}`,
+          details: issues,
+        });
         return;
       }
       const hasWork =
@@ -153,6 +190,7 @@ export function TemplateWorkspace({
     }
     onSave({
       ...prepared,
+      items: prepared.items.map(convertLegacyTemplateItem),
       name: prepared.name.trim(),
       updatedAt: new Date().toISOString(),
     });

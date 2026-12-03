@@ -22,10 +22,15 @@ import { parseDecimalInput } from '../../../domain/decimal';
 import { parseDuration } from '../../../domain/duration';
 import type {
   CashDocument,
+  ChoiceStep,
   QuoteItem,
   QuoteSubItem,
-  VariantGroup,
 } from '../../../domain/model';
+import {
+  leafChoices,
+  rowChoices,
+  selectedOptionIds,
+} from '../../../domain/template-steps';
 import type { SimpleSubInput } from '@/hooks/use-quote-controller';
 import { PartialBadge } from '@/components/PartialBadge';
 import type {
@@ -100,7 +105,7 @@ export function QuoteTableHeader() {
 }
 
 interface VariantControlProps {
-  group: VariantGroup;
+  group: ChoiceStep;
   id: string;
   value: string;
   disabled: boolean;
@@ -190,11 +195,7 @@ export interface QuoteItemActions {
   ) => boolean;
   editSub: (itemId: string, subId?: string) => void;
   saveSub: (itemId: string, subId: string) => void;
-  changeVariant: (
-    itemId: string,
-    group: VariantGroup,
-    optionId: string,
-  ) => void;
+  changeVariant: (itemId: string, group: ChoiceStep, optionId: string) => void;
   addSub: (itemId: string, kind: 'time' | 'expense' | 'travel') => void;
   addCatalog: (itemId: string) => void;
   duplicate: (itemId: string) => void;
@@ -253,7 +254,8 @@ export function QuoteItemRow({
   const revealTechnical = missingTargets.some(
     (target) => target.id !== `chosen-${item.id}`,
   );
-  const simple = item.variantGroups.length === 0 && item.subItems.length <= 1;
+  const choices = rowChoices(item);
+  const simple = choices.length === 0 && item.subItems.length <= 1;
   const sub = simple ? item.subItems[0] : undefined;
   const missingInline = simple
     ? (missingTargets.find((target) => target.id === `quote-sub-${sub?.id}`) ??
@@ -261,9 +263,7 @@ export function QuoteItemRow({
     : undefined;
   const kind =
     sub?.kind ??
-    (!item.subItems.length && !item.variantGroups.length
-      ? emptyKind
-      : undefined);
+    (!item.subItems.length && !choices.length ? emptyKind : undefined);
   const Icon =
     kind === 'time'
       ? ListChecks
@@ -271,7 +271,7 @@ export function QuoteItemRow({
         ? ReceiptEuro
         : kind === 'travel'
           ? Route
-          : item.subItems.length || item.variantGroups.length
+          : item.subItems.length || choices.length
             ? ListTree
             : Text;
   const typeLabel =
@@ -281,13 +281,12 @@ export function QuoteItemRow({
         ? 'Spesa'
         : kind === 'travel'
           ? 'Trasferta'
-          : item.subItems.length || item.variantGroups.length
+          : item.subItems.length || choices.length
             ? 'Voce complessa'
             : 'Riga generica';
   const requestKindChange = (nextKind: QuickKind | 'catalog') => {
     if (disabled) return;
-    if (item.subItems.length || item.variantGroups.length)
-      setPendingKind(nextKind);
+    if (item.subItems.length || choices.length) setPendingKind(nextKind);
     else actions.changeKind(item.id, nextKind);
   };
   const saveDuration = (value: string) => {
@@ -306,9 +305,12 @@ export function QuoteItemRow({
     );
   };
   const hasChildren = !simple;
-  const emptyGroups = item.variantGroups.filter(
+  const owners = subChoices(item);
+  const answer = (group: ChoiceStep) =>
+    selectedOptionIds(group, item.instance!.answers)[0] ?? '';
+  const emptyGroups = choices.filter(
     (group) =>
-      !item.subItems.some((entry) => entry.variantOwner?.groupId === group.id),
+      !item.subItems.some((entry) => owners(entry)?.choice.id === group.id),
   );
   return (
     <Collapsible
@@ -349,7 +351,7 @@ export function QuoteItemRow({
             disabled={disabled}
             generic={
               !item.subItems.length &&
-              !item.variantGroups.length &&
+              !choices.length &&
               (!emptyKind || emptyKind === 'generic')
             }
             hasTemplates={doc.catalog.templates.length > 0}
@@ -666,10 +668,7 @@ export function QuoteItemRow({
             group={group}
             id={`variant-${item.id}-${group.id}`}
             disabled={disabled}
-            value={
-              item.variantSelections.find((entry) => entry.groupId === group.id)
-                ?.optionId ?? ''
-            }
+            value={answer(group)}
             onValueChange={(value) =>
               actions.changeVariant(item.id, group, value)
             }
@@ -683,14 +682,11 @@ export function QuoteItemRow({
               : sub.kind === 'expense'
                 ? 'Spesa senza descrizione'
                 : 'Trasferta');
-          const group = item.variantGroups.find(
-            (entry) => entry.id === sub.variantOwner?.groupId,
-          );
+          const group = owners(sub)?.choice;
           const firstFromGroup =
             group &&
-            item.subItems.find(
-              (entry) => entry.variantOwner?.groupId === group.id,
-            )?.id === sub.id;
+            item.subItems.find((entry) => owners(entry)?.choice.id === group.id)
+              ?.id === sub.id;
           const missing = missingTargets.find(
             (target) => target.id === `quote-sub-${sub.id}`,
           );
@@ -709,11 +705,7 @@ export function QuoteItemRow({
                     group={group}
                     id={`variant-${item.id}-${group.id}`}
                     disabled={disabled}
-                    value={
-                      item.variantSelections.find(
-                        (entry) => entry.groupId === group.id,
-                      )?.optionId ?? ''
-                    }
+                    value={answer(group)}
                     onValueChange={(value) =>
                       actions.changeVariant(item.id, group, value)
                     }
@@ -863,6 +855,7 @@ function QuoteSubRow({
     { ...item, subItems: [sub], chosenPrice: undefined },
     hourly,
   );
+  const owner = subChoices(item)(sub)?.choice.id;
   const Icon =
     sub.kind === 'time'
       ? ListChecks
@@ -875,22 +868,16 @@ function QuoteSubRow({
       id={`quote-sub-${sub.id}`}
       tabIndex={-1}
       data-quote-sub={sub.id}
-      data-quote-variant={sub.variantOwner?.groupId}
-      data-quote-variant-selector={
-        variantControl ? sub.variantOwner?.groupId : undefined
-      }
-      aria-describedby={
-        sub.variantOwner
-          ? `variant-${item.id}-${sub.variantOwner.groupId}-label`
-          : undefined
-      }
+      data-quote-variant={owner}
+      data-quote-variant-selector={variantControl ? owner : undefined}
+      aria-describedby={owner ? `variant-${item.id}-${owner}-label` : undefined}
       className={`${quoteColumns} min-h-12 border-b bg-muted/10 py-1 outline-none hover:bg-muted/20 ${missing ? 'ring-2 ring-inset ring-primary' : ''}`}
     >
       <div
         role="cell"
-        className={`flex h-full items-center justify-end pr-3 ${sub.variantOwner ? 'border-r-2 border-primary/40' : 'border-r border-border/60'}`}
+        className={`flex h-full items-center justify-end pr-3 ${owner ? 'border-r-2 border-primary/40' : 'border-r border-border/60'}`}
       >
-        {sub.variantOwner ? (
+        {owner ? (
           <GitBranch className="mr-2 size-3.5 text-muted-foreground" />
         ) : null}
         <QuoteTypeMenu
@@ -1003,14 +990,20 @@ function QuoteSubRow({
   );
 }
 
+const subChoices = (item: QuoteItem) => {
+  const owners = item.instance
+    ? leafChoices(item.instance.items)
+    : new Map<string, { choice: ChoiceStep; optionId: string }>();
+  return (sub: QuoteSubItem) =>
+    sub.origin ? owners.get(sub.origin.stepId) : undefined;
+};
+
 function variantNote(item: QuoteItem, sub: QuoteSubItem): string | undefined {
-  if (!sub.variantOwner) return undefined;
-  const group = item.variantGroups.find(
-    (entry) => entry.id === sub.variantOwner?.groupId,
+  const owner = subChoices(item)(sub);
+  if (!owner) return undefined;
+  const option = owner.choice.options.find(
+    (entry) => entry.id === owner.optionId,
   );
-  const option = group?.options.find(
-    (entry) => entry.id === sub.variantOwner?.optionId,
-  );
-  const source = [group?.name, option?.name].filter(Boolean).join(' · ');
+  const source = [owner.choice.name, option?.name].filter(Boolean).join(' · ');
   return `${source || 'Prodotta da variante'}${sub.manuallyModified ? ' · modificata manualmente' : ''}`;
 }

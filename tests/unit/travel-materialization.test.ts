@@ -9,7 +9,12 @@ import {
   type FuelEvidence,
   type Quote,
   type ReusableSubItem,
+  type Template,
+  type TravelStep,
+  type ChoiceStep,
 } from '../../src/domain/model';
+import { emptyAnswers } from '../../src/domain/template-steps';
+import { answers, choice, row, voce } from '../fixtures/template-steps';
 import { cloneTemplate } from '../../src/domain/catalog';
 import { AppState } from '../../src/renderer/state';
 import { useQuoteController } from '../../src/renderer/hooks/use-quote-controller';
@@ -39,29 +44,20 @@ function setup() {
     distanceKmPerOccurrence: '40.0',
     travelMinutesPerOccurrence: 60,
   };
-  const option = {
-    ...meta(),
-    name: 'Visita',
-    subItems: [structuredClone(travel)],
-  };
-  const group = {
-    ...meta(),
-    name: 'Modalita',
-    options: [option],
-    defaultOptionId: option.id,
-  };
+  const leaf = (): TravelStep => ({ ...structuredClone(travel), ...meta() });
+  const option = { ...meta(), name: 'Visita', steps: [leaf()] };
+  const group = choice('Modalita', [option], { defaultOptionIds: [option.id] });
   const previous = {
     ...structuredClone(travel),
     ...meta(),
     totalDistanceKm: '80.0',
     totalMinutes: 120,
   };
+  // Nothing chosen yet: switching to the option creates its Trasferta.
   const item = {
-    ...meta(),
+    ...row([voce([group], 'Lavoro')], answers({ choices: { [group.id]: [] } })),
     name: 'Lavoro',
     subItems: [previous],
-    variantGroups: [group],
-    variantSelections: [],
   };
   const quote: Quote = {
     number: 1,
@@ -73,25 +69,19 @@ function setup() {
   };
   document.quotes.push(quote);
   document.nextQuoteNumber = 2;
-  const template = {
+  const template: Template = {
     ...meta(),
     name: 'Modello',
-    items: [
-      { ...meta(), name: 'Preparazione', subItems: [], variantGroups: [] },
-      {
-        ...meta(),
-        name: 'Visita',
-        subItems: [structuredClone(travel)],
-        variantGroups: [],
-      },
-    ],
+    parameters: [],
+    references: [],
+    items: [voce([], 'Preparazione'), voce([leaf()], 'Visita')],
   };
   const variantTemplate = cloneTemplate({
     ...meta(),
     name: 'Modello con variante',
-    items: [
-      { ...meta(), name: 'Visita', subItems: [], variantGroups: [group] },
-    ],
+    parameters: [],
+    references: [],
+    items: [voce([group], 'Visita')],
   });
   document.catalog.templates.push(template, variantTemplate);
   const fuel: FuelEvidence = {
@@ -150,9 +140,10 @@ function setup() {
     addReusable: () => controller.addReusable(item.id, travel),
     switchVariant: () =>
       controller.switchVariant(item.id, group.id, option.id, {}, true),
-    insertTemplate: () => controller.insertTemplate(template.id, {}, {}),
+    insertTemplate: () =>
+      controller.insertTemplate(template.id, emptyAnswers(), {}),
     insertVariantTemplate: () =>
-      controller.insertTemplate(variantTemplate.id, {}, {}),
+      controller.insertTemplate(variantTemplate.id, emptyAnswers(), {}),
   };
   return {
     state,
@@ -265,12 +256,12 @@ it.each(['switchVariant', 'insertTemplate', 'insertVariantTemplate'] as const)(
       description: 'Seconda visita',
     };
     if (operation === 'insertTemplate')
-      test.template.items[1]!.subItems.push(second);
+      test.template.items[1]!.steps.push(second);
     else if (operation === 'insertVariantTemplate')
-      test.variantTemplate.items[0]!.variantGroups[0]!.options[0]!.subItems.push(
-        second,
-      );
-    else test.option.subItems.push(second);
+      (
+        test.variantTemplate.items[0]!.steps[0] as ChoiceStep
+      ).options[0]!.steps.push(second);
+    else test.option.steps.push(second);
     test.latestFuelPrice
       .mockResolvedValueOnce(ok(test.fuel))
       .mockResolvedValueOnce(err(fuelError));

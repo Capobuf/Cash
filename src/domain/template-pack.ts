@@ -9,6 +9,7 @@ import {
   type SubItemDefinition,
   type Template,
 } from './model';
+import { convertLegacyTemplateItem } from './legacy-templates';
 
 const nonEmptyString = z
   .string()
@@ -238,38 +239,42 @@ export function materializeTemplatePack(
     return {
       ...meta(),
       name: packed.name,
-      items: packed.items.map((item) => ({
-        ...meta(),
-        name: item.name,
-        ...(item.referencePrice
-          ? { referencePrice: structuredClone(item.referencePrice) }
-          : {}),
-        subItems: item.subItems.map((subItem) => ({
+      parameters: [],
+      references: [],
+      items: packed.items.map((item) =>
+        convertLegacyTemplateItem({
           ...meta(),
-          ...materializeDefinition(subItem),
-        })),
-        variantGroups: item.variantGroups.map((group) => {
-          const options = group.options.map((option) => ({
+          name: item.name,
+          ...(item.referencePrice
+            ? { referencePrice: structuredClone(item.referencePrice) }
+            : {}),
+          subItems: item.subItems.map((subItem) => ({
             ...meta(),
-            name: option.name,
-            subItems: option.subItems.map(materializeDefinition),
-          }));
-          const defaultIndex =
-            group.defaultOption === undefined
-              ? -1
-              : group.options.findIndex(
-                  (option) => option.name === group.defaultOption,
-                );
-          return {
-            ...meta(),
-            name: group.name,
-            options,
-            ...(defaultIndex >= 0
-              ? { defaultOptionId: options[defaultIndex]!.id }
-              : {}),
-          };
+            ...materializeDefinition(subItem),
+          })),
+          variantGroups: item.variantGroups.map((group) => {
+            const options = group.options.map((option) => ({
+              ...meta(),
+              name: option.name,
+              subItems: option.subItems.map(materializeDefinition),
+            }));
+            const defaultIndex =
+              group.defaultOption === undefined
+                ? -1
+                : group.options.findIndex(
+                    (option) => option.name === group.defaultOption,
+                  );
+            return {
+              ...meta(),
+              name: group.name,
+              options,
+              ...(defaultIndex >= 0
+                ? { defaultOptionId: options[defaultIndex]!.id }
+                : {}),
+            };
+          }),
         }),
-      })),
+      ),
     };
   });
 }

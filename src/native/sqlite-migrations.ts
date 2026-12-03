@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { databaseError, logEvent, tagged } from './diagnostics';
+import {
+  convertLegacyQuoteItem,
+  convertLegacyTemplateItem,
+  type LegacyQuoteItem,
+  type LegacyTemplateItem,
+} from '../domain/legacy-templates';
 import { createSafetyCopy, ensureSpace } from './safety-copies';
 import {
   checkIntegrity,
@@ -13,10 +19,49 @@ import {
 export interface SchemaMigration {
   version: number;
   sql: string;
+  /** Rewrites JSON content in the same transaction, after `sql`. */
+  transform?: (db: DatabaseSync) => void;
 }
 
 // Archives older than v0.1.8 (storage 7) are not migrated: they fail with SCHEMA_UNSUPPORTED.
-const migrations: readonly SchemaMigration[] = [];
+const migrations: readonly SchemaMigration[] = [
+  {
+    // Schema 14: template steps; quote rows keep their own template copy.
+    version: 8,
+    sql: `ALTER TABLE catalog_templates ADD COLUMN payload TEXT NOT NULL DEFAULT '{}';
+      UPDATE archive_metadata SET schemaVersion=14;`,
+    transform: (db) => {
+      const template = db.prepare(
+        'UPDATE catalog_templates SET items=?, payload=? WHERE id=?',
+      );
+      for (const row of db
+        .prepare('SELECT id, items FROM catalog_templates')
+        .all())
+        template.run(
+          JSON.stringify(
+            (JSON.parse(String(row.items)) as LegacyTemplateItem[]).map(
+              convertLegacyTemplateItem,
+            ),
+          ),
+          JSON.stringify({ parameters: [], references: [] }),
+          String(row.id),
+        );
+      const quote = db.prepare('UPDATE quotes SET payload=? WHERE id=?');
+      for (const row of db.prepare('SELECT id, payload FROM quotes').all()) {
+        const payload = JSON.parse(String(row.payload)) as {
+          items: LegacyQuoteItem[];
+        };
+        quote.run(
+          JSON.stringify({
+            ...payload,
+            items: payload.items.map(convertLegacyQuoteItem),
+          }),
+          String(row.id),
+        );
+      }
+    },
+  },
+];
 
 /** Every step from `from` to `target` exists: the archive can be migrated. */
 export function migrationAvailable(
@@ -105,7 +150,9 @@ export async function runSchemaMigrations(
       throw new Error('Schema SQLite cambiato durante la copia di sicurezza.');
     for (let next = from + 1; next <= target; next++) {
       try {
-        db.exec(steps.find((step) => step.version === next)!.sql);
+        const step = steps.find((candidate) => candidate.version === next)!;
+        db.exec(step.sql);
+        step.transform?.(db);
       } catch (cause) {
         throw new Error(`Passo di migrazione ${next} non riuscito.`, { cause });
       }

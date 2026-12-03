@@ -135,8 +135,6 @@ describe('Panoramica iniziale', () => {
           ...meta(),
           name: `Lavoro ${index}`,
           subItems: [],
-          variantGroups: [],
-          variantSelections: [],
         },
       ],
     }));

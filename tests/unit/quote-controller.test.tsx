@@ -12,7 +12,11 @@ import {
   type Quote,
   type QuoteSubItem,
   type ReusableSubItem,
+  type ChoiceStep,
+  type TravelStep,
 } from '../../src/domain/model';
+import { emptyAnswers } from '../../src/domain/template-steps';
+import { answers, choice, row, time, voce } from '../fixtures/template-steps';
 import { snapshotProfile } from '../../src/domain/refresh';
 import { quoteTitle } from '../../src/domain/quotes';
 import type { ArchiveSession } from '../../src/shared/archive';
@@ -70,32 +74,14 @@ function setup(hasToken = true, configure?: (document: CashDocument) => void) {
     distanceKmPerOccurrence: '40.0',
     travelMinutesPerOccurrence: 60,
   };
-  const option = {
-    ...meta(),
-    name: 'Visita',
-    subItems: [
-      {
-        kind: 'travel' as const,
-        description: travel.description,
-        roundTrip: true,
-        occurrences: 1,
-        distanceKmPerOccurrence: '40.0',
-        travelMinutesPerOccurrence: 60,
-      },
-    ],
-  };
-  const group = {
-    ...meta(),
-    name: 'Modalità',
-    options: [option],
-    defaultOptionId: option.id,
-  };
+  const leaf = (): TravelStep => ({ ...structuredClone(travel), ...meta() });
+  const option = { ...meta(), name: 'Visita', steps: [leaf()] };
+  const group = choice('Modalità', [option], { defaultOptionIds: [option.id] });
+  // Nothing chosen yet: the Trasferta below was added by hand.
   const item = {
-    ...meta(),
+    ...row([voce([group], 'Lavoro')], answers({ choices: { [group.id]: [] } })),
     name: 'Lavoro',
     chosenPrice: '100.00',
-    variantGroups: [group],
-    variantSelections: [],
     subItems: [
       {
         ...travel,
@@ -128,9 +114,9 @@ function setup(hasToken = true, configure?: (document: CashDocument) => void) {
   const template = {
     ...meta(),
     name: 'Modello',
-    items: [
-      { ...meta(), name: 'Lavoro', subItems: [travel], variantGroups: [] },
-    ],
+    parameters: [],
+    references: [],
+    items: [voce([leaf()], 'Lavoro')],
   };
   document.catalog.templates.push(template);
   let complete!: () => void;
@@ -194,7 +180,8 @@ function setup(hasToken = true, configure?: (document: CashDocument) => void) {
     addReusable: () => controller.addReusable(item.id, travel),
     switchVariant: () =>
       controller.switchVariant(item.id, group.id, option.id, {}, true),
-    insertTemplate: () => controller.insertTemplate(template.id, {}, {}),
+    insertTemplate: () =>
+      controller.insertTemplate(template.id, emptyAnswers(), {}),
     performRefresh: () => controller.performRefresh(),
     performExport: () =>
       controller.performExport(client, [
@@ -237,8 +224,6 @@ describe('conversione del tipo di righe e sottorighe', () => {
       name: item.name,
       chosenPrice: item.chosenPrice,
       subItems: [],
-      variantGroups: [],
-      variantSelections: [],
     });
     expect(after.layout).toEqual(before.layout);
     await state.save();
@@ -270,8 +255,6 @@ describe('conversione del tipo di righe e sottorighe', () => {
           ...meta(),
           name: 'Successiva',
           subItems: [],
-          variantGroups: [],
-          variantSelections: [],
         };
         quote.items.push(sibling);
         if (position === 'root')
@@ -288,19 +271,14 @@ describe('conversione del tipo di righe e sottorighe', () => {
               itemIds: quote.items.map((entry) => entry.id),
             },
           ];
-        doc.catalog.templates[0]!.items = ['Prima', 'Seconda'].map((name) => ({
-          ...meta(),
-          name,
-          subItems: [
-            { ...meta(), kind: 'time', description: name, minutes: 30 },
-          ],
-          variantGroups: [],
-        }));
+        doc.catalog.templates[0]!.items = ['Prima', 'Seconda'].map((name) =>
+          voce([time(name, 30)], name),
+        );
       });
       expect(
         await controller.insertTemplate(
           document.catalog.templates[0]!.id,
-          {},
+          emptyAnswers(),
           {},
           undefined,
           undefined,
@@ -314,7 +292,6 @@ describe('conversione del tipo di righe e sottorighe', () => {
         name: 'Modello',
         chosenPrice: '100.00',
         createdAt: item.createdAt,
-        variantGroups: [],
         subItems: [
           { kind: 'time', description: 'Prima', minutes: 30 },
           { kind: 'time', description: 'Seconda', minutes: 30 },
@@ -339,7 +316,7 @@ describe('conversione del tipo di righe e sottorighe', () => {
     const { state, controller, item, document, complete } = setup();
     const pending = controller.insertTemplate(
       document.catalog.templates[0]!.id,
-      {},
+      emptyAnswers(),
       {},
       undefined,
       undefined,
@@ -377,7 +354,7 @@ describe('conversione del tipo di righe e sottorighe', () => {
         const { state, controller, item, save } = setup();
         expect(
           state.mutate((doc) => {
-            doc.quotes[0]!.items[0]!.variantGroups = [];
+            delete doc.quotes[0]!.items[0]!.instance;
             doc.quotes[0]!.items[0]!.subItems = [source];
           }),
         ).toBe(true);
@@ -423,10 +400,9 @@ describe('conversione del tipo di righe e sottorighe', () => {
   it('crea una sottoriga persistente anche convertendo una riga generica vuota', async () => {
     const { state, controller, item } = setup();
     state.mutate((doc) => {
-      Object.assign(doc.quotes[0]!.items[0]!, {
-        subItems: [],
-        variantGroups: [],
-      });
+      const target = doc.quotes[0]!.items[0]!;
+      target.subItems = [];
+      delete target.instance;
     });
     expect(await controller.changeItemType(item.id, 'expense')).toBeTruthy();
     expect(state.document!.quotes[0]!.items[0]!.subItems).toMatchObject([
@@ -438,10 +414,10 @@ describe('conversione del tipo di righe e sottorighe', () => {
     const { state, controller, item } = setup();
     state.mutate((doc) => {
       const target = doc.quotes[0]!.items[0]!;
-      target.subItems[0]!.variantOwner = {
-        groupId: target.variantGroups[0]!.id,
-        optionId: target.variantGroups[0]!.options[0]!.id,
-        definitionIndex: 0,
+      const modes = target.instance!.items[0]!.steps[0] as ChoiceStep;
+      target.instance!.answers.choices[modes.id] = [modes.options[0]!.id];
+      target.subItems[0]!.origin = {
+        stepId: modes.options[0]!.steps[0]!.id,
       };
       target.subItems.push(sources[0]!);
     });
@@ -452,11 +428,11 @@ describe('conversione del tipo di righe e sottorighe', () => {
     ).toBe(source.id);
     const after = state.document!.quotes[0]!.items[0]!;
     expect(after.subItems[0]).toMatchObject({
-      variantOwner: source.variantOwner,
+      origin: source.origin,
       manuallyModified: true,
     });
     expect(after.subItems[1]).toEqual(before.subItems[1]);
-    expect(after.variantGroups).toEqual(before.variantGroups);
+    expect(after.instance).toEqual(before.instance);
   });
 
   it('rifiuta la conversione di un aggregato e le conferme riferite a dati superati', async () => {

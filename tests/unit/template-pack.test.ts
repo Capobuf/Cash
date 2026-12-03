@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { meta, type Template } from '../../src/domain/model';
+import {
+  meta,
+  type ChoiceStep,
+  type LeafStep,
+  type Template,
+} from '../../src/domain/model';
 import {
   findTemplatePackConflicts,
   materializeTemplatePack,
   parseTemplatePack,
   type TemplatePack,
 } from '../../src/domain/template-pack';
+import { flattenSteps } from '../../src/domain/template-steps';
+import { time, voce } from '../fixtures/template-steps';
 
 const minimalPack = (): unknown => ({
   format: 'cash-template-pack',
@@ -104,20 +111,23 @@ describe('cash-template-pack v1', () => {
     const templates = materializeTemplatePack(parseValid(variantPack()));
     const template = templates[0]!;
     const item = template.items[0]!;
-    const group = item.variantGroups[0]!;
+    const [base, group] = item.steps as [LeafStep, ChoiceStep];
+    expect(base).toMatchObject({ kind: 'time', minutes: { value: 5 } });
+    expect(group).toMatchObject({ kind: 'choice', mode: 'single' });
     const ids = [
       template.id,
       item.id,
-      item.subItems[0]!.id,
-      group.id,
+      ...flattenSteps(item.steps).map((step) => step.id),
       ...group.options.map((option) => option.id),
     ];
+    expect(ids).toHaveLength(11);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.every((id) => /^[0-9a-f-]{36}$/i.test(id))).toBe(true);
     expect(
-      group.options.find((option) => option.id === group.defaultOptionId)?.name,
-    ).toBe('Media');
-    expect(group.options[0]?.subItems[0]).not.toHaveProperty('id');
+      group.options
+        .filter((option) => group.defaultOptionIds.includes(option.id))
+        .map((option) => option.name),
+    ).toEqual(['Media']);
   });
 
   it('rifiuta campi sconosciuti anche negli oggetti annidati', () => {
@@ -192,16 +202,9 @@ describe('cash-template-pack v1', () => {
     const existing: Template = {
       ...meta(),
       name: '  configurazione SERVER ',
-      items: [
-        {
-          ...meta(),
-          name: 'Voce',
-          subItems: [
-            { ...meta(), kind: 'time', description: 'Lavoro', minutes: 1 },
-          ],
-          variantGroups: [],
-        },
-      ],
+      parameters: [],
+      references: [],
+      items: [voce([time('Lavoro', 1)])],
     };
     const conflicts = findTemplatePackConflicts(parseValid(minimalPack()), [
       existing,

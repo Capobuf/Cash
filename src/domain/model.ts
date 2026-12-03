@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 13;
+export const CURRENT_SCHEMA_VERSION = 14;
 
 export interface EntityMeta {
   id: string;
@@ -197,11 +197,8 @@ export interface FoiEvidence {
 
 export interface BaseSubItem extends EntityMeta {
   description: string;
-  variantOwner?: {
-    groupId: string;
-    optionId: string;
-    definitionIndex?: number;
-  };
+  /** The template step (in the row's own `instance`) that generated this sub. */
+  origin?: { stepId: string };
   manuallyModified?: boolean;
 }
 export interface TimeSubItem extends BaseSubItem {
@@ -259,15 +256,97 @@ export type SubItemDefinition =
       distanceKmPerOccurrence?: DecimalString;
       travelMinutesPerOccurrence?: number;
     };
-export interface VariantOption extends EntityMeta {
-  name: string;
-  subItems: SubItemDefinition[];
+
+/** A fixed value, or a template parameter answered when the template is used. */
+export type ValueSource<T> = { value: T } | { parameterId: string };
+/** Travel endpoint; absent on a step = the quote's shared travel context. */
+export type SiteRef =
+  | { kind: 'default_departure' }
+  | { kind: 'quote_main_site' }
+  | { kind: 'site'; siteId: string }
+  | { kind: 'reference'; referenceId: string };
+export type VehicleRef =
+  | { kind: 'default' }
+  | { kind: 'vehicle'; vehicleId: string }
+  | { kind: 'reference'; referenceId: string };
+
+export interface TimeStep extends EntityMeta {
+  kind: 'time';
+  description: string;
+  minutes: ValueSource<number>;
 }
-export interface VariantGroup extends EntityMeta {
-  name: string;
-  options: VariantOption[];
-  defaultOptionId?: string;
+export interface ExpenseStep extends EntityMeta {
+  kind: 'expense';
+  description: string;
+  amount: ValueSource<DecimalString>;
 }
+export interface TravelStep extends EntityMeta {
+  kind: 'travel';
+  description: string;
+  roundTrip: boolean;
+  occurrences: number;
+  distanceKmPerOccurrence?: DecimalString;
+  travelMinutesPerOccurrence?: number;
+  departure?: SiteRef;
+  destination?: SiteRef;
+  vehicle?: VehicleRef;
+}
+export type LeafStep = TimeStep | ExpenseStep | TravelStep;
+export interface GroupStep extends EntityMeta {
+  kind: 'group';
+  name: string;
+  steps: TemplateStep[];
+}
+export interface ChoiceOption extends EntityMeta {
+  name: string;
+  steps: TemplateStep[];
+}
+export interface ChoiceStep extends EntityMeta {
+  kind: 'choice';
+  name: string;
+  mode: 'single' | 'multiple';
+  /** Single: an option must be chosen. Multiple: at least one. */
+  required: boolean;
+  defaultOptionIds: string[];
+  options: ChoiceOption[];
+}
+export interface OptionalStep extends EntityMeta {
+  kind: 'optional';
+  name: string;
+  defaultIncluded: boolean;
+  steps: TemplateStep[];
+}
+export type ConditionRule =
+  | { kind: 'choice'; choiceId: string; optionId: string; selected: boolean }
+  | { kind: 'optional'; optionalId: string; included: boolean };
+export interface ConditionStep extends EntityMeta {
+  kind: 'condition';
+  name: string;
+  match: 'all' | 'any';
+  rules: ConditionRule[];
+  then: TemplateStep[];
+  otherwise: TemplateStep[];
+}
+export type TemplateStep =
+  LeafStep | GroupStep | ChoiceStep | OptionalStep | ConditionStep;
+
+export type TemplateParameter = EntityMeta & {
+  label: string;
+  required: boolean;
+} & (
+    | { type: 'minutes'; defaultValue?: number }
+    | { type: 'amount'; defaultValue?: DecimalString }
+  );
+export type TemplateReference = EntityMeta & { label: string } & (
+    | {
+        kind: 'site';
+        defaultSite?: Exclude<SiteRef, { kind: 'reference' }>;
+      }
+    | {
+        kind: 'vehicle';
+        defaultVehicle?: Exclude<VehicleRef, { kind: 'reference' }>;
+      }
+  );
 
 export interface PriceReference {
   amount: DecimalString;
@@ -277,12 +356,34 @@ export interface PriceReference {
 export interface TemplateItem extends EntityMeta {
   name: string;
   referencePrice?: { amount: DecimalString; period: string };
-  subItems: ReusableSubItem[];
-  variantGroups: VariantGroup[];
+  steps: TemplateStep[];
 }
 export interface Template extends EntityMeta {
   name: string;
+  parameters: TemplateParameter[];
+  references: TemplateReference[];
   items: TemplateItem[];
+}
+
+/** Answers given when inserting or reconfiguring a template; absent keys use the defaults. */
+export interface TemplateAnswers {
+  choices: Record<string, string[]>;
+  optionals: Record<string, boolean>;
+  values: Record<string, number | DecimalString>;
+  /** Reference id → site or vehicle id. */
+  references: Record<string, string>;
+}
+/** The row's own copy of the template it came from: never linked to the catalog. */
+export interface TemplateInstance {
+  /** Shared by the rows inserted together, so answers stay in sync. */
+  id: string;
+  parameters: TemplateParameter[];
+  references: TemplateReference[];
+  /** Every voce of the template, so conditions across voci still resolve. */
+  items: TemplateItem[];
+  /** The voci this row materializes. */
+  itemIds: string[];
+  answers: TemplateAnswers;
 }
 export interface Catalog {
   subItems: ReusableSubItem[];
@@ -301,15 +402,10 @@ export interface ProfileSnapshot {
   fiscal: FiscalParameters;
 }
 
-export interface VariantSelection {
-  groupId: string;
-  optionId: string;
-}
 export interface QuoteItem extends EntityMeta {
   name: string;
   subItems: QuoteSubItem[];
-  variantGroups: VariantGroup[];
-  variantSelections: VariantSelection[];
+  instance?: TemplateInstance;
   referencePrice?: PriceReference;
   chosenPrice?: DecimalString;
 }
