@@ -188,37 +188,32 @@ export function CatalogView({
     setImportPreview(undefined);
   };
 
-  if (editingTemplateId !== undefined) {
-    return (
-      <TemplateWorkspace
-        key={editingTemplateId ?? 'new'}
-        source={template}
-        reusableItems={doc.catalog.subItems}
-        appState={appState}
-        onClose={() => setEditingTemplateId(undefined)}
-        onSave={(value) => {
-          if (
-            !appState.mutate((document) => {
-              if (template) {
-                const index = document.catalog.templates.findIndex(
-                  (entry) => entry.id === template.id,
-                );
-                document.catalog.templates[index] = value;
-              } else {
-                document.catalog.templates.push(value);
-              }
-            })
-          )
-            return;
-          setEditingTemplateId(undefined);
-        }}
-      />
-    );
-  }
-
+  const editing = editingTemplateId !== undefined;
   return (
     <>
-      <Tabs defaultValue="templates" className="space-y-4">
+      {editing ? (
+        <TemplateWorkspace
+          key={editingTemplateId ?? 'new'}
+          source={template}
+          reusableItems={doc.catalog.subItems}
+          sites={doc.sites}
+          vehicles={doc.vehicles}
+          appState={appState}
+          onClose={() => setEditingTemplateId(undefined)}
+          onSave={(value) =>
+            appState.mutate((document) => {
+              // By id: a new template saved twice updates its first copy.
+              const index = document.catalog.templates.findIndex(
+                (entry) => entry.id === value.id,
+              );
+              if (index >= 0) document.catalog.templates[index] = value;
+              else document.catalog.templates.push(value);
+            })
+          }
+        />
+      ) : null}
+      {/* Hidden, not unmounted: search, filters, sort and page survive the workspace. */}
+      <Tabs defaultValue="templates" className="space-y-4" hidden={editing}>
         <TabsList>
           <TabsTrigger value="templates">
             <BookOpen />
@@ -305,7 +300,7 @@ export function CatalogView({
                   getRowKey={(entry) => entry.id}
                   initialSort={{ id: 'name', direction: 'asc' }}
                   onRowClick={(entry) => setEditingTemplateId(entry.id)}
-                  getRowAriaLabel={(entry) => `Anteprima di ${entry.name}`}
+                  getRowAriaLabel={(entry) => `Apri ${entry.name}`}
                   emptyMessage={
                     <>
                       Nessun template corrisponde alla ricerca o ai filtri.{' '}

@@ -8,7 +8,6 @@ import {
   type ReusableSubItem,
   type SubItemDefinition,
   type TemplateItem,
-  type TemplateStep,
 } from './model';
 import { leafFromDefinition } from './template-steps';
 
@@ -154,104 +153,5 @@ export function convertLegacyQuoteItem(item: LegacyQuoteItem): QuoteItem {
         references: {},
       },
     },
-  };
-}
-
-function plainDefinition(step: TemplateStep): SubItemDefinition | undefined {
-  if (step.kind === 'time')
-    return 'value' in step.minutes
-      ? {
-          kind: 'time',
-          description: step.description,
-          minutes: step.minutes.value,
-        }
-      : undefined;
-  if (step.kind === 'expense')
-    return 'value' in step.amount
-      ? {
-          kind: 'expense',
-          description: step.description,
-          amount: step.amount.value,
-        }
-      : undefined;
-  if (
-    step.kind !== 'travel' ||
-    step.departure ||
-    step.destination ||
-    step.vehicle
-  )
-    return undefined;
-  return {
-    kind: 'travel',
-    description: step.description,
-    roundTrip: step.roundTrip,
-    occurrences: step.occurrences,
-    ...(step.distanceKmPerOccurrence !== undefined
-      ? { distanceKmPerOccurrence: step.distanceKmPerOccurrence }
-      : {}),
-    ...(step.travelMinutesPerOccurrence !== undefined
-      ? { travelMinutesPerOccurrence: step.travelMinutesPerOccurrence }
-      : {}),
-  };
-}
-
-/**
- * The schema-13 shape of a voce, when its steps fit it: fixed leaves, then
- * required single choices of plain leaves. `convertLegacyTemplateItem` turns
- * it back into the same steps (ids of leaves inside options are renewed).
- * shortcut: lets the pre-Builder editor work on steps; remove when the
- * Builder/Lista editor replaces TemplateWorkspace (issue #102, Fase 2).
- */
-export function legacyEditorView(
-  item: TemplateItem,
-): LegacyTemplateItem | undefined {
-  const { id, createdAt, updatedAt, name, referencePrice } = item;
-  const subItems: ReusableSubItem[] = [];
-  const variantGroups: LegacyVariantGroup[] = [];
-  for (const step of item.steps) {
-    const definition = plainDefinition(step);
-    if (definition) {
-      if (variantGroups.length) return undefined;
-      subItems.push({
-        ...definition,
-        id: step.id,
-        createdAt: step.createdAt,
-        updatedAt: step.updatedAt,
-      } as ReusableSubItem);
-      continue;
-    }
-    if (step.kind !== 'choice' || step.mode !== 'single' || !step.required)
-      return undefined;
-    const options: LegacyVariantGroup['options'] = [];
-    for (const option of step.options) {
-      const definitions = option.steps.map(plainDefinition);
-      if (definitions.some((entry) => !entry)) return undefined;
-      options.push({
-        id: option.id,
-        createdAt: option.createdAt,
-        updatedAt: option.updatedAt,
-        name: option.name,
-        subItems: definitions as SubItemDefinition[],
-      });
-    }
-    variantGroups.push({
-      id: step.id,
-      createdAt: step.createdAt,
-      updatedAt: step.updatedAt,
-      name: step.name,
-      options,
-      ...(step.defaultOptionIds[0]
-        ? { defaultOptionId: step.defaultOptionIds[0] }
-        : {}),
-    });
-  }
-  return {
-    id,
-    createdAt,
-    updatedAt,
-    name,
-    ...(referencePrice ? { referencePrice } : {}),
-    subItems,
-    variantGroups,
   };
 }

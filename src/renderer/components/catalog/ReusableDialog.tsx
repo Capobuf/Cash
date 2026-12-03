@@ -307,69 +307,6 @@ export function ReusableDialog({
   );
 }
 
-export function ReusablePickerDialog({
-  items,
-  onClose,
-  onSelect,
-}: {
-  items: ReusableSubItem[];
-  onClose: () => void;
-  onSelect: (item: ReusableSubItem) => void;
-}) {
-  const [selectedId, setSelectedId] = useState(items[0]?.id ?? '');
-  const selected = items.find((item) => item.id === selectedId);
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Aggiungi dal catalogo</DialogTitle>
-          <DialogDescription>
-            Nel template verrà inserita una copia indipendente.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-2">
-          {items.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left ${selectedId === item.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/30'}`}
-              onClick={() => setSelectedId(item.id)}
-            >
-              <span>
-                <span className="block font-medium">{item.description}</span>
-                <span className="text-xs text-muted-foreground">
-                  {kindLabel(item.kind)}
-                </span>
-              </span>
-              <span className="text-sm text-muted-foreground">
-                {reusableDetail(item)}
-              </span>
-            </button>
-          ))}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Annulla
-          </Button>
-          <Button
-            disabled={!selected}
-            onClick={() => {
-              if (selected) onSelect(selected);
-            }}
-          >
-            Aggiungi copia
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function reusableDetail(item: ReusableSubItem): string {
   if (item.kind === 'time') return hours(item.minutes);
   if (item.kind === 'expense') return eur(item.amount);

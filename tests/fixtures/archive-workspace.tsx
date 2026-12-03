@@ -322,16 +322,13 @@ export async function runWorkspaceChecks() {
     await fill('[aria-label="Cerca template"]', 'Template A');
     await clickSelector('[aria-label="Apri e modifica Template A"]');
     check(
-      document.querySelector('input[placeholder="es. Configurazione server"]'),
+      document.querySelector('#template-name'),
       'Catalog template editor did not open',
     );
-    await fill(
-      'input[placeholder="es. Configurazione server"]',
-      'Draft from archive A',
-    );
+    await fill('#template-name', 'Draft from archive A');
     await replace('B');
     check(
-      !document.querySelector('input[placeholder="es. Configurazione server"]'),
+      !document.querySelector('#template-name'),
       'Catalog editor survived archive change',
     );
     check(

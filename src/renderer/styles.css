@@ -1,3 +1,5 @@
+/* First, so the xyflow layer ranks below Tailwind's layers. */
+@import '@xyflow/react/dist/style.css';
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
@@ -513,4 +515,21 @@
   [data-slot='button'] {
     transform: none;
   }
+}
+
+/* The template Builder canvas (React Flow) on the app's tokens. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: var(--border);
+  --xy-edge-stroke: color-mix(
+    in oklch,
+    var(--muted-foreground) 60%,
+    transparent
+  );
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-attribution-background-color: transparent;
 }

@@ -12,7 +12,6 @@ import {
   createFiscalPreset2026,
   meta,
   type CashDocument,
-  type Template,
 } from '../../src/domain/model';
 import { ProfileEditor } from '../../src/renderer/components/ProfileEditor';
 import {
@@ -20,16 +19,12 @@ import {
   VehicleDialog,
 } from '../../src/renderer/components/EntityDialogs';
 import { ReusableDialog } from '../../src/renderer/components/catalog/ReusableDialog';
-import { TemplateWorkspace } from '../../src/renderer/components/catalog/TemplateWorkspace';
-import { DefinitionDialog } from '../../src/renderer/components/quotes/DefinitionDialog';
 import { SubItemDialog } from '../../src/renderer/components/quotes/SubItemDialog';
 import { AppState } from '../../src/renderer/state';
-import { time, voce } from '../fixtures/template-steps';
 
 const harness = vi.hoisted(() => ({
   submit: undefined as
     ((event: FormEvent<HTMLFormElement>) => unknown) | undefined,
-  saveTemplate: undefined as (() => void) | undefined,
   values: {} as Record<string, string>,
 }));
 const captureForm = ({ children }: { children: ReactNode }) => {
@@ -60,22 +55,7 @@ vi.mock('@/components/ui/card', () => ({
   CardTitle: () => null,
   CardDescription: () => null,
 }));
-vi.mock('@/components/ui/button', () => ({
-  Button: ({
-    children,
-    onClick,
-  }: {
-    children: ReactNode;
-    onClick?: () => void;
-  }) => {
-    if (Children.toArray(children).includes('Salva template'))
-      harness.saveTemplate = onClick;
-    return null;
-  },
-}));
-vi.mock('../../src/renderer/components/catalog/TemplateItemCard', () => ({
-  TemplateItemCard: () => null,
-}));
+vi.mock('@/components/ui/button', () => ({ Button: () => null }));
 
 function stateFor(document = createEmptyDocument()) {
   const state = new AppState();
@@ -103,7 +83,6 @@ describe('precisione degli input nei form', () => {
     vi.useFakeTimers();
     harness.values = {};
     harness.submit = undefined;
-    harness.saveTemplate = undefined;
     vi.stubGlobal('window', {
       setTimeout: globalThis.setTimeout,
       clearTimeout: globalThis.clearTimeout,
@@ -246,53 +225,58 @@ describe('precisione degli input nei form', () => {
     },
   );
 
-  describe.each([
-    ['Catalogo', ReusableDialog],
-    ['effetti del preventivo', DefinitionDialog],
-  ] as const)('%s', (_, Component) => {
-    it.each([
-      ['expense', '10,999'],
-      ['travel', '1,27'],
-    ] as const)('rifiuta la precisione eccessiva per %s', (kind, value) => {
-      const onSave = vi.fn();
-      harness.values = {
-        description: 'Lavoro',
-        amount: value,
-        distance: value,
-        occurrences: '1',
-      };
-      renderToStaticMarkup(
-        createElement(Component, {
-          initialKind: kind,
-          onClose: vi.fn(),
-          onSave,
-        }),
+  describe.each([['Catalogo', ReusableDialog]] as const)(
+    '%s',
+    (_, Component) => {
+      it.each([
+        ['expense', '10,999'],
+        ['travel', '1,27'],
+      ] as const)('rifiuta la precisione eccessiva per %s', (kind, value) => {
+        const onSave = vi.fn();
+        harness.values = {
+          description: 'Lavoro',
+          amount: value,
+          distance: value,
+          occurrences: '1',
+        };
+        renderToStaticMarkup(
+          createElement(Component, {
+            initialKind: kind,
+            onClose: vi.fn(),
+            onSave,
+          }),
+        );
+        submit();
+        expect(onSave).not.toHaveBeenCalled();
+      });
+      it.each([
+        ['expense', '10,9', { amount: '10.90' }],
+        ['travel', '1,2', { distanceKmPerOccurrence: '1.2' }],
+      ] as const)(
+        'converte gli input validi per %s',
+        (kind, value, expected) => {
+          const onSave = vi.fn();
+          harness.values = {
+            description: 'Lavoro',
+            amount: value,
+            distance: value,
+            occurrences: '1',
+          };
+          renderToStaticMarkup(
+            createElement(Component, {
+              initialKind: kind,
+              onClose: vi.fn(),
+              onSave,
+            }),
+          );
+          submit();
+          expect(onSave).toHaveBeenCalledWith(
+            expect.objectContaining(expected),
+          );
+        },
       );
-      submit();
-      expect(onSave).not.toHaveBeenCalled();
-    });
-    it.each([
-      ['expense', '10,9', { amount: '10.90' }],
-      ['travel', '1,2', { distanceKmPerOccurrence: '1.2' }],
-    ] as const)('converte gli input validi per %s', (kind, value, expected) => {
-      const onSave = vi.fn();
-      harness.values = {
-        description: 'Lavoro',
-        amount: value,
-        distance: value,
-        occurrences: '1',
-      };
-      renderToStaticMarkup(
-        createElement(Component, {
-          initialKind: kind,
-          onClose: vi.fn(),
-          onSave,
-        }),
-      );
-      submit();
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining(expected));
-    });
-  });
+    },
+  );
 
   it.each([
     ['1,27', false],
@@ -329,48 +313,6 @@ describe('precisione degli input nei form', () => {
         expect(onSaveTravel).not.toHaveBeenCalled();
         expect(state.error?.code).toBe('VALIDATION');
       }
-    },
-  );
-
-  it.each([
-    ['10,999', false],
-    ['10,9', true],
-  ] as const)(
-    'valida il prezzo di riferimento del template: %s',
-    (amount, valid) => {
-      const state = stateFor();
-      const onSave = vi.fn();
-      const source: Template = {
-        ...meta(),
-        name: 'Modello',
-        parameters: [],
-        references: [],
-        items: [
-          {
-            ...voce([time('Attività', 60)], 'Lavoro'),
-            referencePrice: { amount, period: '2026-01' },
-          },
-        ],
-      };
-      renderToStaticMarkup(
-        createElement(TemplateWorkspace, {
-          source,
-          reusableItems: [],
-          appState: state,
-          onClose: vi.fn(),
-          onSave,
-        }),
-      );
-      harness.saveTemplate!();
-      if (valid)
-        expect(onSave.mock.calls[0]?.[0].items[0].referencePrice.amount).toBe(
-          '10.90',
-        );
-      else {
-        expect(onSave).not.toHaveBeenCalled();
-        expect(state.error?.code).toBe('VALIDATION');
-      }
-      expect(source.items[0]?.referencePrice?.amount).toBe(amount);
     },
   );
 });

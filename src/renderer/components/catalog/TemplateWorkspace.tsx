@@ -1,21 +1,40 @@
-import { ArrowLeft, Plus, Save } from 'lucide-react';
-import { useState } from 'react';
-import { cloneReusableSubItem } from '../../../domain/catalog';
-import { parseDecimalInput } from '../../../domain/decimal';
+import {
+  ArrowLeft,
+  CircleAlert,
+  ListTree,
+  PanelRight,
+  Redo2,
+  Save,
+  Undo2,
+  Workflow,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import {
   meta,
   touch,
   type ReusableSubItem,
-  type SubItemDefinition,
+  type Site,
   type Template,
+  type Vehicle,
 } from '../../../domain/model';
 import {
-  convertLegacyTemplateItem,
-  legacyEditorView,
-  type LegacyTemplateItem,
-} from '../../../domain/legacy-templates';
-import { templateIssues } from '../../../domain/template-steps';
-import { DefinitionDialog } from '@/components/quotes/DefinitionDialog';
+  deleteStep,
+  deleteVoce,
+  duplicateStep,
+  findStep,
+  insertStep,
+  moveStepBy,
+  newStep,
+  stepDependents,
+  voceDependents,
+  type ListRef,
+} from '../../../domain/template-editing';
+import {
+  choiceCount,
+  flattenSteps,
+  isLeaf,
+  leafFromReusable,
+} from '../../../domain/template-steps';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,395 +46,314 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { decimalInputValue } from '@/lib/format';
+import { useTemplateEditor } from '@/hooks/use-template-editor';
 import type { AppState } from '../../state';
-import { TemplateItemCard } from './TemplateItemCard';
+import { TemplateBuilder, type InsertPick } from './TemplateBuilder';
 import {
-  type Kind,
-  ReusableDialog,
-  ReusablePickerDialog,
-} from './ReusableDialog';
+  Segmented,
+  TemplateProperties,
+  type ConfirmRequest,
+} from './TemplateProperties';
+import { stepTitle } from './template-blocks';
 
-type BaseEditor = { itemIndex: number; subIndex?: number; initialKind?: Kind };
-
-// shortcut: edits the schema-13 view of each voce; replaced by the Builder/Lista editor (issue #102, Fase 2).
-type Draft = Omit<Template, 'items'> & { items: LegacyTemplateItem[] };
-
-type DefinitionEditor = {
-  itemIndex: number;
-  groupIndex: number;
-  optionIndex: number;
-  definitionIndex?: number;
-  initialKind?: SubItemDefinition['kind'];
-};
+const emptyTemplate = (): Template => ({
+  ...meta(),
+  name: '',
+  parameters: [],
+  references: [],
+  items: [{ ...meta(), name: '', steps: [] }],
+});
 
 export function TemplateWorkspace({
   source,
   reusableItems,
+  sites,
+  vehicles,
   appState,
   onClose,
   onSave,
 }: {
   source?: Template;
   reusableItems: ReusableSubItem[];
+  sites: Site[];
+  vehicles: Vehicle[];
   appState: AppState;
   onClose: () => void;
-  onSave: (template: Template) => void;
+  /** Returns whether the template was stored. */
+  onSave: (template: Template) => boolean;
 }) {
-  const [initialDraft] = useState<Draft | undefined>(() => {
-    if (!source)
-      return {
-        ...meta(),
-        name: '',
-        parameters: [],
-        references: [],
-        items: [{ ...meta(), name: '', subItems: [], variantGroups: [] }],
-      };
-    const items = source.items.map(legacyEditorView);
-    return items.every(Boolean)
-      ? { ...structuredClone(source), items: items as LegacyTemplateItem[] }
-      : undefined;
-  });
-  const [draft, setDraft] = useState<Draft | undefined>(() =>
-    structuredClone(initialDraft),
+  const [initial] = useState(() =>
+    source ? structuredClone(source) : emptyTemplate(),
   );
-  const [baseEditor, setBaseEditor] = useState<BaseEditor>();
-  const [definitionEditor, setDefinitionEditor] = useState<DefinitionEditor>();
-  const [pickerItemIndex, setPickerItemIndex] = useState<number>();
-  const [focusedItemId, setFocusedItemId] = useState<string>();
+  const editor = useTemplateEditor(initial);
+  const { draft } = editor;
+  // View state only: never part of the draft.
+  const [toggled, setToggled] = useState(() => new Set<string>());
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest>();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initialDraft);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      // Text fields keep their own undo.
+      if ((event.target as HTMLElement).closest('input, textarea')) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) editor.undo();
+      else if (key === 'y' || (key === 'z' && event.shiftKey)) editor.redo();
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   const close = () => {
-    if (dirty) setConfirmDiscard(true);
+    if (editor.dirty) setConfirmDiscard(true);
     else onClose();
   };
 
-  if (!draft)
-    return (
-      <div className="space-y-5">
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          <ArrowLeft />
-          Catalogo
-        </Button>
-        <p className="mx-auto max-w-5xl text-sm text-muted-foreground">
-          “{source?.name}” usa passaggi (condizioni, scelte multiple, parametri
-          o riferimenti) che questo editor non può mostrare senza perdere
-          informazioni: resta disponibile per i preventivi.
-        </p>
-      </div>
-    );
+  const insert = (ref: ListRef, index: number, pick: InsertPick) => {
+    const step =
+      'reusable' in pick ? leafFromReusable(pick.reusable) : newStep(pick.kind);
+    editor.apply((t) => insertStep(t, ref, index, step));
+    editor.select(step.id);
+    setPanelOpen(true);
+  };
 
-  const updateDraft = (mutate: (next: Draft) => void) => {
-    setDraft((current) => {
-      const next = structuredClone(current!);
-      mutate(next);
-      touch(next);
-      return next;
+  const move = (id: string, delta: -1 | 1) => {
+    const moved = moveStepBy(draft, id, delta);
+    if (moved.ok) editor.apply(() => moved.value);
+    else appState.setError(moved.error);
+  };
+
+  const remove = (id: string) => {
+    const step = findStep(draft, id);
+    const voce = draft.items.find((item) => item.id === id);
+    if (!step && !voce) return;
+    const dependents = step
+      ? stepDependents(draft, id)
+      : voceDependents(draft, id);
+    const nested = step
+      ? flattenSteps([step]).length - 1
+      : flattenSteps(voce!.steps).length;
+    const run = () => {
+      editor.apply((t) => (step ? deleteStep(t, id) : deleteVoce(t, id)));
+      editor.select(undefined);
+    };
+    if (!dependents.length && !nested) return run();
+    setConfirmRequest({
+      title: `Eliminare “${step ? stepTitle(step) : voce!.name.trim() || 'la voce'}”?`,
+      description: [
+        nested
+          ? `Verranno eliminati anche i ${nested} passaggi al suo interno.`
+          : '',
+        dependents.length
+          ? `Queste condizioni andranno corrette: ${dependents.map(stepTitle).join(', ')}.`
+          : '',
+        'Puoi annullare con Annulla modifica.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      action: 'Elimina',
+      onConfirm: run,
     });
   };
 
   const save = () => {
-    if (
-      !draft.name.trim() ||
-      !draft.items.length ||
-      draft.items.some((item) => !item.name.trim())
-    ) {
+    const [first] = editor.issues;
+    if (first) {
+      editor.select(first.id);
+      setPanelOpen(true);
       appState.setError({
         code: 'VALIDATION',
-        message: 'Nome del template e nomi delle voci sono obbligatori.',
+        field: 'template',
+        message: first.message,
+        action: 'Completa i blocchi segnalati, poi salva di nuovo.',
+        details: editor.issues.slice(0, 8).map((issue) => issue.message),
       });
       return;
     }
-    const prepared = structuredClone(draft);
-    for (const item of prepared.items) {
-      const issues = templateIssues({
-        parameters: prepared.parameters,
-        references: prepared.references,
-        items: [convertLegacyTemplateItem(item)],
-      });
-      if (issues.length) {
-        appState.setError({
-          code: 'VALIDATION',
-          field: 'template.items',
-          message: `Voce “${item.name}”: ${issues[0]}`,
-          details: issues,
-        });
-        return;
-      }
-      const hasWork =
-        item.subItems.some(
-          (sub) => sub.kind === 'time' || sub.kind === 'travel',
-        ) ||
-        item.variantGroups.some((group) =>
-          group.options.some((option) =>
-            option.subItems.some(
-              (sub) => sub.kind === 'time' || sub.kind === 'travel',
-            ),
-          ),
-        );
-      if (!hasWork) {
-        appState.setError({
-          code: 'VALIDATION',
-          field: 'template.items',
-          message: `La voce “${item.name}” deve includere almeno un’attività o una Trasferta, di base o in una variante.`,
-        });
-        return;
-      }
-      const referenceAmount = item.referencePrice
-        ? parseDecimalInput(decimalInputValue(item.referencePrice.amount), 2)
-        : undefined;
-      if (referenceAmount && !referenceAmount.ok) {
-        appState.setError({
-          ...referenceAmount.error,
-          field: 'template.items.referencePrice',
-        });
-        return;
-      }
-      if (
-        item.referencePrice &&
-        (!referenceAmount || !item.referencePrice.period)
-      ) {
-        appState.setError({
-          code: 'VALIDATION',
-          field: 'template.items.referencePrice',
-          message: `Completa importo e mese del prezzo di riferimento per “${item.name}”, oppure rimuovilo.`,
-        });
-        return;
-      }
-      if (item.referencePrice && referenceAmount?.ok)
-        item.referencePrice.amount = referenceAmount.value;
-    }
-    onSave({
-      ...prepared,
-      items: prepared.items.map(convertLegacyTemplateItem),
-      name: prepared.name.trim(),
-      updatedAt: new Date().toISOString(),
+    const prepared = touch({
+      ...structuredClone(draft),
+      name: draft.name.trim(),
     });
+    if (onSave(prepared)) editor.markSaved(prepared);
   };
 
-  const baseValue = baseEditor
-    ? draft.items[baseEditor.itemIndex]?.subItems[baseEditor.subIndex ?? -1]
-    : undefined;
-  const definitionValue = definitionEditor
-    ? draft.items[definitionEditor.itemIndex]?.variantGroups[
-        definitionEditor.groupIndex
-      ]?.options[definitionEditor.optionIndex]?.subItems[
-        definitionEditor.definitionIndex ?? -1
-      ]
-    : undefined;
+  const issueMap = new Map<string, string[]>();
+  for (const issue of editor.issues)
+    if (issue.id)
+      issueMap.set(issue.id, [
+        ...(issueMap.get(issue.id) ?? []),
+        issue.message,
+      ]);
+  const leaves = draft.items
+    .flatMap((item) => flattenSteps(item.steps))
+    .filter(isLeaf).length;
+  const choices = choiceCount(draft.items);
 
   return (
-    <div className="space-y-5">
-      <div className="sticky top-14 z-10 -mx-6 flex items-center gap-4 border-y bg-background/95 px-6 py-3 backdrop-blur 2xl:-mx-8 2xl:px-8">
+    <div className="flex h-[calc(100svh-7.5rem)] min-h-[32rem] flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Button variant="ghost" size="sm" onClick={close}>
           <ArrowLeft />
           Catalogo
         </Button>
         <div className="h-6 w-px bg-border" />
         <div className="min-w-0 flex-1">
-          <p className="text-xs text-muted-foreground">Template</p>
           <p className="truncate font-medium">
-            {draft.name.trim() || 'Senza nome'}
+            {draft.name.trim() || (source ? 'Senza nome' : 'Nuovo template')}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {leaves} {leaves === 1 ? 'passaggio' : 'passaggi'} · {choices}{' '}
+            {choices === 1 ? 'scelta' : 'scelte'} ·{' '}
+            {editor.dirty ? 'Modifiche non salvate' : 'Nessuna modifica'}
           </p>
         </div>
-        <Button variant="outline" onClick={close}>
-          Annulla
-        </Button>
-        <Button onClick={save}>
+        <Segmented
+          aria-label="Vista"
+          value="builder"
+          onChange={() => undefined}
+          items={[
+            {
+              value: 'builder',
+              label: (
+                <>
+                  <Workflow />
+                  Builder
+                </>
+              ),
+            },
+            {
+              value: 'list',
+              disabled: true,
+              label: (
+                <>
+                  <ListTree />
+                  Lista
+                </>
+              ),
+            },
+          ]}
+        />
+        <div className="flex gap-1">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Annulla modifica"
+            title="Annulla modifica (Ctrl+Z)"
+            disabled={!editor.canUndo}
+            onClick={editor.undo}
+          >
+            <Undo2 />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Ripeti modifica"
+            title="Ripeti modifica (Ctrl+Y)"
+            disabled={!editor.canRedo}
+            onClick={editor.redo}
+          >
+            <Redo2 />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={panelOpen ? 'Chiudi proprietà' : 'Apri proprietà'}
+            aria-pressed={panelOpen}
+            title="Proprietà"
+            onClick={() => setPanelOpen(!panelOpen)}
+          >
+            <PanelRight />
+          </Button>
+        </div>
+        {editor.issues.length ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-destructive"
+            onClick={() => {
+              editor.select(editor.issues[0]!.id);
+              setPanelOpen(true);
+            }}
+          >
+            <CircleAlert />
+            {editor.issues.length} da completare
+          </Button>
+        ) : null}
+        <Button onClick={save} disabled={Boolean(source) && !editor.dirty}>
           <Save />
           Salva template
         </Button>
       </div>
 
-      <div className="mx-auto max-w-5xl space-y-5">
-        <Field>
-          <FieldLabel htmlFor="template-name">Nome template</FieldLabel>
-          <Input
-            id="template-name"
-            className="h-11 text-lg font-medium"
-            value={draft.name}
-            onChange={(event) =>
-              updateDraft((next) => {
-                next.name = event.target.value;
-              })
-            }
-            placeholder="es. Configurazione server"
-            autoFocus
-          />
-          <FieldDescription>
-            Nome con cui lo troverai nel Catalogo. Le modifiche valgono solo per
-            i preventivi creati successivamente.
-          </FieldDescription>
-        </Field>
-
-        <div className="space-y-4">
-          {draft.items.map((item, itemIndex) => (
-            <TemplateItemCard
-              key={item.id}
-              item={item}
-              itemIndex={itemIndex}
-              focusName={focusedItemId === item.id}
-              canDelete={draft.items.length > 1}
-              hasReusableItems={reusableItems.length > 0}
-              onRename={(name) =>
-                updateDraft((next) => {
-                  touch(next.items[itemIndex]!).name = name;
-                })
-              }
-              onDelete={() =>
-                updateDraft((next) => {
-                  next.items.splice(itemIndex, 1);
-                })
-              }
-              onReferenceChange={(referencePrice) =>
-                updateDraft((next) => {
-                  if (referencePrice)
-                    touch(next.items[itemIndex]!).referencePrice =
-                      referencePrice;
-                  else delete touch(next.items[itemIndex]!).referencePrice;
-                })
-              }
-              onEditSub={(subIndex) => setBaseEditor({ itemIndex, subIndex })}
-              onAddSub={(initialKind) =>
-                setBaseEditor({ itemIndex, initialKind })
-              }
-              onAddReusable={() => setPickerItemIndex(itemIndex)}
-              onVariantsChange={(groups) =>
-                updateDraft((next) => {
-                  touch(next.items[itemIndex]!).variantGroups = groups;
-                })
-              }
-              onDefinition={(
-                groupIndex,
-                optionIndex,
-                definitionIndex,
-                initialKind,
-              ) => {
-                setDefinitionEditor({
-                  itemIndex,
-                  groupIndex,
-                  optionIndex,
-                  definitionIndex,
-                  initialKind,
-                });
-              }}
+      <div className="relative flex min-h-0 flex-1 gap-3">
+        <TemplateBuilder
+          template={draft}
+          sites={sites}
+          reusableItems={reusableItems}
+          selectedId={editor.selectedId}
+          issues={issueMap}
+          toggled={toggled}
+          select={(id) => {
+            editor.select(id);
+            if (id) setPanelOpen(true);
+          }}
+          toggle={(id) =>
+            setToggled((current) => {
+              const next = new Set(current);
+              if (!next.delete(id)) next.add(id);
+              return next;
+            })
+          }
+          insert={insert}
+          move={move}
+          duplicate={(id) => editor.apply((t) => duplicateStep(t, id))}
+          remove={remove}
+        />
+        {panelOpen ? (
+          <div className="flex w-[22rem] shrink-0 flex-col max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-[calc(100%-2rem)] max-lg:shadow-lg">
+            <TemplateProperties
+              editor={editor}
+              sites={sites}
+              vehicles={vehicles}
+              onDuplicate={(id) => editor.apply((t) => duplicateStep(t, id))}
+              onDelete={remove}
+              confirm={setConfirmRequest}
             />
-          ))}
-
-          <Button
-            variant="outline"
-            onClick={() => {
-              const item = {
-                ...meta(),
-                name: '',
-                subItems: [],
-                variantGroups: [],
-              };
-              updateDraft((next) => {
-                next.items.push(item);
-              });
-              setFocusedItemId(item.id);
-            }}
-          >
-            <Plus />
-            Aggiungi nuova voce
-          </Button>
-        </div>
+          </div>
+        ) : null}
       </div>
 
-      {baseEditor ? (
-        <ReusableDialog
-          key={`${baseEditor.itemIndex}-${baseEditor.subIndex ?? 'new'}-${baseEditor.initialKind ?? 'existing'}`}
-          value={baseValue}
-          initialKind={baseEditor.initialKind}
-          lockKind={Boolean(baseValue || baseEditor.initialKind)}
-          title={
-            baseEditor.initialKind === 'time' ? 'Aggiungi attività' : undefined
-          }
-          onClose={() => setBaseEditor(undefined)}
-          onSave={(value) => {
-            updateDraft((next) => {
-              const subItems = touch(
-                next.items[baseEditor.itemIndex]!,
-              ).subItems;
-              if (baseEditor.subIndex === undefined) subItems.push(value);
-              else subItems[baseEditor.subIndex] = value;
-            });
-            setBaseEditor(undefined);
-          }}
-          onDelete={
-            baseEditor.subIndex === undefined
-              ? undefined
-              : () => {
-                  updateDraft((next) => {
-                    touch(next.items[baseEditor.itemIndex]!).subItems.splice(
-                      baseEditor.subIndex!,
-                      1,
-                    );
-                  });
-                  setBaseEditor(undefined);
-                }
-          }
-        />
-      ) : null}
-
-      {definitionEditor ? (
-        <DefinitionDialog
-          key={`${definitionEditor.itemIndex}-${definitionEditor.groupIndex}-${definitionEditor.optionIndex}-${definitionEditor.definitionIndex ?? 'new'}-${definitionEditor.initialKind ?? 'any'}`}
-          value={definitionValue}
-          initialKind={definitionEditor.initialKind}
-          lockKind={Boolean(definitionValue || definitionEditor.initialKind)}
-          onClose={() => setDefinitionEditor(undefined)}
-          onSave={(value) => {
-            updateDraft((next) => {
-              const subItems = touch(
-                touch(
-                  touch(next.items[definitionEditor.itemIndex]!).variantGroups[
-                    definitionEditor.groupIndex
-                  ]!,
-                ).options[definitionEditor.optionIndex]!,
-              ).subItems;
-              if (definitionEditor.definitionIndex === undefined)
-                subItems.push(value);
-              else subItems[definitionEditor.definitionIndex] = value;
-            });
-            setDefinitionEditor(undefined);
-          }}
-          onDelete={
-            definitionEditor.definitionIndex === undefined
-              ? undefined
-              : () => {
-                  updateDraft((next) => {
-                    touch(
-                      touch(
-                        touch(next.items[definitionEditor.itemIndex]!)
-                          .variantGroups[definitionEditor.groupIndex]!,
-                      ).options[definitionEditor.optionIndex]!,
-                    ).subItems.splice(definitionEditor.definitionIndex!, 1);
-                  });
-                  setDefinitionEditor(undefined);
-                }
-          }
-        />
-      ) : null}
-
-      {pickerItemIndex !== undefined ? (
-        <ReusablePickerDialog
-          items={reusableItems}
-          onClose={() => setPickerItemIndex(undefined)}
-          onSelect={(item) => {
-            updateDraft((next) => {
-              touch(next.items[pickerItemIndex]!).subItems.push(
-                cloneReusableSubItem(item),
-              );
-            });
-            setPickerItemIndex(undefined);
-          }}
-        />
-      ) : null}
+      <AlertDialog
+        open={Boolean(confirmRequest)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRequest(undefined);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmRequest?.title}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmRequest?.description}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annulla</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                confirmRequest?.onConfirm();
+                setConfirmRequest(undefined);
+              }}
+            >
+              {confirmRequest?.action}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
         <AlertDialogContent>

@@ -149,16 +149,28 @@ export const choiceCount = (items: { steps: TemplateStep[] }[]) =>
 const stepLabel = (step: TemplateStep) =>
   `“${isLeaf(step) ? step.description || 'Trasferta' : step.name}”`;
 
+/** A problem found in a template; `id` is the step it belongs to, when there is one. */
+export interface TemplateIssue {
+  id?: string;
+  message: string;
+}
+
+export const templateIssues = (source: StepSource): string[] =>
+  templateIssueList(source).map((issue) => issue.message);
+
 /**
  * Structural rules shared by templates, packs and row copies. Conditions may
  * only read choices and optionals visited before them, so cycles and
  * self-references cannot be expressed.
  */
-export function templateIssues(source: StepSource): string[] {
-  const issues: string[] = [];
+export function templateIssueList(source: StepSource): TemplateIssue[] {
+  const issues: TemplateIssue[] = [];
+  const report = (step: TemplateStep, message: string) =>
+    issues.push({ id: step.id, message: `${stepLabel(step)}: ${message}` });
   const ids = new Set<string>();
   const claim = (id: string) => {
-    if (ids.has(id)) issues.push(`Identificativo duplicato: ${id}.`);
+    if (ids.has(id))
+      issues.push({ message: `Identificativo duplicato: ${id}.` });
     ids.add(id);
   };
   const parameters = new Map(
@@ -180,7 +192,7 @@ export function templateIssues(source: StepSource): string[] {
       'parameterId' in value &&
       parameters.get(value.parameterId)?.type !== type
     )
-      issues.push(`${stepLabel(step)}: parametro mancante o di tipo diverso.`);
+      report(step, `parametro mancante o di tipo diverso.`);
   };
   const checkReference = (
     ref: SiteRef | VehicleRef | undefined,
@@ -191,21 +203,18 @@ export function templateIssues(source: StepSource): string[] {
       ref?.kind === 'reference' &&
       references.get(ref.referenceId)?.kind !== kind
     )
-      issues.push(
-        `${stepLabel(step)}: riferimento mancante o di tipo diverso.`,
-      );
+      report(step, `riferimento mancante o di tipo diverso.`);
   };
   const checkRule = (rule: ConditionRule, step: TemplateStep) => {
     if (rule.kind === 'choice') {
       const choice = choices.get(rule.choiceId);
       if (!choice?.options.some((option) => option.id === rule.optionId))
-        issues.push(
-          `${stepLabel(step)}: la condizione deve riferirsi a una scelta precedente e a una sua opzione.`,
+        report(
+          step,
+          `la condizione deve riferirsi a una scelta precedente e a una sua opzione.`,
         );
     } else if (!optionals.has(rule.optionalId))
-      issues.push(
-        `${stepLabel(step)}: la condizione deve riferirsi a un opzionale precedente.`,
-      );
+      report(step, `la condizione deve riferirsi a un opzionale precedente.`);
   };
   const visit = (steps: TemplateStep[]) => {
     for (const step of steps) {
@@ -217,13 +226,12 @@ export function templateIssues(source: StepSource): string[] {
         checkReference(step.destination, 'site', step);
         checkReference(step.vehicle, 'vehicle', step);
       } else if (step.kind === 'choice') {
-        if (!step.options.length)
-          issues.push(`${stepLabel(step)}: serve almeno un’opzione.`);
+        if (!step.options.length) report(step, `serve almeno un’opzione.`);
         const names = new Set<string>();
         for (const option of step.options) {
           claim(option.id);
           if (names.has(normalize(option.name)))
-            issues.push(`${stepLabel(step)}: nomi opzione duplicati.`);
+            report(step, `nomi opzione duplicati.`);
           names.add(normalize(option.name));
         }
         if (
@@ -232,14 +240,11 @@ export function templateIssues(source: StepSource): string[] {
           ) ||
           new Set(step.defaultOptionIds).size !== step.defaultOptionIds.length
         )
-          issues.push(`${stepLabel(step)}: predefinito non valido.`);
+          report(step, `predefinito non valido.`);
         if (step.mode === 'single' && step.defaultOptionIds.length > 1)
-          issues.push(
-            `${stepLabel(step)}: una scelta singola ha al massimo un predefinito.`,
-          );
+          report(step, `una scelta singola ha al massimo un predefinito.`);
       } else if (step.kind === 'condition') {
-        if (!step.rules.length)
-          issues.push(`${stepLabel(step)}: serve almeno una regola.`);
+        if (!step.rules.length) report(step, `serve almeno una regola.`);
         step.rules.forEach((rule) => checkRule(rule, step));
       }
       childSteps(step).forEach(visit);
