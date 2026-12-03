@@ -139,6 +139,7 @@ export function OutflowsTable({
       </div>
       <DataTable
         preferencesKey="financial-outflows"
+        pageResetKey={JSON.stringify([kind, account, category])}
         data={data}
         columns={[
           {

@@ -127,6 +127,7 @@ app.whenReady().then(async () => {
         'backup-controls',
         'bank-import',
         'bank-category-source',
+        'bank-movements',
         'quote-sites',
         'financial-flow',
         'quote-client-layout',

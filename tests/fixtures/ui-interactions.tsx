@@ -40,6 +40,7 @@ import {
   DialogTitle,
 } from '../../src/renderer/components/ui/dialog';
 import { DataTable } from '../../src/renderer/components/ui/data-table';
+import { dateIt, eur } from '../../src/renderer/lib/format';
 import { Skeleton } from '../../src/renderer/components/ui/skeleton';
 import { Spinner } from '../../src/renderer/components/ui/spinner';
 import { Card, CardContent } from '../../src/renderer/components/ui/card';
@@ -82,6 +83,13 @@ export async function runUiChecks() {
   const click = async (element: HTMLElement) => {
     await act(async () => {
       element.click();
+    });
+  };
+  // Account filter changes run in a view transition: the update lands frames later.
+  const transitioned = async () => {
+    await act(async () => {
+      for (let frame = 0; frame < 4; frame++)
+        await new Promise(requestAnimationFrame);
     });
   };
   const key = async (element: HTMLElement, value: string) => {
@@ -887,16 +895,18 @@ export async function runUiChecks() {
       id: String(index),
       name: 'Riga ' + String(index).padStart(2, '0'),
     }));
-    await render(
+    const paged = (data = rows, pageResetKey?: string) => (
       <DataTable
         preferencesKey="test-pagination"
-        data={rows}
+        data={data}
         columns={[{ id: 'name', header: 'Nome', value: (row) => row.name }]}
         getRowKey={(row) => row.id}
         emptyMessage="Vuoto"
         searchPlaceholder="Cerca righe"
-      />,
+        pageResetKey={pageResetKey}
+      />
     );
+    await render(paged());
     check(
       document.querySelectorAll('tbody tr').length === 20,
       'Initial pagination wrong',
@@ -923,6 +933,69 @@ export async function runUiChecks() {
     check(
       document.querySelectorAll('tbody tr').length === 55,
       'Page size 100 failed',
+    );
+    await choose('[data-slot=select-trigger]:not([aria-label])', '20');
+    const bodyRows = () => document.querySelectorAll('tbody tr').length;
+    const current = () =>
+      document.querySelector('[aria-current=page]')?.textContent;
+    const disabled = (selector: string) =>
+      (find(selector) as HTMLButtonElement).disabled;
+    check(
+      current() === '1' &&
+        disabled('[aria-label="Pagina precedente"]') &&
+        document.body.innerText.includes('1–20 di 55') &&
+        !document.body.innerText.includes('55 righe'),
+      'First page state or single row count wrong',
+    );
+    await click(find('[aria-label="Pagina 3"]'));
+    check(
+      bodyRows() === 15 &&
+        current() === '3' &&
+        disabled('[aria-label="Pagina successiva"]'),
+      'Numbered page navigation failed',
+    );
+    await click(find('[aria-label^="Pagina 3 di 3"]'));
+    await fill('[aria-label="Vai alla pagina"]', '9');
+    check(
+      find('[aria-label="Vai alla pagina"]').getAttribute('aria-invalid') ===
+        'true' && button('Vai').disabled,
+      'Out of range page was accepted',
+    );
+    await fill('[aria-label="Vai alla pagina"]', '1.5');
+    check(button('Vai').disabled, 'Fractional page was accepted');
+    await fill('[aria-label="Vai alla pagina"]', '2');
+    await click(button('Vai'));
+    check(
+      bodyRows() === 20 &&
+        current() === '2' &&
+        !document.querySelector('[aria-label="Vai alla pagina"]') &&
+        document.activeElement ===
+          document.querySelector('[aria-label^="Pagina 2 di 3"]'),
+      'Page jump failed or lost focus',
+    );
+    await click(find('[aria-label^="Pagina 2 di 3"]'));
+    await key(find('[aria-label="Vai alla pagina"]'), 'Escape');
+    check(
+      current() === '2' &&
+        !document.querySelector('[aria-label="Vai alla pagina"]'),
+      'Escape did not cancel the page jump',
+    );
+    await click(find('[aria-label="Pagina 3"]'));
+    // Fewer rows (a deletion): the stored page itself must become valid.
+    await render(paged(rows.slice(0, 30)));
+    check(bodyRows() === 10 && current() === '2', 'Page not clamped');
+    await render(paged());
+    check(
+      bodyRows() === 20 && current() === '2',
+      'A stale page came back when rows returned',
+    );
+    await click(find('[aria-label="Ordina per Nome"]'));
+    await click(find('[aria-label="Ordina per Nome"]'));
+    await click(find('[aria-label="Pagina 2"]'));
+    await render(paged(rows, 'filtro'));
+    check(
+      current() === '1' && find('tbody td').textContent === 'Riga 54',
+      'A filter change kept the page or reset the sort',
     );
     await render(null);
 
@@ -1296,20 +1369,60 @@ export async function runUiChecks() {
         document.body.innerText.includes('Importa dai conti'),
       'Import feedback hid bank rows, showed an outcome box in the page or showed credits by default',
     );
-    await choose('[aria-labelledby="bank-direction-filter"]', 'Entrate');
+    const segment = (label: string) =>
+      [
+        ...find('[aria-label="Tipo di movimento"]').querySelectorAll('button'),
+      ].find((entry) => entry.textContent === label)!;
+    check(
+      segment('Uscite').getAttribute('aria-pressed') === 'true' &&
+        segment('Entrate').getAttribute('aria-pressed') === 'false',
+      'Uscite is not the default movement type',
+    );
+    await click(segment('Entrate'));
     check(
       tableText().includes('Rimborso cliente') &&
         tableText().includes('Fineco') &&
-        !tableText().includes('Adobe'),
+        !tableText().includes('Adobe') &&
+        segment('Entrate').getAttribute('aria-pressed') === 'true',
       'Credit filter or account column missing',
     );
-    await choose('[aria-labelledby="bank-account-filter"]', 'Senza conto');
+    await click(segment('Entrate'));
     check(
-      !tableText().includes('Rimborso cliente'),
-      'Account filter kept movements of another account',
+      segment('Entrate').getAttribute('aria-pressed') === 'true',
+      'The segmented control was left without a choice',
     );
-    await choose('[aria-labelledby="bank-account-filter"]', 'Tutti i conti');
-    await choose('[aria-labelledby="bank-direction-filter"]', 'Uscite');
+    const credit = [...document.querySelectorAll('tbody td')].find(
+      (cell) => cell.textContent === eur('25.00'),
+    );
+    check(
+      credit?.querySelector('.text-accent'),
+      'Credits are not distinguished',
+    );
+    check(
+      find('[aria-label="Filtri"]') &&
+        !document.querySelector('[aria-label^="Rimuovi filtro"]'),
+      'Filters active by default',
+    );
+    await click(find('[aria-label="Filtri"]'));
+    await choose('[aria-labelledby="bank-account-filter"]', 'Senza conto');
+    await transitioned();
+    check(
+      !tableText().includes('Rimborso cliente') &&
+        document.querySelector('[aria-label="Filtri, 1 attivo"]') &&
+        document.querySelector(
+          '[aria-label="Rimuovi filtro Conto: Senza conto"]',
+        ),
+      'Account filter kept movements of another account or lost its chip',
+    );
+    await click(button('Azzera filtri'));
+    await transitioned();
+    check(
+      tableText().includes('Rimborso cliente') &&
+        segment('Entrate').getAttribute('aria-pressed') === 'true' &&
+        !document.querySelector('[aria-label^="Rimuovi filtro"]'),
+      'Azzera filtri changed the movement type or kept a filter',
+    );
+    await click(segment('Uscite'));
     doc.bankExpenses = doc.bankExpenses.filter((row) => row !== refund);
     await render(<BankAccountsSettings doc={doc} appState={appState} />);
     check(
@@ -1381,9 +1494,14 @@ export async function runUiChecks() {
         document.body.innerText.includes('Dichiarato nel file') &&
         !document.body.innerText.includes('Da verificare') &&
         document.body.innerText.includes('Mancano') &&
-        document.body.innerText.includes('Scarica il prossimo file dal'),
+        document.body.innerText.includes(`dal ${dateIt('2026-10-11')} a oggi`),
       'Import summary missing counts, period or holes: ' +
         JSON.stringify(summaryRows),
+    );
+    // Warnings live under the card, readable without opening anything.
+    check(
+      find('[aria-label="Avvisi per Fineco"]').textContent!.includes('Mancano'),
+      'Card warnings missing',
     );
     const confirm = [
       ...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button'),
@@ -1523,6 +1641,187 @@ export async function runUiChecks() {
       unsubscribeRules();
     }
     results.push('bank-category-source');
+    await render(null);
+
+    // Movimenti: 50 rows a page, selection across pages, card as account filter,
+    // Senza categoria, saved columns, read-only.
+    const pagedDoc = createEmptyDocument();
+    const office = { ...meta(), name: 'Ufficio' };
+    const finecoCard = { ...meta(), name: 'Fineco', bank: 'Fineco' as const };
+    const revolutCard = {
+      ...meta(),
+      name: 'Revolut',
+      bank: 'Revolut' as const,
+    };
+    pagedDoc.bankAccounts = [finecoCard, revolutCard];
+    pagedDoc.bankExpenseCategories.push(office);
+    pagedDoc.bankExpenseRules.push({
+      ...meta(),
+      matchText: 'cancelleria',
+      categoryId: office.id,
+    });
+    pagedDoc.bankExpenses = Array.from({ length: 60 }, (_, index) => ({
+      ...meta(),
+      date: `2026-${String((index % 12) + 1).padStart(2, '0')}-0${Math.floor(index / 12) + 1}`,
+      description:
+        index < 5
+          ? `Cancelleria ${index}`
+          : index < 8
+            ? `Manuale ${index}`
+            : `Spesa ${index}`,
+      amount: `-${index + 1}.00`,
+      categoryIds: index >= 5 && index < 8 ? [office.id] : [],
+      accountId: index % 2 ? revolutCard.id : finecoCard.id,
+    }));
+    // Saved before the redesign: column ids and the storage key are unchanged.
+    const movementColumns = 'cash:table-columns:v1:bank-movements';
+    localStorage.setItem(
+      movementColumns,
+      JSON.stringify({
+        order: [
+          'date',
+          'description',
+          'account',
+          'amount',
+          'categories',
+          'counts',
+        ],
+        hidden: ['account'],
+      }),
+    );
+    const pagedState = new AppState();
+    pagedState.acceptNativeSession(session(pagedDoc));
+    const pagedView = () => (
+      <TooltipProvider>
+        <BankMovementsView
+          doc={pagedState.document!}
+          appState={pagedState}
+          year={2026}
+        />
+      </TooltipProvider>
+    );
+    const unsubscribePaged = pagedState.subscribe(() => {
+      root.render(
+        <CSPProvider disableStyleElements>{pagedView()}</CSPProvider>,
+      );
+    });
+    const pageRange = (text: string) =>
+      find('[data-slot=table-pagination]').textContent!.includes(text);
+    const cards = () => [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[data-slot=bank-card-filter]',
+      ),
+    ];
+    try {
+      await render(pagedView());
+      check(
+        !headers().includes('Conto') && headers().includes('Importo'),
+        'Saved Movimenti column preferences were not applied: ' + headers(),
+      );
+      check(
+        document.querySelectorAll('tbody tr').length === 50 &&
+          pageRange('1–50 di 60'),
+        'Movimenti does not show 50 rows a page',
+      );
+      await click(
+        find('[aria-label^="Seleziona tutti i 60 movimenti filtrati"]'),
+      );
+      check(
+        document.body.innerText.includes(
+          '60 movimenti selezionati su 60 filtrati',
+        ),
+        'Select all did not cover every filtered row',
+      );
+      await click(find('[aria-label="Pagina 2"]'));
+      check(
+        [
+          ...document.querySelectorAll('tbody [aria-label^="Seleziona "]'),
+        ].every((box) => box.getAttribute('aria-checked') === 'true') &&
+          document.querySelectorAll('tbody tr').length === 10,
+        'Selection did not extend to the other page',
+      );
+      await click(segment('Tutti'));
+      check(
+        document.querySelector('[aria-current=page]')?.textContent === '1' &&
+          !document.body.innerText.includes('selezionati su'),
+        'A filter change kept the page or the selection',
+      );
+      // A card filters by its account and slides alone to the centre.
+      check(
+        cards().length === 2 &&
+          cards().every((card) =>
+            card
+              .closest('li')!
+              .style.viewTransitionName.startsWith('bank-card-'),
+          ),
+        'Both account cards should show, each named for the transition',
+      );
+      await click(find('[aria-label="Mostra solo i movimenti di Revolut"]'));
+      await transitioned();
+      const chosen = cards()[0]!;
+      check(
+        cards().length === 1 &&
+          chosen.getAttribute('aria-label')!.endsWith('Revolut') &&
+          chosen.getAttribute('aria-pressed') === 'true' &&
+          chosen.closest('ul')!.classList.contains('justify-center') &&
+          find('[aria-label="Rimuovi filtro Conto: Revolut"]') &&
+          pageRange('1–30 di 30'),
+        'The card did not filter by its account or did not stay alone',
+      );
+      await click(chosen);
+      await transitioned();
+      check(
+        cards().length === 2 &&
+          !document.querySelector('[aria-label^="Rimuovi filtro Conto"]') &&
+          pageRange('1–50 di 60'),
+        'Clicking the chosen card again did not show every account',
+      );
+      await click(find('[aria-label="Filtri"]'));
+      await fill('#bank-filter', 'Senza categoria');
+      await key(find('#bank-filter'), 'ArrowDown');
+      await key(find('#bank-filter'), 'Enter');
+      const pagedText = () => document.querySelector('tbody')!.innerText;
+      check(
+        pageRange('1–50 di 52') &&
+          !pagedText().includes('Cancelleria') &&
+          !pagedText().includes('Manuale') &&
+          document.querySelector(
+            '[aria-label="Rimuovi filtro Senza categoria"]',
+          ),
+        'Senza categoria kept rule or manual categories',
+      );
+      await click(find('[aria-label="Rimuovi filtro Senza categoria"]'));
+      check(
+        pageRange('1–50 di 60') &&
+          segment('Tutti').getAttribute('aria-pressed') === 'true',
+        'Removing the chip did not restore every movement',
+      );
+    } finally {
+      unsubscribePaged();
+      localStorage.removeItem(movementColumns);
+    }
+    await render(null);
+    const readOnlyState = new AppState();
+    readOnlyState.acceptNativeSession({ ...session(pagedDoc), readOnly: true });
+    await render(
+      <TooltipProvider>
+        <BankMovementsView
+          doc={pagedDoc}
+          appState={readOnlyState}
+          year={2026}
+        />
+      </TooltipProvider>,
+    );
+    check(
+      button('Importa file').disabled &&
+        button('Nuova spesa').disabled &&
+        find('[aria-label^="Seleziona tutti"]').matches(
+          '[aria-disabled="true"], [data-disabled]',
+        ) &&
+        !(find('[data-slot=bank-card-filter]') as HTMLButtonElement).disabled,
+      'Read-only Movimenti allowed changes or blocked the account filter',
+    );
+    results.push('bank-movements');
     await render(null);
 
     // Keep the view subscribed to the real AppState: mutations replace the document.

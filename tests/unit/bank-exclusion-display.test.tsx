@@ -80,9 +80,17 @@ it('mantiene visibili le spese escluse e distingue il flag diretto dall’esclus
     }),
   );
   expect(html).toContain('Cerca movimenti...');
-  expect(html).toContain('2 movimenti');
-  expect(html.match(/Esclusa dai conteggi/g)).toHaveLength(2);
-  expect(html).toContain('Esclusione derivata dalla categoria.');
+  // The row count appears once, from the table.
+  expect(html.match(/2 righe/g)).toHaveLength(1);
+  expect(html).not.toMatch(/>2 movimenti</);
+  // Included rows carry no label; direct and derived exclusions stay distinct.
+  expect(html).not.toContain('Inclusa');
+  expect(html.match(/>Esclusa</g)).toHaveLength(1);
+  expect(html.match(/>Esclusa da categoria</g)).toHaveLength(1);
+  expect(html).toContain('title="Esclusione derivata dalla categoria"');
+  expect(html.match(/<tr[^>]*class="[^"]*text-muted-foreground/g)).toHaveLength(
+    2,
+  );
   const checkbox = (name: string) =>
     html.match(
       new RegExp(`<[^>]*aria-label="Ignora nei conteggi ${name}[^>]*>`),

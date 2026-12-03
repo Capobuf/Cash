@@ -95,6 +95,7 @@ export function BankRulesTable({
       </p>
       <DataTable
         preferencesKey="bank-rules"
+        pageResetKey={JSON.stringify([query, categoryId, matches])}
         initialSort={{ id: 'text', direction: 'asc' }}
         data={rows}
         searchable={false}

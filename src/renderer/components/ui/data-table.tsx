@@ -1,16 +1,10 @@
 import { SelectField } from '@/components/ui/selection-field';
-import { useId, useMemo, useState, type ReactNode } from 'react';
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
-  Search,
-} from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { TableColumns } from '@/components/ui/table-columns';
+import { TablePagination } from '@/components/ui/table-pagination';
 import {
   nextTableSort,
   normalizeTablePreferences,
@@ -63,6 +57,8 @@ interface DataTableProps<T> {
   searchPlaceholder?: string;
   /** false when the view already filters the rows: pagination stays, the built-in search is hidden. */
   searchable?: boolean;
+  /** The view's own filters: when it changes the table returns to the first page. */
+  pageResetKey?: string;
   longTableThreshold?: number;
   pageSize?: number;
   initialSort?: { id: string; direction: 'asc' | 'desc' };
@@ -103,6 +99,7 @@ function DataTableContent<T>({
   emptyMessage,
   searchPlaceholder = 'Cerca nella tabella…',
   searchable = true,
+  pageResetKey,
   longTableThreshold = 20,
   pageSize = 20,
   initialSort,
@@ -111,12 +108,16 @@ function DataTableContent<T>({
   isRowSelected,
   summary,
 }: DataTableProps<T>) {
-  const pageSizeId = useId();
   const [sort, setSort] = useState(initialSort);
   const [query, setQuery] = useState('');
   const [filterColumn, setFilterColumn] = useState('all');
   const [page, setPage] = useState(0);
   const [selectedPageSize, setSelectedPageSize] = useState(pageSize);
+  const [resetKey, setResetKey] = useState(pageResetKey);
+  if (resetKey !== pageResetKey) {
+    setResetKey(pageResetKey);
+    setPage(0);
+  }
   const configurableIds = columns
     .filter((column) => column.configurable !== false)
     .map((column) => column.id);
@@ -191,6 +192,8 @@ function DataTableContent<T>({
     ? Math.max(1, Math.ceil(sorted.length / selectedPageSize))
     : 1;
   const safePage = Math.min(page, totalPages - 1);
+  // Rows removed or filtered away: keep the stored page valid, not only the shown one.
+  if (page !== safePage) setPage(safePage);
   const rows = isLong
     ? sorted.slice(
         safePage * selectedPageSize,
@@ -205,53 +208,58 @@ function DataTableContent<T>({
 
   return (
     <div data-slot="data-table" className="min-w-0 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {isLong && searchable ? (
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <div className="relative min-w-52 flex-1 sm:max-w-sm">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
+      {/* Paginated tables count their rows once, in the pagination. */}
+      {(isLong && searchable) || !isLong || summary ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {isLong && searchable ? (
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <div className="relative min-w-52 flex-1 sm:max-w-sm">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPage(0);
+                  }}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                  className="pl-8"
+                />
+              </div>
+              <SelectField
+                value={filterColumn}
+                onValueChange={(value) => {
+                  setFilterColumn(value);
                   setPage(0);
                 }}
-                placeholder={searchPlaceholder}
-                aria-label={searchPlaceholder}
-                className="pl-8"
+                aria-label="Filtra la ricerca per colonna"
+                className="w-auto min-w-44"
+                options={[
+                  { value: 'all', label: 'Tutte le colonne' },
+                  ...columns.map((column) => ({
+                    value: column.id,
+                    label: column.header,
+                  })),
+                ]}
               />
             </div>
-            <SelectField
-              value={filterColumn}
-              onValueChange={(value) => {
-                setFilterColumn(value);
-                setPage(0);
-              }}
-              aria-label="Filtra la ricerca per colonna"
-              className="w-auto min-w-44"
-              options={[
-                { value: 'all', label: 'Tutte le colonne' },
-                ...columns.map((column) => ({
-                  value: column.id,
-                  label: column.header,
-                })),
-              ]}
-            />
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            {getSubRows ? sorted.length : data.length}{' '}
-            {(getSubRows ? sorted.length : data.length) === 1
-              ? 'riga'
-              : 'righe'}
-          </p>
-        )}
-        {summary ? (
-          <p className="text-sm font-semibold tabular-nums">
-            {summary(sorted)}
-          </p>
-        ) : null}
-      </div>
+          ) : !isLong ? (
+            <p className="text-xs text-muted-foreground">
+              {getSubRows ? sorted.length : data.length}{' '}
+              {(getSubRows ? sorted.length : data.length) === 1
+                ? 'riga'
+                : 'righe'}
+            </p>
+          ) : (
+            <span />
+          )}
+          {summary ? (
+            <p className="text-sm font-semibold tabular-nums">
+              {summary(sorted)}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {saveFailed ? (
         <p role="status" className="text-xs text-destructive">
@@ -404,53 +412,17 @@ function DataTableContent<T>({
       </Table>
 
       {isLong ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-          <p className="tabular-nums">
-            {sorted.length
-              ? `${safePage * selectedPageSize + 1}–${safePage * selectedPageSize + rows.length} di ${sorted.length}`
-              : '0 risultati'}{' '}
-            · pagina {safePage + 1} di {totalPages}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={pageSizeId}>Righe per pagina</label>
-            <SelectField
-              id={pageSizeId}
-              size="sm"
-              value={String(selectedPageSize)}
-              onValueChange={(value) => {
-                setSelectedPageSize(Number(value));
-                setPage(0);
-              }}
-              className="w-20"
-              options={[
-                ...[20, 50, 100].map((size) => ({
-                  value: String(String(size)),
-                  label: size,
-                })),
-              ]}
-            />
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label="Pagina precedente"
-              disabled={safePage === 0}
-              onClick={() => setPage((current) => Math.max(0, current - 1))}
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label="Pagina successiva"
-              disabled={safePage >= totalPages - 1}
-              onClick={() =>
-                setPage((current) => Math.min(totalPages - 1, current + 1))
-              }
-            >
-              <ChevronRight />
-            </Button>
-          </div>
-        </div>
+        <TablePagination
+          page={safePage}
+          pageCount={totalPages}
+          pageSize={selectedPageSize}
+          total={sorted.length}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setSelectedPageSize(size);
+            setPage(0);
+          }}
+        />
       ) : null}
     </div>
   );

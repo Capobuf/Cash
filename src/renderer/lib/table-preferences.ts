@@ -12,6 +12,25 @@ export function nextTableSort(current: TableSort | undefined, id: string) {
     : undefined;
 }
 
+/** Zero-based page buttons: first, last, current and neighbours; null is a gap. */
+export function tablePageItems(page: number, pageCount: number) {
+  const pages = [...new Set([0, page - 1, page, page + 1, pageCount - 1])]
+    .filter((item) => item >= 0 && item < pageCount)
+    .sort((a, b) => a - b);
+  return pages.flatMap((item, index) => {
+    const gap = index ? item - pages[index - 1]! : 1;
+    // A gap of one page shows that page instead of an ellipsis.
+    return gap === 2 ? [item - 1, item] : gap > 2 ? [null, item] : [item];
+  });
+}
+
+/** The zero-based page typed in a jump field, if it is a whole number in range. */
+export function parseTablePage(text: string, pageCount: number) {
+  const value = text.trim();
+  const page = /^\d+$/.test(value) ? Number(value) : 0;
+  return page >= 1 && page <= pageCount ? page - 1 : undefined;
+}
+
 export function normalizeTablePreferences(
   saved: unknown,
   ids: string[],

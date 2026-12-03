@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   nextTableSort,
   normalizeTablePreferences,
+  parseTablePage,
   readTablePreferences,
   saveTablePreferences,
+  tablePageItems,
 } from '../../src/renderer/lib/table-preferences';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -55,6 +57,46 @@ describe('preferenze delle tabelle', () => {
       order: ['date', 'amount'],
       hidden: [],
     });
+  });
+
+  it('mostra prima, ultima e pagine vicine, con un’ellissi solo per salti veri', () => {
+    expect(tablePageItems(0, 1)).toEqual([0]);
+    expect(tablePageItems(0, 4)).toEqual([0, 1, 2, 3]);
+    expect(tablePageItems(0, 10)).toEqual([0, 1, null, 9]);
+    expect(tablePageItems(5, 10)).toEqual([0, null, 4, 5, 6, null, 9]);
+    // One missing page is shown, not replaced by an ellipsis.
+    expect(tablePageItems(3, 10)).toEqual([0, 1, 2, 3, 4, null, 9]);
+    expect(tablePageItems(9, 10)).toEqual([0, null, 8, 9]);
+  });
+
+  it('accetta nel salto pagina solo numeri interi nell’intervallo', () => {
+    expect(parseTablePage('3', 5)).toBe(2);
+    expect(parseTablePage(' 5 ', 5)).toBe(4);
+    for (const text of ['', '0', '6', '-1', '2.5', '2,5', 'abc', '1e1'])
+      expect(parseTablePage(text, 5)).toBeUndefined();
+  });
+
+  it('mantiene le preferenze salvate di Movimenti prima del redesign', () => {
+    const ids = [
+      'date',
+      'description',
+      'account',
+      'amount',
+      'categories',
+      'counts',
+    ];
+    const saved = {
+      order: [
+        'amount',
+        'date',
+        'description',
+        'account',
+        'categories',
+        'counts',
+      ],
+      hidden: ['account'],
+    };
+    expect(normalizeTablePreferences(saved, ids)).toEqual(saved);
   });
 
   it('gestisce dati corrotti e storage non disponibile', () => {

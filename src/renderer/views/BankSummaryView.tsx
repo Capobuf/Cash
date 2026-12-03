@@ -63,6 +63,7 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart';
 import { dateIt, eur, formatNumber } from '@/lib/format';
+import { bankBrands } from '@/lib/bank-brands';
 
 type Outflows = FinancialOverview['outflows'];
 /** Set while the Movimenti tab is open, with the filters it was opened with. */
@@ -92,25 +93,6 @@ const byMonth = (rows: Outflows) =>
     ),
   );
 
-// Colours taken from the logo files the user supplied (assets/banks).
-const brands: Record<
-  BankName,
-  { logo: string; card: string; logoClass?: string; accent: string }
-> = {
-  Fineco: {
-    logo: 'assets/banks/fineco.svg',
-    card: 'bg-[#00549f] text-white',
-    accent: '#fdc82f',
-  },
-  Revolut: {
-    logo: 'assets/banks/revolut.svg',
-    card: 'bg-gradient-to-br from-neutral-800 to-neutral-950 text-white',
-    // The wordmark is black: white on the dark card.
-    logoClass: 'invert',
-    accent: '#ffffff',
-  },
-};
-
 /** One account as a payment-card tile: what was spent there, its share and its trend. */
 function AccountCard({
   label,
@@ -131,7 +113,7 @@ function AccountCard({
   trend?: number[];
   onOpen: () => void;
 }) {
-  const brand = bank ? brands[bank] : undefined;
+  const brand = bank ? bankBrands[bank] : undefined;
   return (
     <div
       className={cn(
@@ -148,7 +130,7 @@ function AccountCard({
           <img
             src={brand.logo}
             alt={label}
-            className={cn('h-6 w-auto', brand.logoClass)}
+            className={cn('h-6 w-auto', brand.cardLogo)}
           />
         ) : (
           <span className="font-semibold">{label}</span>

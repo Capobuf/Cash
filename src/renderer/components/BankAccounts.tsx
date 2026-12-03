@@ -1,13 +1,14 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
-  CalendarRange,
   CircleAlert,
   Landmark,
   Pencil,
   Plus,
+  Settings2,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { cn } from 'cn';
 import {
   bankAccountDeletionError,
   bankCoverageStatus,
@@ -77,6 +78,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { dateIt, eur } from '@/lib/format';
+import { bankBrands } from '@/lib/bank-brands';
 
 const periodIt = (range: DateRange) =>
   `${dateIt(range.from)} – ${dateIt(range.to)}`;
@@ -95,135 +97,85 @@ function BankIcon() {
   );
 }
 
-// Movimenti: one card per account with imported periods, holes, what to download next.
+// Movimenti: one payment card per account; the account filtered alone, centred.
 export function BankAccountsImportCard({
   doc,
   appState,
   readOnly,
+  selectedAccount,
+  onSelectAccount,
 }: {
   doc: CashDocument;
   appState: AppState;
   readOnly: boolean;
+  /** The movements' account filter: 'all', 'none' or an account id. */
+  selectedAccount: string;
+  onSelectAccount(account: string): void;
 }) {
-  const importing = appState.bankExpenseImporting;
   const preview = appState.bankImportPreview;
+  const selected = doc.bankAccounts.filter(
+    (account) => account.id === selectedAccount,
+  );
+  const shown = selected.length ? selected : doc.bankAccounts;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Importa dai conti</CardTitle>
-        {doc.bankAccounts.length ? (
-          <CardDescription>
-            Puoi importare file sovrapposti o lo stesso file più volte: i
-            movimenti già presenti vengono riconosciuti e restano come li hai
-            classificati. Si importano solo i movimenti contabilizzati.
-          </CardDescription>
-        ) : null}
-      </CardHeader>
-      <CardContent>
-        {!doc.bankAccounts.length ? (
-          <p className="text-sm text-muted-foreground">
-            Per importare i movimenti di Fineco (XLSX) o Revolut (CSV), crea
-            prima un conto in Impostazioni → Conti bancari.
-          </p>
-        ) : (
-          <ul className="grid gap-3 md:grid-cols-2">
-            {doc.bankAccounts.map((account) => {
-              const { ranges, gaps, downloadFrom } =
-                bankCoverageStatus(account);
-              const imported = doc.bankExpenses.filter(
-                (expense) => expense.accountId === account.id,
-              ).length;
-              return (
-                <li
-                  key={account.id}
-                  className="flex min-w-0 flex-col gap-3 rounded-xl border bg-muted/20 p-4 text-sm"
-                >
-                  <div className="flex flex-wrap items-center gap-3">
-                    <BankIcon />
-                    <div className="min-w-40 flex-1">
-                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
-                        <span className="truncate">
-                          {bankAccountLabel(account)}
-                        </span>
-                        {account.bank ? null : (
-                          <Badge variant="outline">Banca da scegliere</Badge>
-                        )}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {account.bank
-                          ? fileFormat[account.bank]
-                          : 'Formato da scegliere'}{' '}
-                        · {importedIt(imported)}
-                      </p>
-                    </div>
-                    <Button
-                      disabled={readOnly || importing || !account.bank}
-                      onClick={() =>
-                        void appState.importBankExpenses(account.id)
-                      }
-                    >
-                      {importing ? <Spinner aria-hidden="true" /> : <Upload />}
-                      {importing ? 'Importazione in corso…' : 'Importa file'}
-                    </Button>
-                  </div>
-                  {gaps.length ? (
-                    <div className="flex gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 p-3">
-                      <CircleAlert
-                        className="mt-0.5 size-4 shrink-0 text-destructive"
-                        aria-hidden="true"
-                      />
-                      <p>Mancano: {gaps.map(periodIt).join(', ')}.</p>
-                    </div>
-                  ) : null}
-                  {downloadFrom ? (
-                    <div className="flex gap-2.5 rounded-lg border border-primary/30 bg-primary/10 p-3">
-                      <CalendarRange
-                        className="mt-0.5 size-4 shrink-0 text-primary"
-                        aria-hidden="true"
-                      />
-                      <p>
-                        Scarica il prossimo file dal{' '}
-                        <strong>{dateIt(downloadFrom)}</strong> a oggi.
-                      </p>
-                    </div>
-                  ) : null}
-                  {!account.bank ? (
-                    <p className="text-muted-foreground">
-                      Scegli la banca in Impostazioni → Conti bancari.
-                    </p>
-                  ) : null}
-                  <div className="mt-auto space-y-1 border-t pt-3">
-                    <p className="text-xs text-muted-foreground">
-                      Periodi importati
-                    </p>
-                    <p className={ranges.length ? '' : 'text-muted-foreground'}>
-                      {ranges.length
-                        ? ranges.map(periodIt).join(', ')
-                        : imported
-                          ? 'Non ancora noto: i movimenti già presenti non dicono quale periodo copriva il file. Al prossimo import, indica il periodo esportato.'
-                          : 'Nessun periodo importato.'}
-                    </p>
-                    {account.lastImport ? (
-                      <p className="text-xs text-muted-foreground">
-                        Ultimo import riuscito:{' '}
-                        {dateIt(localDate(new Date(account.lastImport.at)))}.
-                        {account.lastImport.pending ? (
-                          <span className="block">
-                            L’ultimo file aveva {account.lastImport.pending}{' '}
-                            movimenti non ancora definitivi: entrano quando la
-                            banca li contabilizza. Se non compaiono, riscarica
-                            anche qualche giorno precedente.
-                          </span>
-                        ) : null}
-                      </p>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </CardContent>
+    <section aria-labelledby="bank-import-title" className="space-y-3">
+      <div className="space-y-1">
+        <h2
+          id="bank-import-title"
+          className="text-base leading-snug font-medium"
+        >
+          Importa dai conti
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {doc.bankAccounts.length
+            ? 'Puoi importare file sovrapposti o lo stesso file più volte: i movimenti già presenti vengono riconosciuti e restano come li hai classificati. Si importano solo i movimenti contabilizzati.'
+            : 'Per importare i movimenti di Fineco (XLSX) o Revolut (CSV), crea prima un conto in Impostazioni → Conti bancari.'}
+        </p>
+      </div>
+      {doc.bankAccounts.length ? (
+        <ul
+          className={
+            selected.length
+              ? 'flex justify-center'
+              : 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4'
+          }
+        >
+          {shown.map((account) => (
+            <li
+              key={account.id}
+              className="w-full max-w-sm min-w-0"
+              // Named for the view transition that moves it to and from the centre.
+              style={{
+                viewTransitionName: `bank-card-${account.id}`,
+                viewTransitionClass: 'bank-card',
+              }}
+            >
+              <BankAccountCard
+                account={account}
+                imported={
+                  doc.bankExpenses.filter(
+                    (expense) => expense.accountId === account.id,
+                  ).length
+                }
+                importing={appState.bankExpenseImporting}
+                readOnly={readOnly}
+                selected={account.id === selectedAccount}
+                onImport={() => void appState.importBankExpenses(account.id)}
+                onSelect={() =>
+                  onSelectAccount(
+                    account.id === selectedAccount ? 'all' : account.id,
+                  )
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="flex min-h-40 w-full max-w-sm flex-col items-center justify-center gap-2 rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+          <Landmark className="size-6" aria-hidden="true" />
+          Nessun conto configurato
+        </div>
+      )}
       {preview ? (
         <BankImportDialog
           key={`${preview.accountId}:${preview.statement.fileName}`}
@@ -232,7 +184,138 @@ export function BankAccountsImportCard({
           preview={preview}
         />
       ) : null}
-    </Card>
+    </section>
+  );
+}
+
+// Decorative contact chip, from the shadcnspace "Card 18 - Credit Card" reference.
+function CardChip() {
+  return (
+    <svg width="36" height="28" viewBox="0 0 44 34" aria-hidden="true">
+      <rect width="44" height="34" rx="5" fill="#C9963A" />
+      <rect x="14" width="16" height="34" fill="#B8852A" />
+      <rect y="11" width="44" height="12" fill="#B8852A" />
+      <rect x="14" y="11" width="16" height="12" fill="#E0B060" />
+    </svg>
+  );
+}
+
+/** An account as a payment card: what to import next; clicking it filters the movements. */
+function BankAccountCard({
+  account,
+  imported,
+  importing,
+  readOnly,
+  selected,
+  onImport,
+  onSelect,
+}: {
+  account: BankAccount;
+  imported: number;
+  importing: boolean;
+  readOnly: boolean;
+  selected: boolean;
+  onImport(): void;
+  onSelect(): void;
+}) {
+  const nameId = useId();
+  const { gaps, downloadFrom } = bankCoverageStatus(account);
+  const label = bankAccountLabel(account);
+  const brand = account.bank ? bankBrands[account.bank] : undefined;
+  const muted = brand ? 'opacity-75' : 'text-muted-foreground';
+  const alert = 'flex gap-1.5 [&>svg]:mt-px [&>svg]:size-3.5 [&>svg]:shrink-0';
+  return (
+    <div className="space-y-2">
+      {/* ID-1 payment card ratio: every card has the same size whatever it shows. */}
+      <div
+        className={cn(
+          'relative isolate flex aspect-[85.6/53.98] flex-col justify-between gap-2 overflow-hidden rounded-2xl p-4 shadow-lg transition-transform hover:-translate-y-0.5 has-[[data-slot=bank-card-filter]:focus-visible]:outline-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-offset-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-ring motion-reduce:transition-none',
+          brand?.card ?? 'border bg-card text-card-foreground',
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-16 -right-16 -z-10 size-52 rounded-full bg-current/10 blur-md"
+        />
+        {/* Stretched button: the whole card filters the movements by this account. */}
+        <button
+          type="button"
+          data-slot="bank-card-filter"
+          aria-pressed={selected}
+          aria-label={`Mostra solo i movimenti di ${label}`}
+          onClick={onSelect}
+          className="flex h-7 min-w-0 shrink-0 items-center gap-2 self-start text-left outline-none after:absolute after:inset-0 after:cursor-pointer"
+        >
+          {brand ? (
+            <img
+              id={nameId}
+              src={brand.logo}
+              alt={label}
+              className={cn('h-5 w-auto', brand.cardLogo)}
+            />
+          ) : (
+            <>
+              <Landmark className="size-5 shrink-0" aria-hidden="true" />
+              <span id={nameId} className="truncate font-semibold">
+                {label}
+              </span>
+            </>
+          )}
+        </button>
+        <CardChip />
+        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+          <p className="min-w-0">
+            <span
+              className={cn('block text-xs tracking-wider uppercase', muted)}
+            >
+              {downloadFrom ? 'Prossima importazione' : 'Periodi importati'}
+            </span>
+            <span className="block font-medium tabular-nums">
+              {downloadFrom
+                ? `dal ${dateIt(downloadFrom)} a oggi`
+                : imported
+                  ? 'Non ancora noti'
+                  : 'Nessuno'}
+            </span>
+            <span className={cn('block text-xs tabular-nums', muted)}>
+              {importedIt(imported)}
+            </span>
+          </p>
+          <Button
+            size="sm"
+            className={cn(
+              'relative z-10',
+              brand && 'bg-white text-neutral-950 hover:bg-white/85',
+            )}
+            aria-describedby={nameId}
+            disabled={readOnly || importing || !account.bank}
+            onClick={onImport}
+          >
+            {importing ? <Spinner aria-hidden="true" /> : <Upload />}
+            {importing ? 'Importazione in corso…' : 'Importa file'}
+          </Button>
+        </div>
+      </div>
+      {gaps.length || !account.bank ? (
+        <ul
+          aria-label={`Avvisi per ${label}`}
+          className="space-y-1 px-1 text-xs"
+        >
+          {gaps.length ? (
+            <li className={cn(alert, 'font-medium text-destructive')}>
+              <CircleAlert aria-hidden="true" />
+              <span>Mancano: {gaps.map(periodIt).join(', ')}.</span>
+            </li>
+          ) : null}
+          {!account.bank ? (
+            <li className={cn(alert, 'text-muted-foreground')}>
+              <Settings2 aria-hidden="true" />
+              <span>Scegli la banca in Impostazioni → Conti bancari.</span>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 

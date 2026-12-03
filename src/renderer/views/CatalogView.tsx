@@ -317,6 +317,11 @@ export function CatalogView({
               {doc.catalog.templates.length ? (
                 <DataTable
                   preferencesKey="catalog-templates"
+                  pageResetKey={JSON.stringify([
+                    templateQuery,
+                    variantFilter,
+                    contentFilter,
+                  ])}
                   data={filteredTemplates}
                   searchable={false}
                   getRowKey={(entry) => entry.id}

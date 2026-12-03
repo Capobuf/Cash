@@ -448,6 +448,12 @@
   animation-duration: 500ms;
 }
 
+/* Movimenti: an account card sliding to and from the centre; the others fade. */
+::view-transition-group(.bank-card) {
+  animation-duration: 450ms;
+  animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
 @keyframes intro-fade {
   from {
     opacity: 0;
@@ -474,7 +480,8 @@
   .cash-intro::before,
   .cash-intro::after,
   .cash-intro-logo,
-  ::view-transition-group(cash-logo) {
+  ::view-transition-group(cash-logo),
+  ::view-transition-group(.bank-card) {
     animation: none;
   }
 
