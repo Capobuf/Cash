@@ -9,16 +9,19 @@ import {
 import { AppShell } from '../../src/renderer/components/Layout';
 import { DashboardView } from '../../src/renderer/views/DashboardView';
 import { AppState } from '../../src/renderer/state';
+import type { View } from '../../src/renderer/types';
 
 describe('selezione anno', () => {
-  it('mostra il selettore condiviso sotto il logo in ogni sezione', () => {
+  it('mostra il selettore condiviso nell’header solo dove l’anno conta', () => {
     const appState = new AppState();
-    for (const view of ['dashboard', 'quotes', 'financial-analysis'] as const) {
-      const html = renderToStaticMarkup(
+    const render = (view: View) =>
+      renderToStaticMarkup(
         <AppShell
           appState={appState}
           view={view}
           onView={() => {}}
+          onOpenUpdates={() => {}}
+          onOpenBackup={() => {}}
           years={[2026, 2025]}
           selectedYear={2025}
           onYearChange={() => {}}
@@ -26,13 +29,27 @@ describe('selezione anno', () => {
           <div>Contenuto</div>
         </AppShell>,
       );
-      expect(html.includes('id="app-year"')).toBe(true);
-      expect(html.indexOf('aria-label="Cash"')).toBeLessThan(
+    for (const view of [
+      'dashboard',
+      'financial-analysis',
+      'bank-summary',
+      'bank-movements',
+    ] as const) {
+      const html = render(view);
+      expect(html.indexOf('<header')).toBeLessThan(
         html.indexOf('id="app-year"'),
       );
       expect(html).toMatch(/data-slot="select-value"[^>]*>2025<\/span>/);
       expect(html).toContain('role="combobox"');
     }
+    for (const view of [
+      'quotes',
+      'clients',
+      'catalog',
+      'bank-categories',
+      'settings',
+    ] as const)
+      expect(render(view)).not.toContain('id="app-year"');
   });
 
   it('usa il profilo dell’anno scelto nella panoramica', () => {

@@ -479,7 +479,7 @@ export function BankAccountsSettings({
         <CardTitle>Conti bancari</CardTitle>
         <CardDescription>
           Un conto per banca: Fineco importa file XLSX, Revolut file CSV.
-          L’import si fa da Spese → Movimenti.
+          L’import si fa da Finanze → Movimenti.
         </CardDescription>
         <CardAction>
           <Button

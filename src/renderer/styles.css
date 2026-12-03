@@ -261,7 +261,6 @@
 
   [data-slot='table-row'][tabindex],
   [data-slot='sidebar-menu-button'],
-  [data-slot='sidebar-menu-sub-button'],
   [data-slot='input-group'] {
     transition-duration: 150ms;
     transition-property: color, background-color, border-color;
@@ -348,21 +347,17 @@
 
 /* Cash navigation only: keep the shared sidebar primitives unchanged. */
 @layer utilities {
-  .cash-sidebar
-    :is(
-      [data-slot='sidebar-menu-button'],
-      [data-slot='sidebar-menu-sub-button']
-    ) {
+  .cash-sidebar [data-slot='sidebar-menu-button'] {
     transition:
       background-color 150ms ease,
       color 150ms ease;
   }
 
-  .cash-sidebar
-    :is(
-      [data-slot='sidebar-menu-button'],
-      [data-slot='sidebar-menu-sub-button']
-    ):not([data-active]):hover {
+  .cash-sidebar [data-slot='sidebar-menu-button'] svg {
+    color: color-mix(in oklab, var(--sidebar-foreground) 65%, transparent);
+  }
+
+  .cash-sidebar [data-slot='sidebar-menu-button']:not([data-active]):hover {
     background-color: color-mix(
       in oklab,
       var(--sidebar-foreground) 6%,
@@ -372,30 +367,26 @@
   }
 
   .cash-sidebar
-    :is(
-      [data-slot='sidebar-menu-button'],
-      [data-slot='sidebar-menu-sub-button']
-    )[data-active] {
+    [data-slot='sidebar-menu-button']:is(:hover, [data-active])
+    svg {
+    color: currentColor;
+  }
+
+  .cash-sidebar [data-slot='sidebar-menu-button'][data-active] {
     background-color: var(--sidebar-accent);
     color: var(--sidebar-accent-foreground);
     font-weight: 600;
   }
 
-  .cash-sidebar
-    :is(
-      [data-slot='sidebar-menu-button'],
-      [data-slot='sidebar-menu-sub-button']
-    ):focus-visible {
+  /* Inset: never clipped by the scrolling list or the narrow icon rail. */
+  .cash-sidebar [data-slot='sidebar-menu-button']:focus-visible {
     outline: 2px solid var(--sidebar-foreground);
-    outline-offset: 2px;
+    outline-offset: -2px;
+    box-shadow: none;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .cash-sidebar
-      :is(
-        [data-slot='sidebar-menu-button'],
-        [data-slot='sidebar-menu-sub-button']
-      ) {
+    .cash-sidebar [data-slot='sidebar-menu-button'] {
       transition: none;
     }
   }
@@ -510,7 +501,9 @@
   [data-slot='button'] svg,
   [data-slot='table-row'],
   [data-slot='sidebar-menu-button'],
-  [data-slot='sidebar-menu-sub-button'],
+  [data-slot='sidebar-gap'],
+  [data-slot='sidebar-container'],
+  [data-slot='sidebar-group-label'],
   [data-slot='tabs-trigger'],
   [data-slot='input-group'],
   [data-slot='select-trigger'] {

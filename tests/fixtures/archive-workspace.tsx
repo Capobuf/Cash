@@ -315,8 +315,10 @@ export async function runWorkspaceChecks() {
         </CSPProvider>,
       );
     });
-    await click('Catalogo');
+    // The year selector lives in the header of the views that use the year.
     await selectYear(2025);
+    await click('Catalogo');
+    check(!document.querySelector('#app-year'), 'Catalog shows the year');
     await fill('[aria-label="Cerca template"]', 'Template A');
     await clickSelector('[aria-label="Apri e modifica Template A"]');
     check(
@@ -344,6 +346,7 @@ export async function runWorkspaceChecks() {
       !document.body.innerText.includes('Draft from archive A'),
       'Old catalog draft remains',
     );
+    await click('Panoramica');
     check(
       find('#app-year [data-slot="select-value"]').textContent?.trim() ===
         String(new Date().getFullYear()),
@@ -352,6 +355,7 @@ export async function runWorkspaceChecks() {
     results.push('catalog');
 
     await selectYear(2025);
+    await click('Catalogo');
     await fill('[aria-label="Cerca template"]', 'Template B');
     await replace('B', false);
     check(
@@ -359,11 +363,13 @@ export async function runWorkspaceChecks() {
         'Template B',
       'Ordinary update remounted workspace',
     );
+    await click('Panoramica');
     check(
       find('#app-year [data-slot="select-value"]').textContent?.trim() ===
         '2025',
-      'Ordinary update reset year selection',
+      'Ordinary update or hidden selector reset year selection',
     );
+    await click('Catalogo');
     results.push('same-document');
 
     await clickSelector('[aria-label="Azioni per Template B"]');
@@ -1057,7 +1063,10 @@ export async function runWorkspaceChecks() {
         toastsBefore + 1,
       'Expected one toast for one failed operation',
     );
-    await selectYear(2025);
+    // Re-render the whole workspace: Impostazioni has no year selector.
+    await act(async () => {
+      (state as unknown as { emit(): void }).emit();
+    });
     check(
       document.querySelectorAll('[data-slot="toast"]').length ===
         toastsBefore + 1,

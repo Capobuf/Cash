@@ -723,8 +723,13 @@ export async function runUiChecks() {
         <input id="editing" defaultValue="Bozza" />
       </AppShell>
     );
+    localStorage.removeItem('cash:sidebar-open');
     await render(shell('catalog'));
     const content = find('#editing').parentElement!;
+    check(
+      !document.querySelector('#app-year'),
+      'Year selector shown where the year does not apply',
+    );
     const input = find('#editing');
     input.focus();
     let animationChanges = 0;
@@ -747,12 +752,40 @@ export async function runUiChecks() {
     );
     observer.disconnect();
     await render(shell('bank-summary'));
+    const currentPages = document.querySelectorAll('[aria-current="page"]');
     check(
-      document.querySelectorAll('[aria-current="page"]').length === 1 &&
-        document.querySelector('[aria-current="page"]')?.textContent ===
-          'Riepilogo' &&
-        !button('Spese').hasAttribute('data-active'),
-      'Expense parent and current page must not both appear selected',
+      currentPages.length === 1 &&
+        currentPages[0]!.textContent === 'Analisi spese' &&
+        document.querySelector('h1')?.textContent === 'Analisi spese' &&
+        document.querySelector('#app-year') &&
+        ![...document.querySelectorAll('button')].some(
+          (entry) => entry.textContent?.trim() === 'Spese',
+        ),
+      'Navigation must be flat with a single current page',
+    );
+    // Collapsing keeps the view mounted and the choice survives a restart.
+    const sidebar = () =>
+      find('[data-slot=sidebar]').getAttribute('data-state');
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }),
+      );
+    });
+    check(
+      sidebar() === 'collapsed' &&
+        localStorage.getItem('cash:sidebar-open') === 'false' &&
+        find('#editing') === input &&
+        (input as HTMLInputElement).value === 'Bozza modificata',
+      'Ctrl+B did not collapse the sidebar in place',
+    );
+    await render(null);
+    await render(shell('bank-summary'));
+    check(sidebar() === 'collapsed', 'Sidebar preference not restored');
+    await click(find('[data-sidebar=trigger]'));
+    check(
+      sidebar() === 'expanded' &&
+        localStorage.getItem('cash:sidebar-open') === 'true',
+      'Sidebar trigger did not expand and remember it',
     );
     // Database commands live in Impostazioni → Dati e backup only.
     check(

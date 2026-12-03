@@ -65,7 +65,7 @@ export function DashboardView({
 }) {
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  // Same source as Panoramica finanziaria and Riepilogo spese: no duplicated totals.
+  // Same source as Situazione finanziaria and Analisi spese: no duplicated totals.
   const overview = useMemo(
     () => calculateFinancialOverview(doc, year, today),
     [doc, year, today],
@@ -307,7 +307,7 @@ export function DashboardView({
         <div className="min-w-0 space-y-4">
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle>Panoramica Finanziaria</CardTitle>
+              <CardTitle>Situazione finanziaria</CardTitle>
               <CardDescription>Incassato {year}</CardDescription>
               <CardAction>{open('financial-analysis', 'Apri')}</CardAction>
             </CardHeader>
@@ -355,9 +355,9 @@ export function DashboardView({
             </CardContent>
             {onNavigate ? (
               <CardFooter className="flex-wrap gap-1">
-                {open('bank-summary', 'Riepilogo')}
+                {open('bank-summary', 'Analisi spese')}
                 {open('bank-movements', 'Movimenti')}
-                {open('bank-categories', 'Categorie')}
+                {open('bank-categories', 'Categorie e regole')}
               </CardFooter>
             ) : null}
           </Card>

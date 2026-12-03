@@ -355,7 +355,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
             </div>
           ) : null}
           {selectedRows.length ? (
-            <div className="sticky top-18 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-card/95 p-2 pl-3 shadow-sm backdrop-blur">
+            <div className="sticky top-16 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-card/95 p-2 pl-3 shadow-sm backdrop-blur">
               <span
                 role="status"
                 className="mr-auto text-sm font-medium tabular-nums"

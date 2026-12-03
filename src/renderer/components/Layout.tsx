@@ -1,19 +1,14 @@
-import { SelectField } from '@/components/ui/selection-field';
 import { INTRO_END_EVENT } from '@/components/AsciiHero';
+import { AppHeader } from '@/components/AppHeader';
+import { AppSidebar, BrandLogo } from '@/components/AppSidebar';
+import { X } from 'lucide-react';
 import {
-  ChartNoAxesCombined,
-  BookOpen,
-  CheckCircle2,
-  CircleAlert,
-  CloudCog,
-  FileText,
-  Gauge,
-  LoaderCircle,
-  Settings,
-  Users,
-  X,
-} from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { UpdateNotice, UpdatesPanel } from '@/components/UpdatesPanel';
@@ -38,13 +33,6 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb';
-import {
   Card,
   CardContent,
   CardDescription,
@@ -53,81 +41,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
-import { Separator } from '@/components/ui/separator';
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarMenuSub,
-  SidebarMenuSubItem,
-  SidebarMenuSubButton,
-} from '@/components/ui/sidebar';
-
-const entries: Array<{ key: View; label: string; icon: typeof Gauge }> = [
-  { key: 'dashboard', label: 'Panoramica', icon: Gauge },
-  { key: 'quotes', label: 'Preventivi', icon: FileText },
-  { key: 'clients', label: 'Clienti', icon: Users },
-  { key: 'catalog', label: 'Catalogo', icon: BookOpen },
-  {
-    key: 'financial-analysis',
-    label: 'Panoramica Finanziaria',
-    icon: ChartNoAxesCombined,
-  },
-  { key: 'settings', label: 'Impostazioni', icon: Settings },
-];
-
-const titles: Record<View, string> = {
-  dashboard: 'Panoramica',
-  quotes: 'Preventivi',
-  clients: 'Clienti',
-  'financial-analysis': 'Panoramica Finanziaria',
-  'bank-summary': 'Riepilogo Spese',
-  'bank-movements': 'Movimenti',
-  'bank-categories': 'Categorie di spesa',
-  catalog: 'Catalogo',
-  settings: 'Impostazioni',
-};
-
-const descriptions: Partial<Record<View, string>> = {
-  clients: 'Clienti Fatture in Cloud e sedi correlate',
-};
-
-const sections: Record<View, string> = {
-  dashboard: 'Preventivazione',
-  quotes: 'Preventivazione',
-  clients: 'Preventivazione',
-  catalog: 'Preventivazione',
-  'financial-analysis': 'Analisi finanziaria',
-  'bank-summary': 'Analisi finanziaria',
-  'bank-movements': 'Analisi finanziaria',
-  'bank-categories': 'Analisi finanziaria',
-  settings: 'Configurazione',
-};
-
-function BrandLogo({ className }: { className: string }) {
-  return (
-    <span className={`cash-brand ${className}`} role="img" aria-label="Cash">
-      <img
-        src="assets/logo-light.svg"
-        alt=""
-        className="size-full dark:hidden"
-      />
-      <img
-        src="assets/logo-dark.svg"
-        alt=""
-        className="hidden size-full dark:block"
-      />
-    </span>
-  );
-}
+import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 
 // Launch overlay: its logo morphs via a view transition into the logo now on screen
 // (dashboard hero, otherwise the BrandLogo).
@@ -308,6 +222,17 @@ export function Onboarding({ appState }: { appState: AppState }) {
   );
 }
 
+// The shadcn cookie is never read back (and file:// keeps none): persist like table preferences.
+const SIDEBAR_STORAGE_KEY = 'cash:sidebar-open';
+
+function readSidebarOpen() {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 export function AppShell({
   appState,
   view,
@@ -330,6 +255,8 @@ export function AppShell({
   children: ReactNode;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  // Read before the first paint: no flash of the wrong sidebar width.
+  const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
   useEffect(() => {
     const element = contentRef.current;
     if (!element) return;
@@ -339,178 +266,34 @@ export function AppShell({
     void element.offsetWidth;
     element.classList.add('section-enter');
   }, [view]);
-  const statusCritical =
-    appState.status.includes('Errore') ||
-    appState.status.includes('Conflitto') ||
-    appState.status === 'Dati da correggere' ||
-    appState.status === 'Sola lettura';
-  const StatusIcon =
-    appState.status === 'Salvato'
-      ? CheckCircle2
-      : appState.status === 'Salvataggio'
-        ? LoaderCircle
-        : statusCritical
-          ? CircleAlert
-          : CloudCog;
   return (
-    <SidebarProvider>
-      <Sidebar
-        collapsible="none"
-        className="cash-sidebar sticky top-0 h-svh shrink-0 self-start"
-      >
-        <SidebarHeader className="gap-4 p-4">
-          <div className="flex items-center justify-center">
-            <BrandLogo className="size-14 shrink-0" />
-          </div>
-          <div className="space-y-2">
-            <label
-              htmlFor="app-year"
-              className="text-xs font-medium text-sidebar-foreground/70"
-            >
-              Anno
-            </label>
-            <SelectField
-              id="app-year"
-              className="w-full"
-              value={selectedYear ?? ''}
-              disabled={!years.length}
-              onValueChange={(value) => onYearChange(Number(value))}
-              options={[
-                ...years.map((year) => ({ value: String(year), label: year })),
-              ]}
-            />
-          </div>
-        </SidebarHeader>
-        <SidebarContent className="overscroll-contain">
-          {[
-            {
-              label: 'Preventivazione',
-              keys: ['dashboard', 'quotes', 'clients', 'catalog'],
-            },
-            { label: 'Analisi finanziaria', keys: ['financial-analysis'] },
-            { label: 'Configurazione', keys: ['settings'] },
-          ].map((group) => (
-            <SidebarGroup key={group.label}>
-              <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu className="gap-1">
-                  {entries
-                    .filter((entry) => group.keys.includes(entry.key))
-                    .map(({ key, label, icon: Icon }) => (
-                      <SidebarMenuItem key={key}>
-                        <SidebarMenuButton
-                          isActive={view === key}
-                          aria-current={view === key ? 'page' : undefined}
-                          onClick={() => onView(key)}
-                        >
-                          <Icon aria-hidden="true" />
-                          <span>{label}</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    ))}
-                  {group.label === 'Analisi finanziaria' ? (
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        className={
-                          view.startsWith('bank-')
-                            ? 'font-semibold [&_svg]:text-primary'
-                            : undefined
-                        }
-                        onClick={() => onView('bank-summary')}
-                      >
-                        <ChartNoAxesCombined aria-hidden="true" />
-                        <span>Spese</span>
-                      </SidebarMenuButton>
-                      <SidebarMenuSub className="gap-1">
-                        {(
-                          [
-                            { key: 'bank-summary', label: 'Riepilogo' },
-                            { key: 'bank-movements', label: 'Movimenti' },
-                            { key: 'bank-categories', label: 'Categorie' },
-                          ] as const
-                        ).map((entry) => (
-                          <SidebarMenuSubItem key={entry.key}>
-                            <SidebarMenuSubButton
-                              render={<button type="button" />}
-                              isActive={view === entry.key}
-                              aria-current={
-                                view === entry.key ? 'page' : undefined
-                              }
-                              onClick={() => onView(entry.key)}
-                            >
-                              {entry.label}
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ))}
-                      </SidebarMenuSub>
-                    </SidebarMenuItem>
-                  ) : null}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          ))}
-        </SidebarContent>
-      </Sidebar>
-      <SidebarInset className="min-w-0">
-        <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b bg-background/95 px-6 py-3 backdrop-blur 2xl:px-8">
-          <div className="min-w-0 space-y-0.5">
-            <Breadcrumb>
-              <BreadcrumbList className="text-xs">
-                <BreadcrumbItem>{sections[view]}</BreadcrumbItem>
-                {view.startsWith('bank-') ? (
-                  <>
-                    <BreadcrumbSeparator />
-                    <BreadcrumbItem>
-                      <BreadcrumbLink
-                        render={
-                          <button
-                            type="button"
-                            onClick={() => onView('bank-summary')}
-                          />
-                        }
-                      >
-                        Spese
-                      </BreadcrumbLink>
-                    </BreadcrumbItem>
-                  </>
-                ) : null}
-              </BreadcrumbList>
-            </Breadcrumb>
-            <h1 className="text-xl font-semibold tracking-tight">
-              {titles[view]}
-            </h1>
-            {descriptions[view] ? (
-              <p className="text-sm text-muted-foreground">
-                {descriptions[view]}
-              </p>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {appState.backup?.error ||
-            appState.backup?.warning ||
-            appState.backupError ? (
-              <Button variant="outline" size="sm" onClick={onOpenBackup}>
-                <CircleAlert />
-                Backup da verificare
-              </Button>
-            ) : null}
-            <Badge
-              variant={statusCritical ? 'destructive' : 'outline'}
-              role="status"
-              className="gap-1.5"
-            >
-              <StatusIcon
-                className={
-                  appState.status === 'Salvataggio'
-                    ? 'animate-spin motion-reduce:animate-none'
-                    : undefined
-                }
-              />
-              {appState.status}
-            </Badge>
-          </div>
-        </header>
-        <Separator />
+    <SidebarProvider
+      open={sidebarOpen}
+      onOpenChange={(open) => {
+        setSidebarOpen(open);
+        try {
+          localStorage.setItem(SIDEBAR_STORAGE_KEY, String(open));
+        } catch {
+          // Only a UI preference: the toggle still works for this session.
+        }
+      }}
+      style={
+        {
+          '--sidebar-width': '14rem',
+          '--sidebar-width-icon': '2.75rem',
+        } as CSSProperties
+      }
+    >
+      <AppSidebar view={view} onView={onView} />
+      <SidebarInset className="min-w-0 ring-sidebar-border md:peer-data-[variant=inset]:shadow-none md:peer-data-[variant=inset]:ring-1">
+        <AppHeader
+          appState={appState}
+          view={view}
+          onOpenBackup={onOpenBackup}
+          years={years}
+          selectedYear={selectedYear}
+          onYearChange={onYearChange}
+        />
         <div className="mx-auto flex w-full max-w-[1720px] flex-col gap-4 p-6 2xl:p-8">
           <GlobalError appState={appState} />
           <UpdateNotice onOpenSettings={onOpenUpdates} />

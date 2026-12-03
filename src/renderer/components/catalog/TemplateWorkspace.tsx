@@ -171,7 +171,7 @@ export function TemplateWorkspace({
 
   return (
     <div className="space-y-5">
-      <div className="sticky top-16 z-10 -mx-6 flex items-center gap-4 border-y bg-background/95 px-6 py-3 backdrop-blur 2xl:-mx-8 2xl:px-8">
+      <div className="sticky top-14 z-10 -mx-6 flex items-center gap-4 border-y bg-background/95 px-6 py-3 backdrop-blur 2xl:-mx-8 2xl:px-8">
         <Button variant="ghost" size="sm" onClick={close}>
           <ArrowLeft />
           Catalogo

@@ -66,7 +66,7 @@ import { dateIt, eur, formatNumber } from '@/lib/format';
 import { bankBrands } from '@/lib/bank-brands';
 
 type Outflows = FinancialOverview['outflows'];
-/** Set while the Movimenti tab is open, with the filters it was opened with. */
+/** Set while the Dettaglio spese tab is open, with the filters it was opened with. */
 interface ExpenseDetail {
   kind?: OutflowKind;
   category?: string;
@@ -676,7 +676,7 @@ function ExpenseSummary({
 }) {
   const [range, setRange] = useState<MonthRange>();
   const [selected, setSelected] = useState<string[]>();
-  // In history: the mouse back button returns from Movimenti (see useHistoryState).
+  // In history: the mouse back button returns from Dettaglio spese (see useHistoryState).
   const [detail, setDetail] = useHistoryState<ExpenseDetail | undefined>(
     'expenseDetail',
     undefined,
@@ -751,7 +751,7 @@ function ExpenseSummary({
         >
           <TabsList>
             <TabsTrigger value="summary">Riepilogo</TabsTrigger>
-            <TabsTrigger value="movements">Movimenti</TabsTrigger>
+            <TabsTrigger value="movements">Dettaglio spese</TabsTrigger>
           </TabsList>
         </Tabs>
         <PeriodTimeline year={o.year} range={range} onChange={setRange} />
@@ -768,7 +768,7 @@ function ExpenseSummary({
       {detail ? (
         <Card className="min-w-0">
           <CardHeader>
-            <CardTitle>Movimenti di Spesa · {period}</CardTitle>
+            <CardTitle>Dettaglio spese · {period}</CardTitle>
           </CardHeader>
           <CardContent>
             <OutflowsTable
@@ -908,7 +908,7 @@ export function BankSummaryView({
 }) {
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  // Same overview as Panoramica Finanziaria: outflows and collections share one source.
+  // Same overview as Situazione finanziaria: outflows and collections share one source.
   const overview = useMemo(
     () =>
       year === undefined
