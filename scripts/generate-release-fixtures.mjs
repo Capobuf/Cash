@@ -12,7 +12,7 @@ import { build } from 'esbuild';
 // One release per distributed SQLite storage version.
 const tags = process.argv.slice(2).length
   ? process.argv.slice(2)
-  : ['v0.1.1', 'v0.1.7'];
+  : ['v0.1.1', 'v0.1.7', 'v0.1.8'];
 
 const entry = `
 import { writeFile } from 'node:fs/promises';

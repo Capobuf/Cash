@@ -141,31 +141,65 @@ describe('compatibilità con le release distribuite', () => {
     15000,
   );
 
-  it('ripristina un backup di v0.1.7 migrando solo la copia temporanea', async () => {
-    const source = join(root, 'backup.sqlite');
-    await copyFile(release('v0.1.7', 'backup.sqlite'), source);
-    const bytes = await readFile(source);
-    const before = JSON.parse(
-      await readFile(release('v0.1.7', 'document.json'), 'utf8'),
-    ) as CashDocument;
-    const backups = new BackupManager({
-      current: () => null,
-      dirty: () => false,
-      blocked: () => false,
-      defaultDestination: join(root, 'backups'),
-      stagingRoot: join(root, 'staging'),
-      changed: () => undefined,
-    });
-    const staged = unwrap(await backups.stageRestore(source));
-    expect(staged.inspection.storageVersion).toBe(STORAGE_VERSION);
-    const restored = unwrap(
-      await restoreArchiveCopy(staged.path, join(root, 'Cash.sqlite')),
+  // A current release is not migrated: when STORAGE_VERSION changes, move it
+  // to the migration cases above.
+  it('apre un archivio v0.1.8 senza migrarlo e ne riconosce la copia di sessione', async () => {
+    const path = join(root, 'Cash.sqlite');
+    await copyFile(release('v0.1.8', 'archive.sqlite'), path);
+    const sessions = release('v0.1.8', 'Cash-Sicurezza/archive');
+    const [session] = await readdir(sessions);
+    await mkdir(safetyFolder(path), { recursive: true });
+    await copyFile(
+      join(sessions, session!),
+      join(safetyFolder(path), session!),
     );
-    await backups.releaseRestore(staged.path);
-    expect(content(restored.document)).toEqual(content(migrated(before)));
-    expect(restored.token.documentId).toBe(before.documentId);
-    expect(await readFile(source)).toEqual(bytes);
+    const before = JSON.parse(
+      await readFile(release('v0.1.8', 'document.json'), 'utf8'),
+    ) as CashDocument;
+    const opened = unwrap(await openArchive(path));
+    expect(opened.storageVersion).toBe(STORAGE_VERSION);
+    expect(opened.document).toEqual(before);
+    expect((await listLocalCopies(path)).map((copy) => copy.reason)).toEqual([
+      'session',
+    ]);
+    const changed = structuredClone(opened.document!);
+    changed.settings.fuelTerritory = 'Umbria';
+    expect(
+      unwrap(await saveArchive(path, changed, opened.token)).token.revision,
+    ).toBe(before.revision + 1);
   });
+
+  it.each([
+    ['v0.1.7', migrated],
+    ['v0.1.8', (document: CashDocument) => document],
+  ] as const)(
+    'ripristina un backup di %s lavorando solo sulla copia temporanea',
+    async (tag, expected) => {
+      const source = join(root, 'backup.sqlite');
+      await copyFile(release(tag, 'backup.sqlite'), source);
+      const bytes = await readFile(source);
+      const before = JSON.parse(
+        await readFile(release(tag, 'document.json'), 'utf8'),
+      ) as CashDocument;
+      const backups = new BackupManager({
+        current: () => null,
+        dirty: () => false,
+        blocked: () => false,
+        defaultDestination: join(root, 'backups'),
+        stagingRoot: join(root, 'staging'),
+        changed: () => undefined,
+      });
+      const staged = unwrap(await backups.stageRestore(source));
+      expect(staged.inspection.storageVersion).toBe(STORAGE_VERSION);
+      const restored = unwrap(
+        await restoreArchiveCopy(staged.path, join(root, 'Cash.sqlite')),
+      );
+      await backups.releaseRestore(staged.path);
+      expect(content(restored.document)).toEqual(content(expected(before)));
+      expect(restored.token.documentId).toBe(before.documentId);
+      expect(await readFile(source)).toEqual(bytes);
+    },
+  );
 });
 
 describe('migrazioni', () => {

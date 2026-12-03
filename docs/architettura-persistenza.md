@@ -164,7 +164,7 @@ sono stati rimossi.
 ## Verifica
 
 - `tests/fixtures/releases/`: archivi e backup generati dalle release
-  distribuite v0.1.1 e v0.1.7 (`scripts/generate-release-fixtures.mjs`, che
+  distribuite v0.1.1, v0.1.7 e v0.1.8 (`scripts/generate-release-fixtures.mjs`, che
   esegue il codice di ciascun tag in un worktree temporaneo).
 - `npm run test:compatibility`: riproduzioni dei problemi dell'audit e
   compatibilità con le release; passo bloccante in entrambi i workflow, prima
