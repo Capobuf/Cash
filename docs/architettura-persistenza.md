@@ -15,7 +15,7 @@ Questo documento registra le decisioni prese nella revisione della persistenza
 
 Una nuova release non migra il database se `STORAGE_VERSION` non cambia.
 Release distribuite: v0.1.0–v0.1.1 → storage 1 / schema 11; v0.1.2–v0.1.7 →
-storage 2 / schema 12; corrente → storage 7 / schema 13.
+storage 2 / schema 12; v0.1.8 → storage 7 / schema 13.
 
 ## Decisioni
 
