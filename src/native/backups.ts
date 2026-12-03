@@ -903,9 +903,7 @@ export class BackupManager {
           const remote = await this.scan(config, token.documentId);
           this.state.entries = [
             ...remote,
-            ...this.state.entries.filter(
-              (item) => item.kind === 'safety' || item.kind === 'legacy',
-            ),
+            ...this.state.entries.filter((item) => item.kind === 'safety'),
           ].sort(
             (a, b) =>
               b.completedAt.localeCompare(a.completedAt) ||

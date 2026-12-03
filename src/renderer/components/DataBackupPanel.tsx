@@ -69,15 +69,13 @@ const kindLabel = (entry: BackupEntry): string =>
     ? 'Automatico'
     : entry.kind === 'manual'
       ? 'Manuale'
-      : entry.kind === 'legacy'
-        ? 'Copia precedente'
-        : entry.reason === 'migration'
-          ? 'Sicurezza, prima di un aggiornamento dati'
-          : entry.reason === 'restore'
-            ? 'Sicurezza, prima di un ripristino'
-            : entry.reason === 'quarantine'
-              ? 'Archivio messo in quarantena'
-              : 'Sicurezza, inizio sessione';
+      : entry.reason === 'migration'
+        ? 'Sicurezza, prima di un aggiornamento dati'
+        : entry.reason === 'restore'
+          ? 'Sicurezza, prima di un ripristino'
+          : entry.reason === 'quarantine'
+            ? 'Archivio messo in quarantena'
+            : 'Sicurezza, inizio sessione';
 const date = (value?: string | null) =>
   value ? new Date(value).toLocaleString('it-IT') : '—';
 

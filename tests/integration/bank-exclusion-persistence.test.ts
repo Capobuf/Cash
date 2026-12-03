@@ -1,5 +1,4 @@
-import { legacyDocument } from '../fixtures/sqlite-document';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,14 +9,12 @@ import {
 } from '../../src/domain/model';
 import {
   createArchive,
-  importJsonArchive,
   closeAllArchives,
   openArchive,
   restoreArchiveCopy,
   saveArchive,
 } from '../../src/native/persistence';
 import { listLocalCopies } from '../../src/native/safety-copies';
-import { previewMigration } from '../../src/native/legacy-import';
 import { isBankExpenseExcluded } from '../../src/domain/bank-expenses';
 
 function fixture() {
@@ -48,39 +45,19 @@ function fixture() {
   return doc;
 }
 
-describe('migrazione e persistenza delle esclusioni nello schema 11', () => {
-  it('richiede migrazione esplicita 10 → 11, conserva backup e dati senza introdurre esclusioni', async () => {
+describe('persistenza delle esclusioni', () => {
+  it('crea e riapre l’archivio conservando i dati senza introdurre esclusioni', async () => {
     const document = fixture();
-    const legacy = { ...legacyDocument(document, 10) };
     const path = join(
       await mkdtemp(join(tmpdir(), 'cash-schema11-')),
-      'Cash.json',
+      'Cash.sqlite',
     );
-    const bytes = JSON.stringify(legacy, null, 2);
-    await writeFile(path, bytes);
-    expect(await openArchive(path)).toMatchObject({
-      ok: false,
-      error: { code: 'MIGRATION_REQUIRED' },
-    });
-    const preview = await previewMigration(path);
-    expect(preview).toMatchObject({
-      ok: true,
-      value: { fromVersion: 10, toVersion: 13, blockers: [] },
-    });
-    if (!preview.ok) throw new Error(preview.error.message);
-    expect(preview.value.changes).toEqual([
-      expect.stringContaining('non esclude automaticamente'),
-      expect.stringContaining('progressivo'),
-      expect.stringContaining('addebiti con importo negativo'),
-    ]);
-    expect(await readFile(path, 'utf8')).toBe(bytes);
-    const migrated = await importJsonArchive(path, `${path}.sqlite`);
-    if (!migrated.ok) throw new Error(migrated.error.message);
-    expect(migrated.value.document).toEqual(document);
-    expect(await readFile(path, 'utf8')).toBe(bytes);
-    expect(await openArchive(`${path}.sqlite`)).toEqual(migrated);
+    const created = await createArchive(path, document);
+    if (!created.ok) throw new Error(created.error.message);
+    expect(created.value.document).toEqual(document);
+    expect(await openArchive(path)).toEqual(created);
     expect(
-      migrated.value.document!.bankExpenses.every(
+      created.value.document!.bankExpenses.every(
         (row) =>
           !isBankExpenseExcluded(
             row,
@@ -89,11 +66,11 @@ describe('migrazione e persistenza delle esclusioni nello schema 11', () => {
           ),
       ),
     ).toBe(true);
-    expect(migrated.value.document!.bankExpenses[0]).not.toHaveProperty(
+    expect(created.value.document!.bankExpenses[0]).not.toHaveProperty(
       'excludedFromCalculations',
     );
     expect(
-      migrated.value.document!.bankExpenseCategories.every(
+      created.value.document!.bankExpenseCategories.every(
         (category) => !Object.hasOwn(category, 'excludedFromCalculations'),
       ),
     ).toBe(true);

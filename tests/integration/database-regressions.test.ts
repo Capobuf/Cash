@@ -1,12 +1,5 @@
-// Reproductions of the persistence problems found in the audit (issues 4.1-4.5).
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+// Reproductions of the persistence problems found in the audit (issues 4.3-4.5).
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,7 +16,6 @@ import {
   saveArchive,
 } from '../../src/native/persistence';
 import type { ArchiveSession } from '../../src/shared/archive';
-import { isRestorable } from '../../src/shared/backup';
 import { listLocalCopies } from '../../src/native/safety-copies';
 
 const native = vi.hoisted(() => ({ directory: '' }));
@@ -47,8 +39,6 @@ const manager = () =>
     stagingRoot: join(root, 'staging'),
     changed: () => undefined,
   });
-const release = (tag: string, file: string) =>
-  join(__dirname, '..', 'fixtures', 'releases', tag, file);
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'cash-regressions-'));
@@ -58,43 +48,6 @@ beforeEach(async () => {
 afterEach(async () => {
   closeAllArchives();
   await rm(root, { recursive: true, force: true });
-});
-
-it('4.1 lists a backup made by v0.1.7 as restorable, not as invalid', async () => {
-  const path = join(root, 'Cash.sqlite');
-  await copyFile(release('v0.1.7', 'archive.sqlite'), path);
-  current = unwrap(await openArchive(path));
-  const backups = manager();
-  unwrap(await backups.refresh());
-  const { installationId } = backups.snapshot.config!;
-  const folder = join(
-    root,
-    'backups',
-    'Cash-Backups',
-    installationId,
-    current.token.documentId,
-  );
-  await mkdir(folder, { recursive: true });
-  const name = `Cash-20261101T100000000Z-rev2-${crypto.randomUUID()}.sqlite`;
-  await copyFile(release('v0.1.7', 'backup.sqlite'), join(folder, name));
-  const entry = unwrap(await backups.refresh()).entries.find(
-    (item) => item.id === name,
-  )!;
-  expect(entry.status).toBe('needs-migration');
-  expect(isRestorable(entry)).toBe(true);
-});
-
-it('4.2 keeps the SQLite cause of a failed migration', async () => {
-  const path = join(root, 'Cash.sqlite');
-  await copyFile(release('v0.1.7', 'archive.sqlite'), path);
-  const db = new DatabaseSync(path);
-  // Storage v6 refuses amounts that are not positive two-decimal strings.
-  db.exec("UPDATE bank_expenses SET amount='12.5'");
-  db.close();
-  const opened = await openArchive(path);
-  expect(opened.ok).toBe(false);
-  if (opened.ok) return;
-  expect(opened.error.details?.join('\n')).toContain('CHECK constraint failed');
 });
 
 it('4.3 saves even when the local recovery copy cannot be written', async () => {

@@ -232,56 +232,19 @@ describe('schema archivio corrente', () => {
       }).success,
     ).toBe(false);
   });
-  it('inizializza solo raccolte bancarie assenti, senza mascherare valori corrotti', () => {
+  it('rifiuta raccolte bancarie assenti o corrotte', () => {
     const document = createEmptyDocument();
-    expect(
-      cashDocumentSchema.parse({
-        ...document,
-        bankExpenses: undefined,
-        bankExpenseRules: undefined,
-      }),
-    ).toEqual(document);
     for (const field of [
+      'bankAccounts',
       'bankExpenses',
       'bankExpenseCategories',
       'bankExpenseRules',
     ]) {
-      for (const value of [null, {}, 'invalid'])
+      for (const value of [undefined, null, {}, 'invalid'])
         expect(
           cashDocumentSchema.safeParse({ ...document, [field]: value }).success,
         ).toBe(false);
     }
-  });
-  it('conserva categorie manuali vecchie e nuove e rifiuta riferimenti legacy invalidi', () => {
-    const document = createEmptyDocument();
-    const first = { ...meta(), name: 'Uno' };
-    const second = { ...meta(), name: 'Due' };
-    document.bankExpenseCategories = [
-      first,
-      second,
-      ...document.bankExpenseCategories,
-    ];
-    const row = {
-      ...meta(),
-      date: '2026-01-01',
-      description: 'Test',
-      amount: '1.00',
-    };
-    const parse = (fields: Record<string, unknown>) =>
-      cashDocumentSchema.safeParse({
-        ...document,
-        bankExpenses: [{ ...row, ...fields }],
-      });
-    const merged = parse({ categoryId: first.id, categoryIds: [second.id] });
-    expect(merged.success && merged.data.bankExpenses[0]?.categoryIds).toEqual([
-      second.id,
-      first.id,
-    ]);
-    for (const categoryId of [null, 'invalid', meta().id])
-      expect(parse({ categoryId }).success).toBe(false);
-    expect(parse({ categoryId: first.id, categoryIds: null }).success).toBe(
-      false,
-    );
   });
   it('accetta coordinate risolte valide e rifiuta precisioni oltre i limiti', () => {
     const document = createEmptyDocument();

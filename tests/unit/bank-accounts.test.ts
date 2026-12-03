@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   bankAccountDeletionError,
-  bankAccountLabel,
   mergeCoverage,
   prepareBankAccount,
 } from '../../src/domain/bank-accounts';
@@ -40,27 +39,15 @@ describe('conti bancari', () => {
       ok: true,
       value: { name: 'Revolut', bank: 'Revolut' },
     });
-    // A legacy account with a custom name takes the bank's name when edited.
-    fineco.name = 'Fineco Business';
     expect(prepareBankAccount(document, 'Fineco', fineco.id)).toMatchObject({
       ok: true,
       value: { id: fineco.id, name: 'Fineco', bank: 'Fineco' },
     });
-    expect(bankAccountLabel(fineco)).toBe('Fineco');
-    // A legacy account without a bank keeps its old name until one is chosen.
-    const legacy = { ...meta(), name: 'Conto vecchio' };
-    document.bankAccounts.push(legacy);
-    expect(bankAccountLabel(legacy)).toBe('Conto vecchio');
-    expect(prepareBankAccount(document, 'Fineco', legacy.id).ok).toBe(false);
-    expect(prepareBankAccount(document, 'Revolut', legacy.id).ok).toBe(true);
   });
 
-  it('la banca si sceglie per un conto storico, ma non cambia dopo il primo import', () => {
+  it('la banca non cambia dopo il primo import', () => {
     const { document, fineco } = fixture();
-    delete fineco.bank;
     document.bankExpenses = [expense('2026-11-21', fineco.id)];
-    expect(prepareBankAccount(document, 'Revolut', fineco.id).ok).toBe(true);
-    fineco.bank = 'Fineco';
     expect(prepareBankAccount(document, 'Revolut', fineco.id)).toMatchObject({
       ok: false,
       error: { message: expect.stringContaining('primo import') },

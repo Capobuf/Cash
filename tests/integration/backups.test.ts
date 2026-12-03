@@ -29,7 +29,6 @@ import * as persistence from '../../src/native/persistence';
 import { readPreferences } from '../../src/native/preferences';
 import type { ArchiveSession } from '../../src/shared/archive';
 import type { BackupState } from '../../src/shared/backup';
-import { downgradeToStorageV2 } from '../fixtures/storage-v2';
 import { listLocalCopies } from '../../src/native/safety-copies';
 
 const native = vi.hoisted(() => ({ directory: '' }));
@@ -761,33 +760,3 @@ it.each(['corrupt', 'foreign', 'future'] as const)(
     expect(await readFile(source)).toEqual(bytes);
   },
 );
-
-it('applies the existing SQLite migration only on the restore staging copy', async () => {
-  unwrap(await manager.run());
-  const source = manager.snapshot.latest!.path;
-  const token = current!.token;
-  const db = new DatabaseSync(source);
-  try {
-    downgradeToStorageV2(db);
-    db.exec(`BEGIN IMMEDIATE;
-    CREATE TABLE old_quotes (id TEXT PRIMARY KEY, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, position INTEGER NOT NULL, date TEXT NOT NULL, payload TEXT NOT NULL) STRICT;
-    INSERT INTO old_quotes SELECT id, createdAt, updatedAt, position, date, payload FROM quotes;
-    DROP TABLE quotes; ALTER TABLE old_quotes RENAME TO quotes; CREATE INDEX quotes_date ON quotes(date);
-    ALTER TABLE archive_metadata DROP COLUMN nextQuoteNumber;
-    UPDATE archive_metadata SET schemaVersion=11; PRAGMA user_version=1; COMMIT;`);
-  } finally {
-    db.close();
-  }
-  const bytes = await readFile(source);
-  const staged = unwrap(await manager.stageRestore(source));
-  expect(staged.inspection.storageVersion).toBe(7);
-  expect(staged.inspection.header.schemaVersion).toBe(13);
-  const restored = unwrap(
-    await restoreArchiveCopy(
-      staged.path,
-      join(root, 'migrated-restore.sqlite'),
-    ),
-  );
-  expect(restored.token).toEqual(after(token));
-  expect(await readFile(source)).toEqual(bytes);
-});

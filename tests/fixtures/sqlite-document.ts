@@ -90,7 +90,6 @@ export function comprehensiveDocument(): CashDocument {
         contributionsPercentage: '26.0700',
         defaultVat: { id: '0', value: 0, description: '' },
       },
-      legacyReferences: { companyId: 'old', productId: 'legacy' },
       lastVerification: {
         at: document.createdAt,
         result: 'error',
@@ -345,26 +344,4 @@ export function comprehensiveDocument(): CashDocument {
     ],
   };
   return document;
-}
-
-export function legacyDocument(
-  document: CashDocument,
-  schemaVersion: number,
-): Record<string, unknown> {
-  if (schemaVersion >= 13) return { ...document, schemaVersion };
-  // Before schema 13 the register held only expenses, as positive amounts.
-  const positive = {
-    ...document,
-    schemaVersion,
-    bankExpenses: document.bankExpenses.map((expense) => ({
-      ...expense,
-      amount: expense.amount.replace(/^-/, ''),
-    })),
-  };
-  if (schemaVersion >= 12) return positive;
-  const { nextQuoteNumber: _next, ...legacy } = positive;
-  return {
-    ...legacy,
-    quotes: document.quotes.map(({ number: _number, ...quote }) => quote),
-  };
 }

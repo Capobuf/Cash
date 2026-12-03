@@ -373,7 +373,7 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
-  it('non importa in sola lettura, durante un conflitto o da un conto senza banca', async () => {
+  it('non importa in sola lettura, durante un conflitto o da un conto inesistente', async () => {
     const { state, importFile } = setup();
     state.session!.readOnly = true;
     await state.importBankExpenses(account.id);
@@ -390,10 +390,6 @@ describe('import con riepilogo e autosalvataggio dei movimenti', () => {
     expect(state.bankImportPreview).toBeNull();
     state.status = 'Salvato';
     importFile.mockClear();
-    state.mutate((document) => {
-      delete document.bankAccounts[0]!.bank;
-    });
-    await state.importBankExpenses(account.id);
     await state.importBankExpenses(meta().id);
     expect(importFile).not.toHaveBeenCalled();
     expect(state.error?.code).toBe('VALIDATION');

@@ -22,7 +22,6 @@ import {
   isBankExpenseExcluded,
   matchingBankRules,
 } from '../../domain/bank-expenses';
-import { bankAccountLabel } from '../../domain/bank-accounts';
 import { deleteBankExpenses } from '../../domain/bank-expense-editing';
 import { d, money } from '../../domain/decimal';
 import {
@@ -150,7 +149,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
     { value: 'all', label: 'Tutti i conti' },
     ...doc.bankAccounts.map((entry) => ({
       value: entry.id,
-      label: bankAccountLabel(entry),
+      label: entry.bank,
     })),
     ...(doc.bankExpenses.some((expense) => !expense.accountId)
       ? [{ value: 'none', label: 'Senza conto' }]
@@ -499,7 +498,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 header: 'Conto',
                 value: (expense) => {
                   const entry = accounts.get(expense.accountId ?? '');
-                  return entry ? bankAccountLabel(entry) : '';
+                  return entry?.bank ?? '';
                 },
                 // Logos alone are narrower than the header.
                 headClassName: 'min-w-24',
@@ -510,16 +509,14 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                     return (
                       <span className="text-muted-foreground">Senza conto</span>
                     );
-                  const brand = entry.bank ? bankBrands[entry.bank] : undefined;
-                  return brand ? (
+                  const brand = bankBrands[entry.bank];
+                  return (
                     <img
                       src={brand.logo}
-                      alt={bankAccountLabel(entry)}
-                      title={bankAccountLabel(entry)}
+                      alt={entry.bank}
+                      title={entry.bank}
                       className={cn('w-auto', brand.rowLogo)}
                     />
-                  ) : (
-                    bankAccountLabel(entry)
                   );
                 },
               },

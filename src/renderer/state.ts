@@ -19,7 +19,6 @@ import type { BackupState } from '../shared/backup';
 import type { DatabaseState } from '../shared/database';
 import {
   applyBankImport,
-  bankAccountLabel,
   bankPeriodProblem,
   planBankImport,
   type BankImportPlan,
@@ -244,12 +243,10 @@ export class AppState {
     const account = this.document.bankAccounts.find(
       (entry) => entry.id === accountId,
     );
-    if (!account?.bank) {
+    if (!account) {
       this.setError({
         code: 'VALIDATION',
-        message: account
-          ? 'Scegli prima la banca del conto in Impostazioni → Conti bancari.'
-          : 'Scegli un conto esistente prima di importare.',
+        message: 'Scegli un conto esistente prima di importare.',
       });
       return;
     }
@@ -385,7 +382,7 @@ export class AppState {
     const saved = this.isSaved();
     this.bankExpenseImportSummary = {
       status: saved ? 'saved' : 'unsaved',
-      accountName: bankAccountLabel(account),
+      accountName: account.bank,
       ...result!,
       present: plan.present,
       skipped: statement.skipped,
@@ -394,7 +391,7 @@ export class AppState {
     const pendingText = pending ? ` · ${pending} non definitivi` : '';
     toast.add({
       type: saved ? 'success' : 'error',
-      title: `${saved ? 'Importazione completata' : 'Importazione non salvata'} · ${bankAccountLabel(account)}`,
+      title: `${saved ? 'Importazione completata' : 'Importazione non salvata'} · ${account.bank}`,
       description: `${result!.added} movimenti importati · ${plan.present} già presenti${pendingText}.${saved ? '' : ' Risolvi l’errore di salvataggio prima di chiudere l’archivio.'}`,
     });
     this.emit();
@@ -410,11 +407,11 @@ export class AppState {
     if (account) {
       this.bankExpenseImportSummary = {
         status: 'cancelled',
-        accountName: bankAccountLabel(account),
+        accountName: account.bank,
       };
       toast.add({
         type: 'info',
-        title: `Importazione annullata · ${bankAccountLabel(account)}`,
+        title: `Importazione annullata · ${account.bank}`,
         description: 'Nessun movimento importato.',
       });
     }

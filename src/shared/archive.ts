@@ -24,13 +24,6 @@ export interface ArchiveInspection {
   size: number;
 }
 
-export interface MigrationPreview {
-  fromVersion: number;
-  toVersion: number;
-  changes: string[];
-  blockers: string[];
-}
-
 export interface ArchiveStorage {
   create(path: string, document: CashDocument): Promise<Result<ArchiveSession>>;
   open(path: string): Promise<Result<ArchiveSession>>;
@@ -43,10 +36,6 @@ export interface ArchiveStorage {
   recovery(
     path: string,
     document: CashDocument,
-  ): Promise<Result<ArchiveSession>>;
-  importJson(
-    source: string,
-    destination: string,
   ): Promise<Result<ArchiveSession>>;
   close(path: string): void;
 }

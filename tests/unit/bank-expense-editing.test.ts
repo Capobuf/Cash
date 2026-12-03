@@ -187,7 +187,7 @@ describe('creazione, modifica ed operazioni multiple sulle spese', () => {
 
   it('conserva fonte di import e verso del movimento modificando descrizione e importo', () => {
     const { doc } = fixture();
-    const account = { ...meta(), name: 'Conto' };
+    const account = { ...meta(), name: 'Fineco', bank: 'Fineco' as const };
     doc.bankAccounts = [account];
     const source = {
       date: '2026-01-01',

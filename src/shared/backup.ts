@@ -18,7 +18,7 @@ export type CopyStatus =
   | 'unavailable'
   | 'damaged'
   | 'pending';
-export type CopyKind = 'automatic' | 'manual' | 'safety' | 'legacy';
+export type CopyKind = 'automatic' | 'manual' | 'safety';
 export interface BackupEntry {
   id: string;
   path: string;

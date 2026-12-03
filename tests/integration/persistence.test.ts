@@ -3,16 +3,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  createEmptyDocument,
-  createFiscalPreset2026,
-  meta,
-  type Result,
-} from '../../src/domain/model';
+import { createEmptyDocument, meta, type Result } from '../../src/domain/model';
 import {
   archiveWarnings,
   createArchive,
-  importJsonArchive,
   closeAllArchives,
   closeArchive,
   inspectArchive,
@@ -21,13 +15,9 @@ import {
   saveArchive,
   saveRecoveryCopy,
 } from '../../src/native/persistence';
-import { previewMigration } from '../../src/native/legacy-import';
 import { runSchemaMigrations } from '../../src/native/sqlite-migrations';
 import { listLocalCopies } from '../../src/native/safety-copies';
-import {
-  comprehensiveDocument,
-  legacyDocument,
-} from '../fixtures/sqlite-document';
+import { comprehensiveDocument } from '../fixtures/sqlite-document';
 import { addQuote } from '../../src/domain/quotes';
 import { snapshotSite } from '../../src/domain/locations';
 
@@ -87,78 +77,15 @@ it('riapre le sedi locali del cliente mantenendo il preventivo e la sede scelta'
   expect(reopened.quotes[0]!.mainSite?.sourceId).toBe(changed.sites[0]!.id);
 });
 
-describe('importazione JSON read-only', () => {
-  it.each(Array.from({ length: 12 }, (_, index) => index + 1))(
-    'importa schema %s senza alterare originale o backup',
-    async (schemaVersion) => {
-      const dir = await directory();
-      const source = join(dir, 'Cash.json');
-      const destination = join(dir, 'Cash.sqlite');
-      const document = createEmptyDocument();
-      document.revision = 42;
-      const legacy = legacyDocument(document, schemaVersion);
-      const bytes = JSON.stringify(legacy, null, 2);
-      const oldBackup = join(dir, 'Cash.backup.json');
-      await writeFile(source, bytes);
-      await writeFile(oldBackup, 'preexisting backup');
-      expect(await openArchive(source)).toMatchObject({
-        ok: false,
-        error: { code: 'MIGRATION_REQUIRED' },
-      });
-      expect(unwrap(await previewMigration(source)).blockers).toEqual([]);
-      const imported = unwrap(await importJsonArchive(source, destination));
-      expect(imported.document).toMatchObject({
-        documentId: document.documentId,
-        revision: 42,
-        createdAt: document.createdAt,
-        updatedAt: document.updatedAt,
-      });
-      expect(await readFile(source, 'utf8')).toBe(bytes);
-      expect(await readFile(oldBackup, 'utf8')).toBe('preexisting backup');
-      const saved = unwrap(
-        await saveArchive(destination, imported.document!, imported.token),
-      );
-      expect(saved.token.revision).toBe(43);
-      const existingBytes = await readFile(destination);
-      const recoveryPoint = await sessionCopy(destination);
-      const sqliteBackup = await readFile(recoveryPoint);
-      expect(await importJsonArchive(source, destination)).toMatchObject({
-        ok: false,
-        error: {
-          code: 'CONFLICT',
-          field: 'path',
-          message: expect.stringContaining('esiste già'),
-          action: expect.stringContaining('Scegli un altro nome'),
-        },
-      });
-      expect(await readFile(source, 'utf8')).toBe(bytes);
-      expect(await readFile(oldBackup, 'utf8')).toBe('preexisting backup');
-      expect(await readFile(destination)).toEqual(existingBytes);
-      expect(await readFile(recoveryPoint)).toEqual(sqliteBackup);
-      expect((await readdir(dir)).some((name) => name.endsWith('.tmp'))).toBe(
-        false,
-      );
-      closeArchive(destination);
-      expect(unwrap(await openArchive(destination)).document).toEqual(
-        saved.document,
-      );
-    },
-    // The Windows CI runner is several times slower on SQLite file I/O.
-    10000,
-  );
-
+describe('round-trip SQLite del documento', () => {
   it('verifica il round-trip integrale di optional, decimali, snapshot, varianti, esportazioni e relazioni', async () => {
-    const dir = await directory();
-    const source = join(dir, 'source.json');
-    const destination = join(dir, 'Cash.sqlite');
+    const destination = join(await directory(), 'Cash.sqlite');
     const document = comprehensiveDocument();
-    const bytes = JSON.stringify(document);
-    await writeFile(source, bytes);
-    const imported = unwrap(await importJsonArchive(source, destination));
-    expect(imported.document).toEqual(document);
+    document.revision = 1;
+    const created = unwrap(await createArchive(destination, document));
+    expect(created.document).toEqual(document);
     closeArchive(destination);
     expect(unwrap(await openArchive(destination)).document).toEqual(document);
-    expect(await readFile(source, 'utf8')).toBe(bytes);
     const db = new DatabaseSync(destination, { readOnly: true });
     try {
       expect(
@@ -225,81 +152,6 @@ describe('importazione JSON read-only', () => {
       expect(removed.document).not.toHaveProperty('fiscalPaymentOverrides');
     },
   );
-
-  it('riusa la trasformazione legacy del consumo e delle conferme fiscali', async () => {
-    const document = createEmptyDocument();
-    const profile = createFiscalPreset2026();
-    const fiscal: Record<string, unknown> = {
-      ...profile.fiscal,
-      substituteTaxRate: '15',
-    };
-    for (const key of [
-      'activityPhase',
-      'reducedEligibilityConfirmed',
-      'ordinaryApplicabilityConfirmed',
-      'reducedSubstituteTaxRate',
-      'ordinarySubstituteTaxRate',
-    ])
-      delete fiscal[key];
-    const dir = await directory();
-    const source = join(dir, 'legacy.json');
-    await writeFile(
-      source,
-      JSON.stringify({
-        ...legacyDocument(document, 1),
-        profiles: [{ ...profile, confirmed: true, fiscal }],
-        settings: { ficCompanyId: '10', ficConsultingProductId: '20' },
-        vehicles: [
-          {
-            ...meta(),
-            name: 'Auto',
-            fuel: 'Benzina',
-            consumption: '5.00',
-            consumptionUnit: 'l/100km',
-            annualKm: '10000',
-            annualInsurance: '0.00',
-            annualTax: '0.00',
-            annualMaintenance: '0.00',
-          },
-        ],
-      }),
-    );
-    const imported = unwrap(
-      await importJsonArchive(source, join(dir, 'Cash.sqlite')),
-    );
-    expect(imported.document!.vehicles[0]).toMatchObject({
-      consumption: '20.00',
-      consumptionUnit: 'km/l',
-    });
-    expect(imported.document!.profiles[0]!.confirmed).toBe(false);
-    expect(imported.document!.settings.fic).toEqual({
-      enabled: false,
-      legacyReferences: { companyId: '10', productId: '20' },
-    });
-  });
-
-  it.each([
-    { localClients: [{ ...meta(), name: 'Locale' }] },
-    { sites: [{ ...meta(), name: 'Sede', oneWayKm: '20' }] },
-    { quotes: [{ ...meta(), client: { source: 'local' } }] },
-    { quotes: [{ items: [{ subItems: [{ kind: 'travel' }] }] }] },
-  ])('blocca dati legacy ambigui senza creare file: %j', async (ambiguous) => {
-    const dir = await directory();
-    const source = join(dir, 'legacy.json');
-    const bytes = JSON.stringify({
-      ...legacyDocument(createEmptyDocument(), 3),
-      ...ambiguous,
-    });
-    await writeFile(source, bytes);
-    expect(
-      unwrap(await previewMigration(source)).blockers.length,
-    ).toBeGreaterThan(0);
-    expect(
-      await importJsonArchive(source, join(dir, 'Cash.sqlite')),
-    ).toMatchObject({ ok: false, error: { code: 'MIGRATION_REQUIRED' } });
-    expect(await readFile(source, 'utf8')).toBe(bytes);
-    expect(await readdir(dir)).toEqual(['legacy.json']);
-  });
 });
 
 describe('transazioni, revisioni, backup e recovery', () => {

@@ -24,7 +24,6 @@ import type {
   ConcurrencyToken,
 } from '../shared/archive';
 import type { CopyStatus } from '../shared/backup';
-import { inspectJsonArchive, readLegacyDocument } from './legacy-import';
 import { migrationAvailable, runSchemaMigrations } from './sqlite-migrations';
 import { quoteNumberingError } from '../domain/quotes';
 import {
@@ -166,17 +165,12 @@ export async function openArchive(
     } finally {
       await handle.close();
     }
-    if (signature.toString('utf8') !== 'SQLite format 3\0') {
-      const legacy = await inspectJsonArchive(path);
-      return legacy.ok
-        ? err({
-            code: 'MIGRATION_REQUIRED',
-            source: 'archive',
-            message:
-              'L’archivio JSON deve essere importato in un nuovo SQLite. L’originale verrà conservato.',
-          })
-        : legacy;
-    }
+    if (signature.toString('utf8') !== 'SQLite format 3\0')
+      return err({
+        code: 'VALIDATION',
+        source: 'archive',
+        message: 'Il file non è un archivio Cash SQLite.',
+      });
     if (/^(\\\\|\/\/)/.test(path))
       return err({
         code: 'VALIDATION',
@@ -337,35 +331,6 @@ export async function createArchive(
     return failure(
       cause,
       'Creazione atomica non riuscita. Nessun file preesistente è stato sovrascritto.',
-    );
-  }
-}
-
-export async function importJsonArchive(
-  source: string,
-  destination: string,
-): Promise<Result<ArchiveSession>> {
-  const valid = localPath(destination);
-  if (!valid.ok) return valid;
-  const document = await readLegacyDocument(source);
-  if (!document.ok) return document;
-  try {
-    await writeNew(destination, document.value);
-    return await openArchive(destination);
-  } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code === 'EEXIST')
-      return err({
-        code: 'CONFLICT',
-        source: 'archive',
-        field: 'path',
-        message:
-          'Il file di destinazione esiste già e non è stato sovrascritto.',
-        action:
-          'Scegli un altro nome per importare il JSON oppure usa Apri archivio per aprire lo SQLite esistente. L’originale JSON e i suoi backup sono stati conservati.',
-      });
-    return failure(
-      cause,
-      'Importazione non riuscita. L’archivio JSON originale e i suoi backup sono stati conservati.',
     );
   }
 }
@@ -988,6 +953,5 @@ export const archiveStorage: ArchiveStorage = {
   save: saveArchive,
   inspect: inspectArchive,
   recovery: saveRecoveryCopy,
-  importJson: importJsonArchive,
   close: closeArchive,
 };

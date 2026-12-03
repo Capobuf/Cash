@@ -15,10 +15,6 @@ import {
 } from './model';
 import { dateRangeSchema } from './schema';
 
-/** An account is its bank; only legacy accounts without one keep showing their old name. */
-export const bankAccountLabel = (account: Pick<BankAccount, 'name' | 'bank'>) =>
-  account.bank ?? account.name;
-
 /** One account per bank, named after it: there are no custom names. */
 export function prepareBankAccount(
   document: Pick<CashDocument, 'bankAccounts' | 'bankExpenses'>,
@@ -37,22 +33,14 @@ export function prepareBankAccount(
   if (!bank) return err({ code: 'VALIDATION', message: 'Scegli la banca.' });
   // The stored name is the bank, so the archive's unique-name rule also means one account per bank.
   const name: string = bank;
-  if (
-    accounts.some(
-      (account) =>
-        account.id !== id &&
-        (account.bank === bank ||
-          account.name.trim().toLocaleLowerCase('it') ===
-            name.toLocaleLowerCase('it')),
-    )
-  )
+  if (accounts.some((account) => account.id !== id && account.bank === bank))
     return err({
       code: 'VALIDATION',
       message: `Esiste già un conto ${bank}.`,
     });
   // The import identity depends on the bank's file: it cannot change under imported movements.
   if (
-    existing?.bank &&
+    existing &&
     existing.bank !== bank &&
     (existing.coverage?.length ||
       document.bankExpenses.some((expense) => expense.accountId === id))

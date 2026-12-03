@@ -21,10 +21,10 @@ const executable = installed
   : packaged
     ? resolve('release/Cash.exe')
     : electron;
-// An archive written by a distributed release, migrated by the runtime under test.
+// An archive written by a distributed release, opened by the runtime under test.
 await copyFile(
-  resolve('tests/fixtures/releases/v0.1.7/archive.sqlite'),
-  join(directory, 'release-v0.1.7.sqlite'),
+  resolve('tests/fixtures/releases/v0.1.8/archive.sqlite'),
+  join(directory, 'release-v0.1.8.sqlite'),
 );
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;

@@ -1,12 +1,9 @@
-import { legacyDocument } from '../fixtures/sqlite-document';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createEmptyDocument,
-  createFiscalPreset2026,
-  meta,
   ok,
   type FicFinancialSnapshot,
 } from '../../src/domain/model';
@@ -15,14 +12,12 @@ import { disableFic } from '../../src/domain/integration';
 import { removeFicLinkAtomically } from '../../src/native/fic-link';
 import {
   createArchive,
-  importJsonArchive,
   closeAllArchives,
   openArchive,
   restoreArchiveCopy,
   saveArchive,
 } from '../../src/native/persistence';
 import { listLocalCopies } from '../../src/native/safety-copies';
-import { previewMigration } from '../../src/native/legacy-import';
 
 const snapshot: FicFinancialSnapshot = {
   source: 'fatture_in_cloud',
@@ -70,78 +65,6 @@ describe('archivio finanziario corrente', () => {
           financialSnapshot: document.financialSnapshot,
         },
       },
-    });
-  });
-
-  it('migra v4 senza blocker né perdita di profili, costi, sedi, default e trasferte', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'cash-financial-'));
-    const path = join(dir, 'v4.json');
-    const document = createEmptyDocument();
-    document.schemaVersion = 4;
-    const site = { ...meta(), name: 'Studio' };
-    document.sites.push(site);
-    document.settings.defaultDepartureSiteId = site.id;
-    document.profiles.push(createFiscalPreset2026());
-    document.businessCosts.push({
-      ...meta(),
-      category: 'Software',
-      description: 'Suite',
-      monthlyAmount: '10.00',
-    });
-    document.nextQuoteNumber = 2;
-    document.quotes.push({
-      number: 1,
-      ...meta(),
-      date: '2026-09-01',
-      snapshotRevision: 0,
-      exportAttempts: [],
-      items: [
-        {
-          ...meta(),
-          name: 'Lavoro',
-          variantGroups: [],
-          variantSelections: [],
-          subItems: [
-            {
-              ...meta(),
-              kind: 'travel',
-              description: 'Visita',
-              roundTrip: true,
-              occurrences: 1,
-              departure: { sourceId: site.id, name: site.name },
-            },
-          ],
-        },
-      ],
-    });
-    await writeFile(path, JSON.stringify(legacyDocument(document, 4)));
-    expect(await previewMigration(path)).toMatchObject({
-      ok: true,
-      value: { fromVersion: 4, toVersion: 13, blockers: [] },
-    });
-    const migrated = await importJsonArchive(path, `${path}.sqlite`);
-    expect(migrated.ok).toBe(true);
-    if (!migrated.ok) throw new Error(migrated.error.message);
-    expect(migrated.value.document).toEqual({ ...document, schemaVersion: 13 });
-    expect(migrated.value.document).not.toHaveProperty('financialSnapshot');
-    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(
-      legacyDocument(document, 4),
-    );
-  });
-
-  it('migra anche v3 non ambiguo fino allo schema corrente', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'cash-financial-'));
-    const path = join(dir, 'v3.json');
-    await writeFile(
-      path,
-      JSON.stringify({
-        ...legacyDocument(createEmptyDocument(), 3),
-        localClients: [],
-      }),
-    );
-    expect(await importJsonArchive(path, `${path}.sqlite`)).toMatchObject({
-      ok: true,
-      value: { document: { schemaVersion: 13 } },
     });
   });
 

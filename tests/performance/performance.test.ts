@@ -1,4 +1,4 @@
-import { mkdtemp, stat, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -16,7 +16,6 @@ import {
   openArchive,
   closeAllArchives,
   closeArchive,
-  importJsonArchive,
 } from '../../src/native/persistence';
 import { listLocalCopies } from '../../src/native/safety-copies';
 
@@ -82,7 +81,7 @@ describe('obiettivi prestazionali MVP', () => {
     expect(elapsed).toBeLessThan(1000);
   }, 5000);
 
-  it('misura creazione, apertura, modifica minima, import e backup su 5000 movimenti', async () => {
+  it('misura creazione, apertura, modifica minima e backup su 5000 movimenti', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cash-performance-bank-'));
     directories.push(dir);
     const path = join(dir, 'Cash.sqlite');
@@ -115,15 +114,6 @@ describe('obiettivi prestazionali MVP', () => {
     const resaved = await saveArchive(path, changed, saved.value.token);
     if (!resaved.ok) throw new Error(resaved.error.message);
     const saveMs = performance.now() - started;
-    const source = join(dir, 'historic.json');
-    await writeFile(source, JSON.stringify(document));
-    started = performance.now();
-    const imported = await importJsonArchive(
-      source,
-      join(dir, 'import.sqlite'),
-    );
-    if (!imported.ok) throw new Error(imported.error.message);
-    const importMs = performance.now() - started;
     const db = new DatabaseSync(path, { readOnly: true });
     started = performance.now();
     try {
@@ -135,9 +125,7 @@ describe('obiettivi prestazionali MVP', () => {
     expect(
       saved.value.document!.bankExpenses[2500]!.excludedFromCalculations,
     ).toBe(true);
-    expect(imported.value.document!.bankExpenses).toEqual(
-      document.bankExpenses,
-    );
+    expect(created.value.document!.bankExpenses).toEqual(document.bankExpenses);
     console.log(
       'SQLite performance',
       JSON.stringify({
@@ -146,7 +134,6 @@ describe('obiettivi prestazionali MVP', () => {
         openMs,
         firstSaveMs,
         saveMs,
-        importMs,
         backupApiMs,
         databaseBytes: (await stat(path)).size,
         recoveryPointBytes: (await stat((await listLocalCopies(path))[0]!.path))

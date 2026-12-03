@@ -159,7 +159,6 @@ describe('collegamento Fatture in Cloud atomico', () => {
           regime: 'forfettario_5',
         },
         lastVerification: { at: '2026-09-12T10:00:00.000Z', result: 'success' },
-        legacyReferences: { companyId: '1', productId: '2' },
       },
     };
     const original = structuredClone(document);

@@ -13,7 +13,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  CURRENT_SCHEMA_VERSION,
   createEmptyDocument,
   type CashDocument,
   type Result,
@@ -43,6 +42,7 @@ import {
   stampOf,
 } from '../../src/native/safety-copies';
 import { STORAGE_VERSION } from '../../src/native/sqlite-document';
+import { runSchemaMigrations } from '../../src/native/sqlite-migrations';
 import type { DatabaseState } from '../../src/shared/database';
 
 const native = vi.hoisted(() => ({ directory: '' }));
@@ -65,23 +65,6 @@ const userVersion = (path: string) => {
     db.close();
   }
 };
-/** What a release document becomes after the distributed migrations. */
-const migrated = (before: CashDocument): CashDocument => ({
-  ...before,
-  schemaVersion: CURRENT_SCHEMA_VERSION,
-  bankAccounts: before.bankAccounts ?? [],
-  // Expenses are stored as negative amounts since storage v6.
-  bankExpenses: before.bankExpenses.map((expense) => ({
-    ...expense,
-    amount: `-${expense.amount}`,
-  })),
-  // The fixtures hold a single quote, numbered 1 when numbering arrives.
-  quotes: before.quotes.map((quote) => ({
-    ...quote,
-    number: quote.number ?? 1,
-  })),
-  nextQuoteNumber: before.nextQuoteNumber ?? 2,
-});
 const content = (document: CashDocument | undefined) => ({
   ...document!,
   revision: 0,
@@ -104,44 +87,7 @@ afterEach(async () => {
 });
 
 describe('compatibilità con le release distribuite', () => {
-  it.each([
-    ['v0.1.1', 1],
-    ['v0.1.7', 2],
-  ] as const)(
-    'apre e migra un archivio %s senza perdere dati né la copia precedente',
-    async (tag, version) => {
-      const path = join(root, 'Cash.sqlite');
-      await copyFile(release(tag, 'archive.sqlite'), path);
-      // The per-save copy older releases left next to the archive.
-      const legacy = join(root, 'Cash.backup.sqlite');
-      await copyFile(release(tag, 'archive.backup.sqlite'), legacy);
-      const legacyBytes = await readFile(legacy);
-      const before = JSON.parse(
-        await readFile(release(tag, 'document.json'), 'utf8'),
-      ) as CashDocument;
-      const opened = unwrap(await openArchive(path));
-      expect(opened.storageVersion).toBe(STORAGE_VERSION);
-      expect(opened.document).toEqual(migrated(before));
-      expect(opened.token).toEqual({
-        documentId: before.documentId,
-        revision: before.revision,
-      });
-      const copies = await listLocalCopies(path);
-      const preventive = copies.find((copy) => copy.reason === 'migration');
-      expect(userVersion(preventive!.path)).toBe(version);
-      expect(copies.find((copy) => copy.kind === 'legacy')?.path).toBe(legacy);
-      const changed = structuredClone(opened.document!);
-      changed.settings.fuelTerritory = 'Umbria';
-      expect(
-        unwrap(await saveArchive(path, changed, opened.token)).token.revision,
-      ).toBe(before.revision + 1);
-      expect(await readFile(legacy)).toEqual(legacyBytes);
-    },
-    15000,
-  );
-
-  // A current release is not migrated: when STORAGE_VERSION changes, move it
-  // to the migration cases above.
+  // A current release is not migrated.
   it('apre un archivio v0.1.8 senza migrarlo e ne riconosce la copia di sessione', async () => {
     const path = join(root, 'Cash.sqlite');
     await copyFile(release('v0.1.8', 'archive.sqlite'), path);
@@ -152,8 +98,10 @@ describe('compatibilità con le release distribuite', () => {
       join(sessions, session!),
       join(safetyFolder(path), session!),
     );
+    // v0.1.8 still stored the FIC references of JSON archives, no longer read.
     const before = JSON.parse(
       await readFile(release('v0.1.8', 'document.json'), 'utf8'),
+      (key, value) => (key === 'legacyReferences' ? undefined : value),
     ) as CashDocument;
     const opened = unwrap(await openArchive(path));
     expect(opened.storageVersion).toBe(STORAGE_VERSION);
@@ -168,62 +116,61 @@ describe('compatibilità con le release distribuite', () => {
     ).toBe(before.revision + 1);
   });
 
-  it.each([
-    ['v0.1.7', migrated],
-    ['v0.1.8', (document: CashDocument) => document],
-  ] as const)(
-    'ripristina un backup di %s lavorando solo sulla copia temporanea',
-    async (tag, expected) => {
-      const source = join(root, 'backup.sqlite');
-      await copyFile(release(tag, 'backup.sqlite'), source);
-      const bytes = await readFile(source);
-      const before = JSON.parse(
-        await readFile(release(tag, 'document.json'), 'utf8'),
-      ) as CashDocument;
-      const backups = new BackupManager({
-        current: () => null,
-        dirty: () => false,
-        blocked: () => false,
-        defaultDestination: join(root, 'backups'),
-        stagingRoot: join(root, 'staging'),
-        changed: () => undefined,
-      });
-      const staged = unwrap(await backups.stageRestore(source));
-      expect(staged.inspection.storageVersion).toBe(STORAGE_VERSION);
-      const restored = unwrap(
-        await restoreArchiveCopy(staged.path, join(root, 'Cash.sqlite')),
-      );
-      await backups.releaseRestore(staged.path);
-      expect(content(restored.document)).toEqual(content(expected(before)));
-      expect(restored.token.documentId).toBe(before.documentId);
-      expect(await readFile(source)).toEqual(bytes);
-    },
-  );
+  it('ripristina un backup di v0.1.8 lavorando solo sulla copia temporanea', async () => {
+    const source = join(root, 'backup.sqlite');
+    await copyFile(release('v0.1.8', 'backup.sqlite'), source);
+    const bytes = await readFile(source);
+    // v0.1.8 still stored the FIC references of JSON archives, no longer read.
+    const before = JSON.parse(
+      await readFile(release('v0.1.8', 'document.json'), 'utf8'),
+      (key, value) => (key === 'legacyReferences' ? undefined : value),
+    ) as CashDocument;
+    const backups = new BackupManager({
+      current: () => null,
+      dirty: () => false,
+      blocked: () => false,
+      defaultDestination: join(root, 'backups'),
+      stagingRoot: join(root, 'staging'),
+      changed: () => undefined,
+    });
+    const staged = unwrap(await backups.stageRestore(source));
+    expect(staged.inspection.storageVersion).toBe(STORAGE_VERSION);
+    const restored = unwrap(
+      await restoreArchiveCopy(staged.path, join(root, 'Cash.sqlite')),
+    );
+    await backups.releaseRestore(staged.path);
+    expect(content(restored.document)).toEqual(content(before));
+    expect(restored.token.documentId).toBe(before.documentId);
+    expect(await readFile(source)).toEqual(bytes);
+  });
 });
 
 describe('migrazioni', () => {
   it('conserva originale e copia preventiva, annulla tutto e registra la causa', async () => {
     const path = join(root, 'Cash.sqlite');
-    await copyFile(release('v0.1.7', 'archive.sqlite'), path);
-    const db = new DatabaseSync(path);
-    // Storage v6 refuses amounts that are not two-decimal strings.
-    db.exec("UPDATE bank_expenses SET amount='12.5'");
-    db.close();
-    const opened = await openArchive(path);
-    expect(opened).toMatchObject({
-      ok: false,
-      error: { code: 'MIGRATION_FAILED' },
-    });
-    expect(userVersion(path)).toBe(2);
-    const check = new DatabaseSync(path, { readOnly: true });
-    expect(
-      check.prepare('SELECT amount FROM bank_expenses').get()!.amount,
-    ).toBe('12.5');
-    check.close();
+    await copyFile(release('v0.1.8', 'archive.sqlite'), path);
+    const before = unwrap(await openArchive(path)).document;
+    closeArchive(path);
+    const next = STORAGE_VERSION + 1;
+    // The archive refuses a quote counter that is not positive.
+    await expect(
+      runSchemaMigrations(
+        path,
+        [
+          {
+            version: next,
+            sql: 'UPDATE archive_metadata SET nextQuoteNumber=0',
+          },
+        ],
+        next,
+      ),
+    ).rejects.toMatchObject({ cashCode: 'MIGRATION_FAILED' });
+    expect(userVersion(path)).toBe(STORAGE_VERSION);
+    expect(unwrap(await openArchive(path)).document).toEqual(before);
     const preventive = (await listLocalCopies(path)).find(
       (copy) => copy.reason === 'migration',
     );
-    expect(userVersion(preventive!.path)).toBe(2);
+    expect(userVersion(preventive!.path)).toBe(STORAGE_VERSION);
     await logEvent({ operation: 'flush', outcome: 'ok' });
     const events = (await readFile(join(root, 'logs', 'database.log'), 'utf8'))
       .trim()

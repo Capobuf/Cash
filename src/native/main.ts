@@ -18,7 +18,7 @@ import { readBankStatement } from './bank-expense-import';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { release } from 'node:os';
-import { basename, dirname, extname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   createEmptyDocument,
   err,
@@ -29,7 +29,6 @@ import {
   type Result,
 } from '../domain/model';
 import { archiveStorage, closeAllArchives } from './persistence';
-import { previewMigration } from './legacy-import';
 import type { ConcurrencyToken } from '../shared/archive';
 import { runSqliteSmoke } from './sqlite-smoke';
 import {
@@ -89,7 +88,6 @@ const {
   open: openArchive,
   inspect: inspectArchive,
   recovery: saveRecoveryCopy,
-  importJson: importJsonArchive,
 } = archiveStorage;
 
 let window: BrowserWindow | null = null;
@@ -169,91 +167,17 @@ async function selectOpen() {
   const choice = await dialog.showOpenDialog({
     title: 'Apri archivio Cash',
     properties: ['openFile'],
-    filters: [{ name: 'Archivio Cash', extensions: ['sqlite', 'json'] }],
+    filters: [{ name: 'Archivio Cash', extensions: ['sqlite'] }],
   });
   if (choice.canceled || !choice.filePaths[0])
     return err({ code: 'CANCELLED', message: 'Apertura annullata.' });
-  return openWithMigration(choice.filePaths[0]);
+  return openExisting(choice.filePaths[0]);
 }
-function unusedImportDestination(path: string): string {
-  if (!existsSync(path)) return path;
-  const name = basename(path, extname(path));
-  for (let index = 1; ; index++) {
-    const candidate = join(
-      dirname(path),
-      `${name}-importato${index === 1 ? '' : `-${index}`}.sqlite`,
-    );
-    if (!existsSync(candidate)) return candidate;
-  }
-}
-function openWithMigration(path: string) {
-  return db.exclusive('open', () => openOrImport(path));
-}
-async function openOrImport(path: string) {
-  const result = await db.openArchive(path);
-  if (!result.ok && result.error.code === 'MIGRATION_REQUIRED') {
-    const preview = await previewMigration(path);
-    if (!preview.ok) return preview;
-    if (preview.value.blockers.length)
-      return err({
-        code: 'MIGRATION_REQUIRED',
-        source: 'archive',
-        message:
-          'Migrazione automatica bloccata per preservare i dati storici.',
-        action:
-          'Apri l’archivio con la versione precedente e correggi i dati indicati.',
-        details: preview.value.blockers,
-      });
-    const confirmation = await dialog.showMessageBox({
-      type: 'warning',
-      title: 'Migrazione archivio Cash',
-      message: `Importare l’archivio JSON (schema ${preview.value.fromVersion}) in SQLite?`,
-      detail: `${preview.value.changes.join('\n')}\n\nL’originale JSON e i suoi backup resteranno invariati. Scegli un nuovo file .sqlite su disco locale, fuori da Google Drive/OneDrive.`,
-      buttons: ['Annulla', 'Scegli destinazione e importa'],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    if (confirmation.response !== 1)
-      return err({
-        code: 'CANCELLED',
-        source: 'archive',
-        message: 'Migrazione annullata.',
-      });
-    let defaultPath = unusedImportDestination(
-      join(app.getPath('userData'), 'Cash.sqlite'),
-    );
-    while (true) {
-      const destination = await dialog.showSaveDialog({
-        title: 'Importa archivio JSON in SQLite',
-        defaultPath,
-        filters: [{ name: 'Archivio Cash SQLite', extensions: ['sqlite'] }],
-      });
-      if (destination.canceled || !destination.filePath)
-        return err({ code: 'CANCELLED', message: 'Importazione annullata.' });
-      const migrated = await importJsonArchive(path, destination.filePath);
-      if (
-        !migrated.ok &&
-        migrated.error.code === 'CONFLICT' &&
-        migrated.error.field === 'path'
-      ) {
-        const retry = await dialog.showMessageBox({
-          type: 'warning',
-          title: 'Destinazione già esistente',
-          message: migrated.error.message,
-          detail: `${destination.filePath}\n\n${migrated.error.action}`,
-          buttons: ['Annulla', 'Scegli un altro file'],
-          defaultId: 1,
-          cancelId: 0,
-        });
-        if (retry.response !== 1)
-          return err({ code: 'CANCELLED', message: 'Importazione annullata.' });
-        defaultPath = unusedImportDestination(destination.filePath);
-        continue;
-      }
-      return migrated.ok ? db.remember(migrated.value) : migrated;
-    }
-  }
-  return result.ok ? db.remember(result.value) : result;
+function openExisting(path: string) {
+  return db.exclusive('open', async () => {
+    const result = await db.openArchive(path);
+    return result.ok ? db.remember(result.value) : result;
+  });
 }
 
 /** Suggests the folder of the open archive's backups, else the backup root. */
@@ -469,7 +393,7 @@ function registerHandlers(): void {
     if (!preferences.ok) return preferences;
     const path = preferences.value.lastArchivePath;
     if (!path) return { ok: true, value: null };
-    const result = await openWithMigration(path);
+    const result = await openExisting(path);
     if (!result.ok && result.error.code === 'FILE_NOT_FOUND') return ok(null);
     return result;
   });

@@ -4,7 +4,6 @@ import {
   Landmark,
   Pencil,
   Plus,
-  Settings2,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -13,7 +12,6 @@ import {
   bankAccountDeletionError,
   bankCoverageStatus,
   bankPeriodProblem,
-  bankAccountLabel,
   prepareBankAccount,
 } from '../../domain/bank-accounts';
 import { isBankDebit } from '../../domain/bank-expenses';
@@ -39,7 +37,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -220,9 +217,8 @@ function BankAccountCard({
 }) {
   const nameId = useId();
   const { gaps, downloadFrom } = bankCoverageStatus(account);
-  const label = bankAccountLabel(account);
-  const brand = account.bank ? bankBrands[account.bank] : undefined;
-  const muted = brand ? 'opacity-75' : 'text-muted-foreground';
+  const label = account.bank;
+  const brand = bankBrands[account.bank];
   const alert = 'flex gap-1.5 [&>svg]:mt-px [&>svg]:size-3.5 [&>svg]:shrink-0';
   return (
     <div className="space-y-2">
@@ -230,7 +226,7 @@ function BankAccountCard({
       <div
         className={cn(
           'relative isolate flex aspect-[85.6/53.98] flex-col justify-between gap-2 overflow-hidden rounded-2xl p-4 shadow-lg transition-transform hover:-translate-y-0.5 has-[[data-slot=bank-card-filter]:focus-visible]:outline-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-offset-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-ring motion-reduce:transition-none',
-          brand?.card ?? 'border bg-card text-card-foreground',
+          brand.card,
         )}
       >
         <span
@@ -246,28 +242,17 @@ function BankAccountCard({
           onClick={onSelect}
           className="flex h-7 min-w-0 shrink-0 items-center gap-2 self-start text-left outline-none after:absolute after:inset-0 after:cursor-pointer"
         >
-          {brand ? (
-            <img
-              id={nameId}
-              src={brand.logo}
-              alt={label}
-              className={cn('h-5 w-auto', brand.cardLogo)}
-            />
-          ) : (
-            <>
-              <Landmark className="size-5 shrink-0" aria-hidden="true" />
-              <span id={nameId} className="truncate font-semibold">
-                {label}
-              </span>
-            </>
-          )}
+          <img
+            id={nameId}
+            src={brand.logo}
+            alt={label}
+            className={cn('h-5 w-auto', brand.cardLogo)}
+          />
         </button>
         <CardChip />
         <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
           <p className="min-w-0">
-            <span
-              className={cn('block text-xs tracking-wider uppercase', muted)}
-            >
+            <span className="block text-xs tracking-wider uppercase opacity-75">
               {downloadFrom ? 'Prossima importazione' : 'Periodi importati'}
             </span>
             <span className="block font-medium tabular-nums">
@@ -277,18 +262,15 @@ function BankAccountCard({
                   ? 'Non ancora noti'
                   : 'Nessuno'}
             </span>
-            <span className={cn('block text-xs tabular-nums', muted)}>
+            <span className="block text-xs tabular-nums opacity-75">
               {importedIt(imported)}
             </span>
           </p>
           <Button
             size="sm"
-            className={cn(
-              'relative z-10',
-              brand && 'bg-white text-neutral-950 hover:bg-white/85',
-            )}
+            className="relative z-10 bg-white text-neutral-950 hover:bg-white/85"
             aria-describedby={nameId}
-            disabled={readOnly || importing || !account.bank}
+            disabled={readOnly || importing}
             onClick={onImport}
           >
             {importing ? <Spinner aria-hidden="true" /> : <Upload />}
@@ -296,23 +278,15 @@ function BankAccountCard({
           </Button>
         </div>
       </div>
-      {gaps.length || !account.bank ? (
+      {gaps.length ? (
         <ul
           aria-label={`Avvisi per ${label}`}
           className="space-y-1 px-1 text-xs"
         >
-          {gaps.length ? (
-            <li className={cn(alert, 'font-medium text-destructive')}>
-              <CircleAlert aria-hidden="true" />
-              <span>Mancano: {gaps.map(periodIt).join(', ')}.</span>
-            </li>
-          ) : null}
-          {!account.bank ? (
-            <li className={cn(alert, 'text-muted-foreground')}>
-              <Settings2 aria-hidden="true" />
-              <span>Scegli la banca in Impostazioni → Conti bancari.</span>
-            </li>
-          ) : null}
+          <li className={cn(alert, 'font-medium text-destructive')}>
+            <CircleAlert aria-hidden="true" />
+            <span>Mancano: {gaps.map(periodIt).join(', ')}.</span>
+          </li>
         </ul>
       ) : null}
     </div>
@@ -354,9 +328,7 @@ function BankImportDialog({
     >
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>
-            Importa in {account && bankAccountLabel(account)}
-          </DialogTitle>
+          <DialogTitle>Importa in {account?.bank}</DialogTitle>
           <DialogDescription>{statement.fileName}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[60vh] space-y-5 overflow-y-auto text-sm">
@@ -533,7 +505,7 @@ export function BankAccountsSettings({
         ) : (
           <ul className="divide-y rounded-lg border">
             {doc.bankAccounts.map((account) => {
-              const label = bankAccountLabel(account);
+              const label = account.bank;
               const used = doc.bankExpenses.filter(
                 (expense) => expense.accountId === account.id,
               ).length;
@@ -546,12 +518,9 @@ export function BankAccountsSettings({
                   <span className="min-w-0 flex-1 text-sm">
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
                       <span className="truncate">{label}</span>
-                      {account.bank ? null : (
-                        <Badge variant="outline">Banca da scegliere</Badge>
-                      )}
                     </span>
                     <span className="block text-xs text-muted-foreground">
-                      {account.bank ? `${fileFormat[account.bank]} · ` : ''}
+                      {`${fileFormat[account.bank]} · `}
                       {importedIt(used)}
                     </span>
                   </span>
@@ -592,7 +561,7 @@ export function BankAccountsSettings({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Eliminare il conto {deleting && bankAccountLabel(deleting)}?
+              Eliminare il conto {deleting?.bank}?
             </AlertDialogTitle>
             <AlertDialogDescription>
               Il conto non ha movimenti importati. Potrai crearlo di nuovo in

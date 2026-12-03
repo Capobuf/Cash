@@ -8,7 +8,6 @@ import {
   annualPlannedBusinessCosts,
   calculateFinancialAnalysis,
 } from './financial-analysis';
-import { bankAccountLabel } from './bank-accounts';
 import { d, money, percentOut, sumMoney } from './decimal';
 import type { CashDocument } from './model';
 
@@ -60,7 +59,7 @@ export function calculateFinancialOverview(
     (category) => category.systemRole === 'vat_taxes',
   )?.id;
   const accounts = new Map(
-    doc.bankAccounts.map((account) => [account.id, bankAccountLabel(account)]),
+    doc.bankAccounts.map((account) => [account.id, account.bank]),
   );
   // Same rows as bankSummary.total: drill-downs reconcile with the KPI.
   const outflows = includedBankExpenses(

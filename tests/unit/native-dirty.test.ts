@@ -16,8 +16,6 @@ const native = vi.hoisted(() => ({
   windowEvents: new Map<string, (...args: any[]) => void>(),
   send: vi.fn(),
   openArchive: vi.fn(),
-  previewMigration: vi.fn(),
-  importJsonArchive: vi.fn(),
   showMessageBox: vi.fn(),
   saveArchive: vi.fn(),
   inspectArchive: vi.fn(),
@@ -115,7 +113,6 @@ vi.mock('../../src/native/persistence', () => ({
     save: native.saveArchive,
     create: native.createArchive,
     inspect: native.inspectArchive,
-    importJson: native.importJsonArchive,
     close: vi.fn(),
     recovery: vi.fn(),
   },
@@ -123,9 +120,6 @@ vi.mock('../../src/native/persistence', () => ({
   closeAllArchives: vi.fn(),
   waitForArchiveSaves: vi.fn(async () => {}),
   restoreArchiveCopy: native.restoreArchiveCopy,
-}));
-vi.mock('../../src/native/legacy-import', () => ({
-  previewMigration: native.previewMigration,
 }));
 vi.mock('../../src/native/sqlite-smoke', () => ({ runSqliteSmoke: vi.fn() }));
 vi.mock('../../src/native/updates', () => ({
@@ -225,7 +219,7 @@ it('returns successful FIC setup and exposes preference update errors', async ()
   expect(native.setFicClientId).toHaveBeenCalledWith('nuovo');
 });
 
-it.each(['open', 'create', 'migrate'] as const)(
+it.each(['open', 'create'] as const)(
   'does not replace the active archive if preferences cannot be updated during %s',
   async (operation) => {
     const document = createEmptyDocument();
@@ -260,23 +254,7 @@ it.each(['open', 'create', 'migrate'] as const)(
       filePath: next.path,
     });
     native.createArchive.mockResolvedValue(ok(next));
-    if (operation === 'migrate') {
-      native.openArchive.mockResolvedValue({
-        ok: false,
-        error: { code: 'MIGRATION_REQUIRED', message: 'Legacy' },
-      });
-      native.previewMigration.mockResolvedValue(
-        ok({
-          fromVersion: 9,
-          toVersion: 11,
-          changes: ['Schema'],
-          blockers: [],
-          backupPath: 'New.backup.json',
-        }),
-      );
-      native.showMessageBox.mockResolvedValue({ response: 1 });
-      native.importJsonArchive.mockResolvedValue(ok(next));
-    } else native.openArchive.mockResolvedValue(ok(next));
+    native.openArchive.mockResolvedValue(ok(next));
     const result =
       operation === 'create'
         ? await native.handlers.get(IPC.archiveCreate)!({}, document)
@@ -730,184 +708,6 @@ it.each([false, true])(
       setDirty(false);
       expect(close()).not.toHaveBeenCalled();
     }
-  },
-);
-
-it.each([0, 1])(
-  'offers migration of the last archive without another file selection (choice %s)',
-  async (response) => {
-    native.readPreferences.mockResolvedValue(
-      ok({ lastArchivePath: 'Cash.json' }),
-    );
-    native.openArchive.mockResolvedValue({
-      ok: false,
-      error: { code: 'MIGRATION_REQUIRED', message: 'Legacy' },
-    });
-    native.previewMigration.mockResolvedValue(
-      ok({
-        fromVersion: 9,
-        toVersion: 11,
-        changes: ['Schema'],
-        blockers: [],
-        backupPath: 'Cash.backup.json',
-      }),
-    );
-    native.showMessageBox.mockResolvedValue({ response });
-    native.importJsonArchive.mockResolvedValue(ok({ path: 'Cash.sqlite' }));
-    await import('../../src/native/main');
-    const result = await native.handlers.get(IPC.archiveOpenLast)!();
-    expect(native.previewMigration).toHaveBeenCalledWith('Cash.json');
-    expect(native.showMessageBox).toHaveBeenCalledOnce();
-    expect(native.importJsonArchive).toHaveBeenCalledTimes(response);
-    if (response) expect(result.ok).toBe(true);
-    else expect(result.error.code).toBe('CANCELLED');
-  },
-);
-function prepareJsonImport() {
-  native.readPreferences.mockResolvedValue(
-    ok({ lastArchivePath: 'Cash.json' }),
-  );
-  native.openArchive.mockResolvedValue({
-    ok: false,
-    error: { code: 'MIGRATION_REQUIRED', message: 'Legacy' },
-  });
-  native.previewMigration.mockResolvedValue(
-    ok({ fromVersion: 9, toVersion: 11, changes: ['Schema'], blockers: [] }),
-  );
-  native.showMessageBox.mockResolvedValue({ response: 1 });
-}
-
-it.each([0, 1, 2])(
-  'suggests an unused import destination with %s existing names',
-  async (occupied) => {
-    prepareJsonImport();
-    const candidates = [
-      'Cash.sqlite',
-      'Cash-importato.sqlite',
-      'Cash-importato-2.sqlite',
-    ].map((name) => join('C:/Cash', name));
-    native.existsSync.mockImplementation((path: string) =>
-      candidates.slice(0, occupied).includes(path),
-    );
-    native.showSaveDialog.mockResolvedValue({
-      canceled: false,
-      filePath: candidates[occupied],
-    });
-    native.importJsonArchive.mockResolvedValue(
-      ok({ path: candidates[occupied] }),
-    );
-    await import('../../src/native/main');
-    expect((await native.handlers.get(IPC.archiveOpenLast)!()).ok).toBe(true);
-    expect(native.showSaveDialog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        defaultPath: candidates[occupied],
-      }),
-    );
-  },
-);
-
-it('reopens the destination picker after an import collision and remembers only the successful import', async () => {
-  prepareJsonImport();
-  const occupied = join('C:/Cash', 'Cash.sqlite');
-  const available = join('C:/Cash', 'Cash-importato.sqlite');
-  native.existsSync.mockImplementation((path: string) => path === occupied);
-  native.showSaveDialog
-    .mockResolvedValueOnce({ canceled: false, filePath: occupied })
-    .mockResolvedValueOnce({ canceled: false, filePath: available });
-  const migrated = ok({ path: available });
-  native.importJsonArchive
-    .mockResolvedValueOnce({
-      ok: false,
-      error: {
-        code: 'CONFLICT',
-        field: 'path',
-        message: 'File già esistente.',
-        action: 'Scegli un altro nome.',
-      },
-    })
-    .mockResolvedValueOnce(migrated);
-  await import('../../src/native/main');
-  expect(await native.handlers.get(IPC.archiveOpenLast)!()).toEqual(migrated);
-  expect(native.previewMigration).toHaveBeenCalledOnce();
-  expect(native.importJsonArchive.mock.calls).toEqual([
-    ['Cash.json', occupied],
-    ['Cash.json', available],
-  ]);
-  expect(native.showSaveDialog).toHaveBeenLastCalledWith(
-    expect.objectContaining({ defaultPath: available }),
-  );
-  expect(native.showMessageBox).toHaveBeenLastCalledWith(
-    expect.objectContaining({ buttons: ['Annulla', 'Scegli un altro file'] }),
-  );
-  expect(native.rememberArchive).toHaveBeenCalledExactlyOnceWith(available);
-});
-
-it.each(['collision-dialog', 'destination-picker'] as const)(
-  'can cancel an import collision at the %s without changing the active archive',
-  async (cancelAt) => {
-    const document = createEmptyDocument();
-    const previous: ArchiveSession = {
-      path: 'Cash.sqlite',
-      document,
-      readOnly: false,
-      token: { documentId: document.documentId, revision: document.revision },
-    };
-    native.openArchive.mockResolvedValue(ok(previous));
-    await import('../../src/native/main');
-    await native.handlers.get(IPC.archiveOpenLast)!();
-    native.rememberArchive.mockClear();
-    prepareJsonImport();
-    native.showOpenDialog.mockResolvedValue({
-      canceled: false,
-      filePaths: ['Cash.json'],
-    });
-    native.showMessageBox
-      .mockResolvedValueOnce({ response: 1 })
-      .mockResolvedValueOnce({
-        response: cancelAt === 'collision-dialog' ? 0 : 1,
-      });
-    native.showSaveDialog.mockResolvedValueOnce({
-      canceled: false,
-      filePath: 'Cash.sqlite',
-    });
-    if (cancelAt === 'destination-picker')
-      native.showSaveDialog.mockResolvedValueOnce({ canceled: true });
-    native.importJsonArchive.mockResolvedValue({
-      ok: false,
-      error: {
-        code: 'CONFLICT',
-        field: 'path',
-        message: 'File già esistente.',
-        action: 'Scegli un altro nome.',
-      },
-    });
-    expect(await native.handlers.get(IPC.archiveOpen)!()).toMatchObject({
-      ok: false,
-      error: { code: 'CANCELLED' },
-    });
-    expect(native.importJsonArchive).toHaveBeenCalledOnce();
-    expect(native.rememberArchive).not.toHaveBeenCalled();
-    native.inspectArchive.mockResolvedValue(ok({}));
-    expect(
-      (await native.handlers.get(IPC.archiveInspect)!({}, previous.path)).ok,
-    ).toBe(true);
-  },
-);
-
-it.each(['IO', 'CONFLICT'] as const)(
-  'does not retry an import failure unrelated to an existing destination: %s',
-  async (code) => {
-    prepareJsonImport();
-    const failure = {
-      ok: false,
-      error: { code, message: 'Importazione non riuscita.' },
-    };
-    native.importJsonArchive.mockResolvedValue(failure);
-    await import('../../src/native/main');
-    expect(await native.handlers.get(IPC.archiveOpenLast)!()).toEqual(failure);
-    expect(native.showSaveDialog).toHaveBeenCalledOnce();
-    expect(native.showMessageBox).toHaveBeenCalledOnce();
-    expect(native.rememberArchive).not.toHaveBeenCalled();
   },
 );
 

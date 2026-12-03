@@ -646,37 +646,17 @@ export const bankExpenseRuleSchema = z.object({
   categoryId: uuid,
 });
 
-// Early v6 archives used a single manual category. Normalize only that known
-// legacy shape, leaving malformed arrays/references for validation to reject.
-const bankExpenseSchema = z.preprocess(
-  (input) => {
-    if (!input || typeof input !== 'object' || Array.isArray(input))
-      return input;
-    const row = input as Record<string, unknown>;
-    const categoryIds =
-      row.categoryIds === undefined
-        ? row.categoryId === undefined
-          ? []
-          : [row.categoryId]
-        : Array.isArray(row.categoryIds) &&
-            row.categoryId !== undefined &&
-            !row.categoryIds.includes(row.categoryId)
-          ? [...row.categoryIds, row.categoryId]
-          : row.categoryIds;
-    return { ...row, categoryIds };
-  },
-  bankExpenseRowSchema.extend({
-    ...entity,
-    categoryIds: z.array(uuid),
-    excludedFromCalculations: z.boolean().optional(),
-    accountId: uuid.optional(),
-    source: bankExpenseRowSchema.strict().optional(),
-  }),
-);
+const bankExpenseSchema = bankExpenseRowSchema.extend({
+  ...entity,
+  categoryIds: z.array(uuid),
+  excludedFromCalculations: z.boolean().optional(),
+  accountId: uuid.optional(),
+  source: bankExpenseRowSchema.strict().optional(),
+});
 export const bankAccountSchema = z.object({
   ...entity,
   name: z.string().trim().min(1),
-  bank: z.enum(bankNames).optional(),
+  bank: z.enum(bankNames),
   coverage: z
     .array(dateRangeSchema)
     .refine(
@@ -693,8 +673,8 @@ export const bankAccountSchema = z.object({
 
 export const cashDocumentSchema: z.ZodType<CashDocument> = z
   .object({
-    bankAccounts: z.array(bankAccountSchema).default([]),
-    bankExpenses: z.array(bankExpenseSchema).default([]),
+    bankAccounts: z.array(bankAccountSchema),
+    bankExpenses: z.array(bankExpenseSchema),
     bankExpenseCategories: z.array(
       z.object({
         ...entity,
@@ -704,7 +684,7 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         excludedFromCalculations: z.boolean().optional(),
       }),
     ),
-    bankExpenseRules: z.array(bankExpenseRuleSchema).default([]),
+    bankExpenseRules: z.array(bankExpenseRuleSchema),
     financialSnapshot: financialSnapshotSchema.optional(),
     fiscalPaymentOverrides: z
       .array(
@@ -760,12 +740,6 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
                 description: z.string().optional(),
               })
               .optional(),
-          })
-          .optional(),
-        legacyReferences: z
-          .object({
-            companyId: z.string().min(1).optional(),
-            productId: z.string().min(1).optional(),
           })
           .optional(),
         lastVerification: z

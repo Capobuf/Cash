@@ -20,7 +20,6 @@ import {
   closeAllArchives,
   saveArchive,
   saveRecoveryCopy,
-  importJsonArchive,
   restoreArchiveCopy,
   verifyArchiveCopy,
 } from './persistence';
@@ -163,25 +162,13 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
       await saveRecoveryCopy(join(directory, 'recovery.sqlite'), changed),
     );
     assert.equal(recovery.document!.settings.fuelTerritory, 'Lazio');
-    const legacy = join(directory, 'legacy.json');
-    await writeFile(legacy, JSON.stringify(changed));
-    const imported = unwrap(
-      await importJsonArchive(legacy, join(directory, 'imported.sqlite')),
-    );
-    assert.deepEqual(imported.document, changed);
     const release = unwrap(
-      await openArchive(join(directory, 'release-v0.1.7.sqlite')),
+      await openArchive(join(directory, 'release-v0.1.8.sqlite')),
     );
     assert.equal(release.storageVersion, STORAGE_VERSION);
     assert.equal(
       release.document!.bankExpenses[0]!.amount,
       '-12345678901234567890.01',
-    );
-    assert.ok(
-      (await listLocalCopies(release.path)).some(
-        (copy) => copy.reason === 'migration',
-      ),
-      'Migration must keep a verified preventive copy',
     );
     closeAllArchives();
     await writeFile(
@@ -203,8 +190,7 @@ export async function runSqliteSmoke(directory: string): Promise<void> {
             'WAL backup',
             'session recovery point',
             'dirty recovery',
-            'JSON import',
-            'v0.1.7 archive migration with preventive copy',
+            'v0.1.8 archive opening',
             'decimal precision',
             'integrity',
             'quote numbering and non-reuse',

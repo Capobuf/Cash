@@ -1334,7 +1334,7 @@ export async function runUiChecks() {
     await render(null);
     results.push('backup-controls');
 
-    const fineco = { ...meta(), name: 'Fineco' };
+    const fineco = { ...meta(), name: 'Fineco', bank: 'Fineco' as const };
     doc.bankAccounts = [fineco];
     const refund = {
       ...meta(),
@@ -1381,7 +1381,7 @@ export async function runUiChecks() {
     await click(segment('Entrate'));
     check(
       tableText().includes('Rimborso cliente') &&
-        tableText().includes('Fineco') &&
+        document.querySelector('tbody img[alt="Fineco"][title="Fineco"]') &&
         !tableText().includes('Adobe') &&
         segment('Entrate').getAttribute('aria-pressed') === 'true',
       'Credit filter or account column missing',
@@ -1429,7 +1429,7 @@ export async function runUiChecks() {
       document.body.innerText.includes('Conti bancari') &&
         document.body.innerText.includes('Fineco') &&
         document.querySelector('[aria-label="Modifica Fineco"]') &&
-        document.body.innerText.includes('Banca da scegliere') &&
+        document.body.innerText.includes('File XLSX') &&
         !document.body.innerText.includes('Importa dai conti'),
       'Bank account settings missing account or management controls',
     );
@@ -1437,7 +1437,6 @@ export async function runUiChecks() {
     doc.bankAccounts = [
       {
         ...fineco,
-        bank: 'Fineco',
         coverage: [
           { from: '2026-10-01', to: '2026-10-10' },
           { from: '2026-10-15', to: '2026-10-31' },

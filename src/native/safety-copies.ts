@@ -134,7 +134,7 @@ export async function createSafetyCopy(
 export interface LocalCopy {
   path: string;
   name: string;
-  kind: 'safety' | 'legacy';
+  kind: 'safety';
   reason?: SafetyReason | 'quarantine';
   createdAt: string;
   revision?: number;
@@ -151,7 +151,7 @@ async function files(directory: string): Promise<string[]> {
   }
 }
 
-/** Safety copies, quarantined archives and copies left by earlier releases. */
+/** Safety copies and quarantined archives. */
 export async function listLocalCopies(
   archivePath: string,
 ): Promise<LocalCopy[]> {
@@ -190,22 +190,6 @@ export async function listLocalCopies(
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
   }
-  // Names used up to v0.1.7 and by the first SQLite releases, next to the archive.
-  const base = basename(archivePath, extname(archivePath));
-  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const legacy = new RegExp(
-    `^(?:${escape(base)}\\.backup\\.sqlite|${escape(basename(archivePath))}\\.schema-v\\d+\\.[a-f0-9-]{36}\\.sqlite|${escape(base)}\\.(?:prima-ripristino|backup-conservato)\\.[^\\\\/]+\\.sqlite)$`,
-  );
-  for (const name of await files(dirname(archivePath)))
-    if (legacy.test(name)) {
-      const path = join(dirname(archivePath), name);
-      copies.push({
-        path,
-        name,
-        kind: 'legacy',
-        createdAt: (await stat(path)).mtime.toISOString(),
-      });
-    }
   return copies;
 }
 

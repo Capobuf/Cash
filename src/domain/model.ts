@@ -365,7 +365,6 @@ export interface SharedSettings {
     company?: { id: string; name: string };
     product?: { id: string; name: string };
     taxProfile?: FicTaxProfileSnapshot;
-    legacyReferences?: { companyId?: string; productId?: string };
     lastVerification?: {
       at: string;
       result: 'success' | 'error';
@@ -452,7 +451,7 @@ export interface BankExpense extends EntityMeta {
    * by the computer's timezone. */
   time?: string;
   /** The row as the bank file stated it when imported: the import identity,
-   * never changed by editing the movement. Absent on legacy and manual ones. */
+   * never changed by editing the movement. Absent on manual ones and on those imported before v0.1.8. */
   source?: BankExpenseRow;
 }
 
@@ -461,8 +460,7 @@ export type BankName = (typeof bankNames)[number];
 
 export interface BankAccount extends EntityMeta {
   name: string;
-  /** Absent only on legacy accounts whose bank could not be recognized. */
-  bank?: BankName;
+  bank: BankName;
   /** Periods whose complete statement was imported, merged and sorted. */
   coverage?: DateRange[];
   /** The last successful import and how many of its rows were not yet booked. */
