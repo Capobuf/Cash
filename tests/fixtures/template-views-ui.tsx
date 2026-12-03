@@ -94,6 +94,7 @@ export async function setup() {
     prep: prep.id,
     config: config.id,
     transfer: transfer.id,
+    yes: yes.id,
     condition: condition.id,
     copy: copy.id,
     outline: outline(item.steps),
@@ -193,7 +194,7 @@ export async function menu(id: string, item: string, sub?: string) {
 /** Inserts a block of a kind from the + of a Lista gap. */
 export async function insert(gap: string, kind: string) {
   await press(`[data-list-gap="${gap}"] button`);
-  await pick('option', kind);
+  await pick('menuitem', kind);
 }
 
 export function clearError() {

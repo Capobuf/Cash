@@ -36,8 +36,16 @@ interface Drop {
   index: number;
 }
 
-/** An insertion point: the + menu and, while dragging, a drop target. */
-function Gap({ listRef, index, disabled }: Drop & { disabled: boolean }) {
+/**
+ * An insertion point: the + menu and, while dragging, a drop target. Between
+ * rows the + shows only on hover or focus; the one closing a list stays visible.
+ */
+function Gap({
+  listRef,
+  index,
+  disabled,
+  last,
+}: Drop & { disabled: boolean; last: boolean }) {
   const id = `${listRef.ownerId}:${listRef.branch ?? ''}:${index}`;
   const { ref, isDropTarget } = useDroppable<Drop>({
     id: `gap:${id}`,
@@ -50,12 +58,19 @@ function Gap({ listRef, index, disabled }: Drop & { disabled: boolean }) {
       ref={ref}
       data-list-gap={id}
       className={cn(
-        'relative flex h-7 items-center pl-1',
+        'group/gap relative flex items-center pl-1',
+        last ? 'h-8' : 'h-3',
         isDropTarget &&
           'before:pointer-events-none before:absolute before:inset-x-0 before:top-1/2 before:h-0.5 before:-translate-y-1/2 before:bg-primary',
       )}
     >
-      <InsertMenu listRef={listRef} index={index} />
+      {last ? (
+        <InsertMenu listRef={listRef} index={index} />
+      ) : (
+        <div className="pointer-events-none absolute top-1/2 left-1 z-10 -translate-y-1/2 opacity-0 transition-opacity group-hover/gap:pointer-events-auto group-hover/gap:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
+          <InsertMenu listRef={listRef} index={index} />
+        </div>
+      )}
     </div>
   );
 }
@@ -73,12 +88,17 @@ function Steps({
     <ul>
       {steps.map((step, index) => (
         <li key={step.id}>
-          <Gap listRef={listRef} index={index} disabled={disabled} />
+          <Gap
+            listRef={listRef}
+            index={index}
+            disabled={disabled}
+            last={false}
+          />
           <StepRow step={step} disabled={disabled} />
         </li>
       ))}
       <li>
-        <Gap listRef={listRef} index={steps.length} disabled={disabled} />
+        <Gap listRef={listRef} index={steps.length} disabled={disabled} last />
       </li>
     </ul>
   );
@@ -94,7 +114,11 @@ const Branch = ({
 }) => (
   <div className="ml-5 border-l pl-3">
     {label ? (
-      <p className="pt-2 text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="pt-2">
+        <span className="rounded-full border bg-background px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+          {label}
+        </span>
+      </p>
     ) : null}
     {children}
   </div>
@@ -119,7 +143,7 @@ function StepChildren({
         <ul aria-label={`Opzioni di ${stepTitle(step)}`} className="py-1">
           {step.options.map((option, index) => (
             <li key={option.id} className="flex gap-2 py-0.5 text-xs">
-              <span className="min-w-0 flex-1 truncate">
+              <span className="min-w-0 truncate">
                 {optionName(option, index)}
                 <span className="text-muted-foreground">
                   {isDefault(option.id)}
@@ -245,6 +269,10 @@ function StepRow({
           type="button"
           aria-pressed={selected}
           onClick={() => builder.select(step.id)}
+          // Canc on the selected row: same as Elimina, confirmations included.
+          onKeyDown={(event) => {
+            if (event.key === 'Delete' && selected) builder.remove(step.id);
+          }}
           className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md px-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -263,7 +291,7 @@ function StepRow({
             aria-label={issues.join(' ')}
           />
         ) : null}
-        <BlockMenu step={step} open={open} compact={compact} />
+        <BlockMenu step={step} />
       </div>
       <StepChildren
         step={step}

@@ -533,3 +533,24 @@
   --xy-controls-button-border-color: var(--border);
   --xy-attribution-background-color: transparent;
 }
+
+/* Opening or closing a block slides the flow into place; new parts fade in. */
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node {
+    transition:
+      transform 200ms ease,
+      width 200ms ease,
+      height 200ms ease;
+  }
+  .react-flow__node > * {
+    animation: builder-fade-in 200ms ease;
+  }
+  .react-flow__edge-path {
+    transition: d 200ms ease;
+  }
+}
+@keyframes builder-fade-in {
+  from {
+    opacity: 0;
+  }
+}

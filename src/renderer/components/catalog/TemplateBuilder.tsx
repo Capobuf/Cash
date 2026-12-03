@@ -1,4 +1,12 @@
-import { Combobox as ComboboxPrimitive } from '@base-ui/react';
+import { pointerIntersection } from '@dnd-kit/collision';
+import { Accessibility, PointerActivationConstraints } from '@dnd-kit/dom';
+import {
+  DragDropProvider,
+  DragOverlay,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+} from '@dnd-kit/react';
 import {
   Background,
   BackgroundVariant,
@@ -7,27 +15,30 @@ import {
   Position,
   ReactFlow,
   type NodeProps,
+  type ReactFlowInstance,
 } from '@xyflow/react';
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
-  ChevronRight,
   CircleAlert,
   Copy,
   Ellipsis,
   FolderInput,
+  Library,
   Plus,
   Trash2,
 } from 'lucide-react';
 import { cn } from 'cn';
 import {
   createContext,
+  useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import type {
   ReusableSubItem,
@@ -36,29 +47,27 @@ import type {
   Template,
   TemplateStep,
 } from '../../../domain/model';
-import { moveTargets, type ListRef } from '../../../domain/template-editing';
-import { Button } from '@/components/ui/button';
 import {
-  ComboboxCollection,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxGroup,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxLabel,
-  ComboboxList,
-} from '@/components/ui/combobox';
+  findStep,
+  locateStep,
+  moveStep,
+  moveTargets,
+  type ListRef,
+} from '../../../domain/template-editing';
+import { flattenSteps } from '../../../domain/template-steps';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { matchesSelection } from '@/components/ui/selection-field';
 import { kindLabel, reusableDetail } from './ReusableDialog';
 import {
   layoutBuilder,
@@ -112,6 +121,23 @@ type Props<K extends BuilderNodeData['kind']> = NodeProps<
   BuilderNode & { data: Extract<BuilderNodeData, { kind: K }> }
 >;
 
+// Nodes are neither selectable nor draggable, so React Flow gives them
+// pointer-events: none: interactive parts opt back in. Menu triggers and
+// blocks also need `nopan`: Base UI opens menus on mousedown and blocks are
+// dragged, both of which the canvas pan would swallow.
+
+/** What a drop lands on: an insertion point, or a closed block to open. */
+type Drop = { listRef: ListRef; index: number } | { open: string };
+
+// A click without movement still selects: dragging starts after 5px.
+const blockSensors = [
+  PointerSensor.configure({
+    activationConstraints: [
+      new PointerActivationConstraints.Distance({ value: 5 }),
+    ],
+  }),
+];
+
 // Edges attach to these; users never connect anything by hand.
 const handles = (top = true, bottom = true) => (
   <>
@@ -160,74 +186,126 @@ export const blockSummary = (step: TemplateStep, builder: BuilderActions) =>
 export const isContainer = (step: TemplateStep) =>
   step.kind !== 'time' && step.kind !== 'expense' && step.kind !== 'travel';
 
+/** Icon, title and summary: the face of a block, also on the dragged copy. */
+function BlockFace({ step }: { step: TemplateStep }) {
+  const builder = useBuilder();
+  const Icon = blockKinds[step.kind].icon;
+  return (
+    <>
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+        <Icon className="size-4" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">
+          {stepTitle(step)}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {blockSummary(step, builder)}
+        </span>
+      </span>
+    </>
+  );
+}
+
 function BlockNode({ data }: Props<'block'>) {
   const builder = useBuilder();
   const { step, open, compact } = data;
-  const Icon = blockKinds[step.kind].icon;
+  const root = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLButtonElement>(null);
+  const { isDragSource } = useDraggable({
+    id: step.id,
+    type: 'step',
+    element: root,
+    handle: body,
+    sensors: blockSensors,
+  });
+  const { isDropTarget } = useDroppable<Drop>({
+    id: `open:${step.id}`,
+    element: root,
+    accept: 'step',
+    data: { open: step.id },
+    disabled: open || !isContainer(step) || isDragSource,
+    // Only right under the pointer, ahead of the insertion points around it.
+    collisionDetector: pointerIntersection,
+    collisionPriority: 1,
+  });
   const selected = builder.selectedId === step.id;
   const issues = builder.issues.get(step.id);
-  const summary = blockSummary(step, builder);
   return (
-    <div
-      className={cn(
-        'group relative flex size-full flex-col rounded-xl border bg-card text-card-foreground shadow-xs transition-colors',
-        selected
-          ? 'border-primary ring-3 ring-primary/20'
-          : issues
-            ? 'border-destructive/60'
-            : 'hover:border-foreground/25',
-      )}
-    >
+    <>
+      {/* Outside the dragged element: edges stay put while it moves. */}
       {handles()}
-      <button
-        type="button"
-        className="nodrag flex h-16 w-full min-w-0 items-center gap-3 rounded-xl pr-16 pl-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        aria-pressed={selected}
-        onClick={() => builder.select(step.id)}
+      <div
+        ref={root}
+        className={cn(
+          'group nopan pointer-events-auto relative flex size-full flex-col rounded-xl border bg-card text-card-foreground shadow-xs transition-colors',
+          selected
+            ? 'border-primary ring-3 ring-primary/20'
+            : issues
+              ? 'border-destructive/60'
+              : 'hover:border-foreground/25',
+          isDropTarget && 'border-primary ring-3 ring-primary/40',
+          // While dragged, the block shows where it lands in the preview.
+          isDragSource && 'border-dashed border-primary opacity-60',
+        )}
       >
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-          <Icon className="size-4" aria-hidden />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">
-            {stepTitle(step)}
+        {/* The whole card, options included, clicks and drags. */}
+        <button
+          ref={body}
+          type="button"
+          className="nodrag flex size-full min-w-0 cursor-grab flex-col rounded-xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          aria-pressed={selected}
+          aria-expanded={isContainer(step) ? open : undefined}
+          onClick={() => {
+            builder.select(step.id);
+            if (isContainer(step)) builder.toggle(step.id);
+          }}
+          // Canc on the selected card: same as Elimina, confirmations included.
+          onKeyDown={(event) => {
+            if (event.key === 'Delete' && selected) builder.remove(step.id);
+          }}
+        >
+          {/* The layout sizes the card in px: the title row takes what the
+              options leave, so nothing spills past the border. */}
+          <span className="flex min-h-0 w-full flex-1 items-center gap-3 pr-16 pl-3">
+            <BlockFace step={step} />
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {summary}
-          </span>
-        </span>
-      </button>
-      {issues ? (
-        <CircleAlert
-          className="absolute top-2 right-9 size-4 text-destructive"
-          aria-label={issues.join(' ')}
-        />
-      ) : null}
-      {compact && !open && step.kind === 'choice' ? (
-        <ul className="-mt-1 px-3 pb-2" aria-label="Opzioni">
-          {step.options.map((option, index) => (
-            <li
-              key={option.id}
-              className="flex items-center gap-2 text-xs"
-              style={{ height: OPTION_H }}
-            >
-              <span className="min-w-0 flex-1 truncate">
-                {option.name.trim() || `Opzione ${index + 1}`}
-                {step.defaultOptionIds.includes(option.id) ? (
-                  <span className="text-muted-foreground"> · predefinita</span>
-                ) : null}
-              </span>
-              <span className="tabular-nums text-muted-foreground">
-                {simpleOptionEffect(option.steps)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div className="nodrag absolute top-1.5 right-1.5">
-        <BlockMenu step={step} open={open} compact={compact} />
+          {compact && !open && step.kind === 'choice' ? (
+            <span className="block w-full px-3 pb-2">
+              {step.options.map((option, index) => (
+                <span
+                  key={option.id}
+                  className="flex items-center gap-2 text-xs"
+                  style={{ height: OPTION_H }}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {option.name.trim() || `Opzione ${index + 1}`}
+                    {step.defaultOptionIds.includes(option.id) ? (
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · predefinita
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {simpleOptionEffect(option.steps)}
+                  </span>
+                </span>
+              ))}
+            </span>
+          ) : null}
+        </button>
+        {issues ? (
+          <CircleAlert
+            className="pointer-events-none absolute top-2 right-9 size-4 text-destructive"
+            aria-label={issues.join(' ')}
+          />
+        ) : null}
+        <div className="nodrag nopan absolute top-1.5 right-1.5">
+          <BlockMenu step={step} />
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -247,15 +325,7 @@ function MoveTargets({ id }: { id: string }) {
   ));
 }
 
-export function BlockMenu({
-  step,
-  open,
-  compact,
-}: {
-  step: TemplateStep;
-  open?: boolean;
-  compact?: boolean;
-}) {
+export function BlockMenu({ step }: { step: TemplateStep }) {
   const builder = useBuilder();
   const title = stepTitle(step);
   return (
@@ -272,12 +342,6 @@ export function BlockMenu({
         <Ellipsis />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {isContainer(step) ? (
-          <DropdownMenuItem onClick={() => builder.toggle(step.id)}>
-            {open ? <ChevronDown /> : <ChevronRight />}
-            {toggleLabel(open, compact)}
-          </DropdownMenuItem>
-        ) : null}
         <DropdownMenuItem onClick={() => builder.move(step.id, -1)}>
           <ArrowUp />
           Sposta su
@@ -312,21 +376,21 @@ export function BlockMenu({
   );
 }
 
-type InsertOption = {
-  value: string;
-  label: string;
-  detail?: string;
-  pick: InsertPick;
-};
-type InsertGroup = { label: string; items: InsertOption[] };
+const kindItems = (
+  kinds: TemplateStep['kind'][],
+  insert: (pick: InsertPick) => void,
+) =>
+  kinds.map((kind) => {
+    const Icon = blockKinds[kind].icon;
+    return (
+      <DropdownMenuItem key={kind} onClick={() => insert({ kind })}>
+        <Icon className="text-muted-foreground" />
+        {blockKinds[kind].label}
+      </DropdownMenuItem>
+    );
+  });
 
-const kindOption = (kind: TemplateStep['kind']): InsertOption => ({
-  value: kind,
-  label: blockKinds[kind].label,
-  pick: { kind },
-});
-
-/** The searchable + menu: block kinds and independent copies of catalog elements. */
+/** The + menu: block kinds and independent copies of catalog elements. */
 export function InsertMenu({
   listRef,
   index,
@@ -335,109 +399,84 @@ export function InsertMenu({
   index: number;
 }) {
   const builder = useBuilder();
-  const [open, setOpen] = useState(false);
-  const groups: InsertGroup[] = [
-    {
-      label: 'Elementi operativi',
-      items: (['time', 'expense', 'travel'] as const).map(kindOption),
-    },
-    {
-      label: 'Logica e organizzazione',
-      items: [
-        kindOption('group'),
-        kindOption('choice'),
-        kindOption('optional'),
-        kindOption('condition'),
-      ],
-    },
-    ...(builder.reusableItems.length
-      ? [
-          {
-            label: 'Da catalogo (copia indipendente)',
-            items: builder.reusableItems.map((item) => ({
-              value: item.id,
-              label: item.description.trim() || kindLabel(item.kind),
-              detail: `${kindLabel(item.kind)} · ${reusableDetail(item)}`,
-              pick: { reusable: item },
-            })),
-          },
-        ]
-      : []),
-  ];
+  const insert = (pick: InsertPick) => builder.insert(listRef, index, pick);
   return (
-    <ComboboxPrimitive.Root<InsertOption>
-      open={open}
-      onOpenChange={setOpen}
-      items={groups}
-      value={null}
-      autoHighlight
-      filter={(item, query) =>
-        matchesSelection({ ...item, searchText: item.detail }, query)
-      }
-      itemToStringLabel={(item) => item.label}
-      itemToStringValue={(item) => item.value}
-      onValueChange={(item) => {
-        if (!item) return;
-        setOpen(false);
-        builder.insert(listRef, index, item.pick);
-      }}
-    >
-      <ComboboxPrimitive.Trigger
+    <DropdownMenu>
+      <DropdownMenuTrigger
         render={
           <Button
             size="icon-xs"
             variant="outline"
-            className="nodrag rounded-full bg-background text-muted-foreground hover:text-foreground"
+            className="nodrag nopan pointer-events-auto rounded-full bg-background text-muted-foreground hover:text-foreground"
             aria-label="Aggiungi un blocco qui"
             title="Aggiungi un blocco qui"
           />
         }
       >
         <Plus />
-      </ComboboxPrimitive.Trigger>
-      <ComboboxContent className="w-72 min-w-72">
-        <ComboboxInput
-          showTrigger={false}
-          aria-label="Cerca un blocco"
-          placeholder="Cerca un blocco…"
-        />
-        <ComboboxEmpty>Nessun blocco corrisponde alla ricerca.</ComboboxEmpty>
-        <ComboboxList>
-          {(group: InsertGroup) => (
-            <ComboboxGroup key={group.label} items={group.items}>
-              <ComboboxLabel>{group.label}</ComboboxLabel>
-              <ComboboxCollection>
-                {(item: InsertOption) => {
-                  const Icon =
-                    'kind' in item.pick
-                      ? blockKinds[item.pick.kind].icon
-                      : blockKinds[item.pick.reusable.kind].icon;
-                  return (
-                    <ComboboxItem key={item.value} value={item}>
-                      <Icon className="text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate">
-                        {item.label}
-                      </span>
-                      {item.detail ? (
-                        <span className="truncate text-xs text-muted-foreground">
-                          {item.detail}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-auto min-w-56">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Elementi operativi</DropdownMenuLabel>
+          {kindItems(['time', 'expense', 'travel'], insert)}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Logica e organizzazione</DropdownMenuLabel>
+          {kindItems(['group', 'choice', 'optional', 'condition'], insert)}
+        </DropdownMenuGroup>
+        {builder.reusableItems.length ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Library />
+                Da catalogo
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-auto max-w-96 min-w-64">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Copia indipendente</DropdownMenuLabel>
+                  {builder.reusableItems.map((item) => {
+                    const Icon = blockKinds[item.kind].icon;
+                    return (
+                      <DropdownMenuItem
+                        key={item.id}
+                        onClick={() => insert({ reusable: item })}
+                      >
+                        <Icon className="text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate">
+                          {item.description.trim() || kindLabel(item.kind)}
                         </span>
-                      ) : null}
-                    </ComboboxItem>
-                  );
-                }}
-              </ComboboxCollection>
-            </ComboboxGroup>
-          )}
-        </ComboboxList>
-      </ComboboxContent>
-    </ComboboxPrimitive.Root>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {reusableDetail(item)}
+                        </span>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-function AddNode({ data }: Props<'add'>) {
+function AddNode({ id, data }: Props<'add'>) {
+  const { ref, isDropTarget } = useDroppable<Drop>({
+    id,
+    accept: 'step',
+    data: { listRef: data.ref, index: data.index },
+  });
   return (
-    <div className="grid size-full place-items-center">
+    <div
+      ref={ref}
+      className={cn(
+        'grid size-full place-items-center rounded-full',
+        isDropTarget && 'ring-3 ring-primary',
+      )}
+    >
       {handles()}
       <InsertMenu listRef={data.ref} index={data.index} />
     </div>
@@ -497,7 +536,11 @@ export function VoceButton({
 
 function VoceNode({ data }: Props<'voce'>) {
   return (
-    <VoceButton voceId={data.voceId} name={data.name} className="size-full">
+    <VoceButton
+      voceId={data.voceId}
+      name={data.name}
+      className="pointer-events-auto size-full"
+    >
       {handles()}
     </VoceButton>
   );
@@ -541,47 +584,203 @@ const ariaLabelConfig = {
   'controls.fitView.ariaLabel': 'Adatta alla vista',
 };
 
+const OPEN_DELAY = 600;
+
+/**
+ * While dragging, a closed block held under the pointer opens after a delay;
+ * once the pointer leaves the frame of a block opened this way, it closes
+ * again after the same delay.
+ */
+function useAutoOpen(
+  toggle: (id: string) => void,
+  wrapper: RefObject<HTMLDivElement | null>,
+) {
+  const hover = useRef<{ id: string; timer: number }>(undefined);
+  const opened = useRef(new Map<string, number | undefined>());
+  return {
+    over(id?: string) {
+      if (hover.current?.id === id) return;
+      window.clearTimeout(hover.current?.timer);
+      hover.current = id
+        ? {
+            id,
+            timer: window.setTimeout(() => {
+              toggle(id);
+              opened.current.set(id, undefined);
+              hover.current = undefined;
+            }, OPEN_DELAY),
+          }
+        : undefined;
+    },
+    move({ x, y }: { x: number; y: number }) {
+      for (const [id, timer] of opened.current) {
+        const frame = wrapper.current
+          ?.querySelector(`[data-id="frame:${CSS.escape(id)}"]`)
+          ?.getBoundingClientRect();
+        const inside =
+          frame &&
+          x >= frame.left &&
+          x <= frame.right &&
+          y >= frame.top &&
+          y <= frame.bottom;
+        if (inside) {
+          window.clearTimeout(timer);
+          opened.current.set(id, undefined);
+        } else if (timer === undefined)
+          opened.current.set(
+            id,
+            window.setTimeout(() => {
+              toggle(id);
+              opened.current.delete(id);
+            }, OPEN_DELAY),
+          );
+      }
+    },
+    /** Whatever is open at the drop stays open. */
+    end() {
+      window.clearTimeout(hover.current?.timer);
+      hover.current = undefined;
+      for (const timer of opened.current.values()) window.clearTimeout(timer);
+      opened.current.clear();
+    },
+  };
+}
+
 /**
  * The guided canvas: nodes and edges are derived from the draft on every
  * change, so the canvas never owns data, order or links.
  */
 export function TemplateBuilder(actions: BuilderActions) {
   const wrapper = useRef<HTMLDivElement>(null);
+  const flow = useRef<ReactFlowInstance<BuilderNode>>(undefined);
+  const dragging = useRef(false);
+  // While dragging, the flow is laid out as if the block were already moved:
+  // the draft changes only on drop.
+  const [preview, setPreview] = useState<Template>();
+  const dragged = useRef<string>(undefined);
+  const autoOpen = useAutoOpen((id) => {
+    // A block closing on what the preview put inside it hides the block:
+    // the preview goes back to the start.
+    setPreview((current) => {
+      const block = current && findStep(current, id);
+      return block &&
+        flattenSteps([block]).some((step) => step.id === dragged.current)
+        ? undefined
+        : current;
+    });
+    actions.toggle(id);
+  }, wrapper);
+  const shown = preview ?? actions.template;
   const { nodes, edges } = useMemo(
-    () => layoutBuilder(actions.template, actions.toggled),
-    [actions.template, actions.toggled],
+    () => layoutBuilder(shown, actions.toggled),
+    [shown, actions.toggled],
   );
+  // Always centered: after every layout change and resize, but never moving
+  // the canvas under a block being dragged.
+  const fit = useCallback((duration = 200) => {
+    if (!dragging.current) void flow.current?.fitView({ duration, maxZoom: 1 });
+  }, []);
+  useEffect(() => fit(), [fit, nodes]);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => fit(0));
+    observer.observe(wrapper.current!);
+    return () => observer.disconnect();
+  }, [fit]);
   return (
     <BuilderContext.Provider value={actions}>
       <div
         ref={wrapper}
         className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border bg-background"
       >
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          nodesFocusable={false}
-          edgesFocusable={false}
-          elementsSelectable={false}
-          deleteKeyCode={null}
-          panOnScroll
-          zoomOnScroll={false}
-          minZoom={0.3}
-          maxZoom={1.5}
-          ariaLabelConfig={ariaLabelConfig}
-          onInit={(instance) => {
-            // Start at full size on the top of the flow, not zoomed out to fit.
-            const width = wrapper.current?.clientWidth ?? 0;
-            void instance.setViewport({ x: width / 2, y: 24, zoom: 1 });
+        <DragDropProvider
+          // Pointer-only here (keyboards use Sposta in): the accessibility
+          // plugin would overwrite the blocks' aria-pressed selection state.
+          plugins={(defaults) =>
+            defaults.filter((plugin) => plugin !== Accessibility)
+          }
+          onDragStart={(event) => {
+            dragging.current = true;
+            dragged.current = String(event.operation.source?.id);
           }}
-          onPaneClick={() => actions.select(undefined)}
+          onDragOver={(event) => {
+            const drop = event.operation.target?.data as Drop | undefined;
+            autoOpen.over(drop && 'open' in drop ? drop.open : undefined);
+            const id = dragged.current;
+            // Invalid spots keep the last valid preview.
+            if (id && drop && 'listRef' in drop)
+              setPreview((current) => {
+                const moved = moveStep(
+                  current ?? actions.template,
+                  id,
+                  drop.listRef,
+                  drop.index,
+                );
+                return moved.ok ? moved.value : current;
+              });
+          }}
+          onDragMove={(event) =>
+            autoOpen.move(event.operation.position.current)
+          }
+          onDragEnd={(event) => {
+            autoOpen.end();
+            dragging.current = false;
+            // The drop keeps what the preview shows, wherever the pointer is.
+            const id = dragged.current;
+            const from = id && locateStep(actions.template, id);
+            const to = id && preview && locateStep(preview, id);
+            if (!event.canceled && id && from && to) {
+              const same =
+                from.ref.ownerId === to.ref.ownerId &&
+                from.ref.branch === to.ref.branch;
+              // moveStep counts the index before taking the block out.
+              actions.moveTo(
+                id,
+                to.ref,
+                same && from.index <= to.index ? to.index + 1 : to.index,
+              );
+            }
+            setPreview(undefined);
+            dragged.current = undefined;
+            fit();
+          }}
         >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
-          <Controls showInteractive={false} position="bottom-left" />
-        </ReactFlow>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            elementsSelectable={false}
+            deleteKeyCode={null}
+            minZoom={0.3}
+            maxZoom={1.5}
+            ariaLabelConfig={ariaLabelConfig}
+            proOptions={{ hideAttribution: true }}
+            onInit={(instance) => {
+              flow.current = instance;
+              fit(0);
+            }}
+            onPaneClick={() => actions.select(undefined)}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+            <Controls showInteractive={false} position="bottom-left" />
+          </ReactFlow>
+          {/* A copy outside the canvas follows the pointer, so the block itself
+              can move through the preview. No drop animation: the flow
+              re-centers on drop and the copy would fly to a stale spot. */}
+          <DragOverlay dropAnimation={null}>
+            {(source) => {
+              const step = findStep(shown, String(source.id));
+              return step ? (
+                <div className="flex size-full items-center gap-3 rounded-xl border bg-card pr-4 pl-3 text-card-foreground shadow-lg">
+                  <BlockFace step={step} />
+                </div>
+              ) : null;
+            }}
+          </DragOverlay>
+        </DragDropProvider>
       </div>
     </BuilderContext.Provider>
   );
