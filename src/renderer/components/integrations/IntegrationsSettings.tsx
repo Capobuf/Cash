@@ -1,8 +1,13 @@
-import { Cloud, Info, Route } from 'lucide-react';
+import { Info } from 'lucide-react';
+import { FicIcon, OrsIcon } from './integration-icons';
 import { useEffect, useState } from 'react';
 import { disableFic } from '../../../domain/integration';
 import type { CashDocument } from '../../../domain/model';
 import type { AppState } from '../../state';
+import type {
+  IntegrationId,
+  SettingsLocation,
+} from '../../settings-navigation';
 import { FicAccessPanel } from '@/components/FicAccessPanel';
 import {
   FicWizard,
@@ -10,7 +15,23 @@ import {
   ficRegimeLabel,
   type FicUiState,
 } from './FicWizard';
-import { OpenRouteServiceCard } from './OpenRouteServiceCard';
+import {
+  ficStatus,
+  ficStatusView,
+  orsStatusView,
+  type OrsCredential,
+} from './integration-status';
+import { OpenRouteServiceKeyForm } from './OpenRouteServiceCard';
+import { IntegrationCard } from '@/components/settings/IntegrationCard';
+import {
+  SettingsAdvancedSection,
+  SettingsPageFrame,
+  SettingsPageHeader,
+  SettingsRow,
+  SettingsRows,
+  SettingsSection,
+  SettingsStatus,
+} from '@/components/settings/SettingsLayout';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -22,18 +43,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Progress } from '@/components/ui/progress';
 import {
   Tooltip,
@@ -42,6 +53,9 @@ import {
 } from '@/components/ui/tooltip';
 import type { FicQuotaObservation } from '../../../shared/fic';
 
+const quotaExhausted = (observation: FicQuotaObservation | null) =>
+  observation?.hourlyRemaining === 0 || observation?.monthlyRemaining === 0;
+
 export function FicApiUsage({
   observation,
 }: {
@@ -49,29 +63,8 @@ export function FicApiUsage({
 }) {
   const number = (value?: number) =>
     value === undefined ? 'Non disponibile' : value.toLocaleString('it-IT');
-  const limited =
-    observation?.hourlyRemaining === 0 || observation?.monthlyRemaining === 0;
   return (
-    <section className="space-y-3 border-t pt-4" aria-label="Utilizzo API">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-medium">Utilizzo API</h3>
-        <Tooltip>
-          <TooltipTrigger
-            render={<Button type="button" variant="ghost" size="icon-sm" />}
-            aria-label="Informazioni sulle quote API"
-          >
-            <Info />
-          </TooltipTrigger>
-          <TooltipContent>
-            Le quote si riferiscono all’ultimo rilevamento e possono cambiare.
-            Si applica anche un limite di 300 richieste ogni 5 minuti, condiviso
-            dall’azienda; il residuo non è disponibile.
-          </TooltipContent>
-        </Tooltip>
-        {limited ? (
-          <Badge variant="destructive">Quota esaurita al rilevamento</Badge>
-        ) : null}
-      </div>
+    <section className="space-y-3" aria-label="Utilizzo API">
       <div className="grid gap-4 sm:grid-cols-2">
         {(
           [
@@ -87,9 +80,12 @@ export function FicApiUsage({
             ],
           ] as const
         ).map(([label, remaining, limit]) => (
-          <div key={label} className="space-y-2 text-sm">
+          <div
+            key={label}
+            className="space-y-2 rounded-lg border bg-card p-4 text-sm"
+          >
             <p className="font-medium">{label}</p>
-            <p>
+            <p className="tabular-nums">
               {number(remaining)} / {number(limit)} richieste disponibili
             </p>
             {remaining !== undefined &&
@@ -110,26 +106,39 @@ export function FicApiUsage({
           {new Date(observation.suspendedUntil).toLocaleString('it-IT')}.
         </p>
       ) : null}
-      <FieldDescription>
+      <p className="text-[13px] text-muted-foreground">
         Ultimo rilevamento:{' '}
         {observation
           ? new Date(observation.observedAt).toLocaleString('it-IT')
           : 'Non disponibile'}
-      </FieldDescription>
+        . Le quote si riferiscono all’ultimo rilevamento e possono cambiare. Si
+        applica anche un limite di 300 richieste ogni 5 minuti, condiviso
+        dall’azienda; il residuo non è disponibile.
+      </p>
     </section>
   );
 }
 
+/**
+ * Impostazioni → Integrazioni: both services side by side, one detail page
+ * each. Fatture in Cloud drafts, wizard and quota subscription live here, above
+ * list and details, so moving between them never duplicates or loses them.
+ */
 export function IntegrationsSettings({
   doc,
   appState,
   ficUi,
+  ors,
+  integration,
+  onNavigate,
 }: {
   doc: CashDocument;
   appState: AppState;
   ficUi: FicUiState;
+  ors: OrsCredential;
+  integration?: IntegrationId;
+  onNavigate: (location: SettingsLocation) => void;
 }) {
-  // Keep FIC drafts and dialogs above the tab panel, which unmounts when inactive.
   const [removeFicOpen, setRemoveFicOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [clientId, setClientId] = useState(ficUi.setupInfo.clientId);
@@ -171,13 +180,6 @@ export function IntegrationsSettings({
       unsubscribe();
     };
   }, [appState, companyId, doc.documentId]);
-  const deviceState = !fic.enabled
-    ? 'Disattivata'
-    : ficUi.connectionError || fic.lastVerification?.result === 'error'
-      ? 'Errore collegamento'
-      : !ficUi.hasToken
-        ? 'Richiede configurazione locale'
-        : 'Attiva';
 
   useEffect(
     () => setClientId(ficUi.setupInfo.clientId),
@@ -212,213 +214,290 @@ export function IntegrationsSettings({
     appState.acceptNativeSession(removed.value);
   };
 
+  const status = ficStatus(fic, ficUi);
+  const statusView = ficStatusView[status];
+  const observation = quota?.companyId === companyId ? quota : null;
+  const back = {
+    label: 'Integrazioni',
+    onClick: () => onNavigate({ page: 'integrations' }),
+  };
+  const configured = Boolean(fic.company && fic.product);
+  const canReactivate = !fic.enabled && configured && ficUi.hasToken;
+  const wizardLabel = configured
+    ? ficUi.hasToken
+      ? 'Riconfigura postazione'
+      : 'Configura questa postazione'
+    : 'Configura Fatture in Cloud';
+  const orsView = orsStatusView(ors);
+
+  const content =
+    integration === 'fic' ? (
+      <SettingsPageFrame>
+        <SettingsPageHeader
+          back={back}
+          title="Fatture in Cloud"
+          status={
+            <SettingsStatus tone={statusView.tone}>
+              {statusView.label}
+            </SettingsStatus>
+          }
+          description={statusView.description}
+          actions={
+            <>
+              {canReactivate ? (
+                <Button
+                  onClick={() =>
+                    appState.mutate((document) => {
+                      document.settings.fic.enabled = true;
+                    })
+                  }
+                >
+                  Riattiva
+                </Button>
+              ) : null}
+              <Button
+                variant={canReactivate ? 'outline' : 'default'}
+                onClick={() => setWizardOpen(true)}
+              >
+                {wizardLabel}
+              </Button>
+            </>
+          }
+        />
+
+        {quotaExhausted(observation) || observation?.suspendedUntil ? (
+          <Alert variant="destructive">
+            <AlertTitle>Richieste a Fatture in Cloud limitate</AlertTitle>
+            <AlertDescription>
+              {observation?.suspendedUntil
+                ? `Richieste sospese fino al ${new Date(observation.suspendedUntil).toLocaleString('it-IT')}.`
+                : 'Quota esaurita all’ultimo rilevamento: attendi prima di nuove operazioni.'}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        <SettingsSection
+          title="Collegamento"
+          description="Azienda e prodotto condivisi da tutte le postazioni che usano questo archivio."
+        >
+          <SettingsRows>
+            <SettingsRow label="Azienda">
+              <span className="text-sm">
+                {fic.company?.name ?? 'Non configurata'}
+              </span>
+            </SettingsRow>
+            <SettingsRow
+              label="Prodotto per i preventivi"
+              description="Usato come voce dei preventivi esportati."
+            >
+              <span className="text-sm">
+                {fic.product?.name ?? 'Non configurato'}
+              </span>
+            </SettingsRow>
+            <SettingsRow
+              label="Ultima verifica"
+              description={fic.lastVerification?.diagnostic}
+            >
+              <span className="text-sm">
+                {fic.lastVerification
+                  ? `${new Date(fic.lastVerification.at).toLocaleString('it-IT')} · ${
+                      fic.lastVerification.result === 'success'
+                        ? 'riuscita'
+                        : 'non riuscita'
+                    }`
+                  : 'Verifica non ancora effettuata'}
+              </span>
+            </SettingsRow>
+          </SettingsRows>
+        </SettingsSection>
+
+        <SettingsSection
+          title="Dati disponibili"
+          description="Fiscalità importata dall’azienda e accessi effettivamente concessi."
+        >
+          <SettingsRows>
+            <SettingsRow
+              label="Fiscalità aziendale"
+              description="Regime e redditività usati dai profili annuali dell’anno di acquisizione."
+            >
+              {fic.taxProfile ? (
+                <span className="text-sm">
+                  {ficRegimeLabel(fic.taxProfile.regime)}
+                  {fic.taxProfile.profitCoefficient
+                    ? ` · redditività ${fic.taxProfile.profitCoefficient}%`
+                    : ''}
+                </span>
+              ) : (
+                <span className="text-sm text-muted-foreground">
+                  Non ancora importata
+                </span>
+              )}
+            </SettingsRow>
+          </SettingsRows>
+          <FicAccessPanel
+            key={`${doc.documentId}:${fic.company?.id}:${ficUi.hasToken}:${fic.enabled}:${wizardOpen}:${fic.lastVerification?.at}`}
+            companyId={fic.company?.id}
+            enabled={fic.enabled && ficUi.hasToken}
+            appState={appState}
+            className="space-y-3"
+          />
+        </SettingsSection>
+
+        <SettingsSection
+          title="Questa postazione"
+          description="Credenziali salvate solo su questo computer, mai nell’archivio."
+        >
+          <SettingsRows>
+            <SettingsRow
+              label="Client ID"
+              htmlFor="fic-client-id"
+              description="Lo trovi nelle impostazioni dell’app privata in Fatture in Cloud."
+            >
+              <Input
+                id="fic-client-id"
+                type="password"
+                autoComplete="off"
+                className="w-56"
+                value={clientId}
+                onChange={(event) => setClientId(event.target.value)}
+                placeholder="Inserisci il Client ID"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void saveClientId()}
+                disabled={
+                  savingClientId ||
+                  !clientId.trim() ||
+                  clientId.trim() === ficUi.setupInfo.clientId
+                }
+              >
+                {savingClientId ? 'Salvataggio…' : 'Salva'}
+              </Button>
+            </SettingsRow>
+            <SettingsRow
+              label="Token di accesso"
+              description="Si aggiunge o sostituisce con la configurazione guidata."
+            >
+              <SettingsStatus tone={ficUi.hasToken ? 'success' : 'neutral'}>
+                {ficUi.hasToken ? 'Configurato' : 'Non configurato'}
+              </SettingsStatus>
+            </SettingsRow>
+            <SettingsRow label="Permessi richiesti">
+              <Tooltip>
+                <TooltipTrigger
+                  render={<Button type="button" variant="ghost" size="sm" />}
+                >
+                  <Info aria-hidden="true" />
+                  Mostra permessi
+                </TooltipTrigger>
+                <TooltipContent className="block rounded-[6px]">
+                  <FicPermissions
+                    scopes={ficUi.setupInfo.requiredScopes}
+                    compact
+                  />
+                </TooltipContent>
+              </Tooltip>
+            </SettingsRow>
+          </SettingsRows>
+        </SettingsSection>
+
+        <SettingsAdvancedSection
+          title="Utilizzo API e diagnostica"
+          description="Quote dell’ultimo rilevamento, senza nuove richieste al servizio."
+        >
+          <FicApiUsage observation={observation} />
+        </SettingsAdvancedSection>
+
+        <SettingsSection
+          title="Disattivazione e rimozione"
+          description="Operazioni che cambiano l’uso del collegamento in tutto l’archivio."
+        >
+          <SettingsRows>
+            {fic.enabled ? (
+              <SettingsRow
+                label="Disattiva"
+                description="Cash smette di usare Fatture in Cloud; azienda, prodotto e token restano per riattivarlo."
+              >
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    appState.mutate((document) => {
+                      document.settings = disableFic(document.settings);
+                    })
+                  }
+                >
+                  Disattiva
+                </Button>
+              </SettingsRow>
+            ) : null}
+            <SettingsRow
+              label="Rimuovi collegamento"
+              description="Elimina il token di questa postazione e la configurazione condivisa. Sedi, preventivi e snapshot restano invariati."
+            >
+              <Button
+                variant="destructive"
+                onClick={() => setRemoveFicOpen(true)}
+                disabled={!fic.company && !ficUi.hasToken}
+              >
+                Rimuovi collegamento
+              </Button>
+            </SettingsRow>
+          </SettingsRows>
+        </SettingsSection>
+      </SettingsPageFrame>
+    ) : integration === 'ors' ? (
+      <SettingsPageFrame>
+        <SettingsPageHeader
+          back={back}
+          title="OpenRouteService"
+          status={
+            <SettingsStatus tone={orsView.tone}>{orsView.label}</SettingsStatus>
+          }
+          description="Ricerca degli indirizzi, coordinate delle sedi e percorsi delle trasferte."
+        />
+        <SettingsSection
+          title="Chiave di accesso"
+          description="Salvata solo su questa postazione. Aprire questa pagina non contatta il servizio."
+        >
+          <OpenRouteServiceKeyForm ors={ors} />
+        </SettingsSection>
+      </SettingsPageFrame>
+    ) : (
+      <SettingsPageFrame>
+        <SettingsPageHeader
+          title="Integrazioni"
+          description="Servizi esterni usati da Cash. Le credenziali restano su questa postazione."
+        />
+        <div className="grid gap-4 md:grid-cols-2">
+          <IntegrationCard
+            icon={FicIcon}
+            name="Fatture in Cloud"
+            description="Clienti, esportazione dei preventivi, documenti e fiscalità dell’azienda."
+            status={statusView}
+            detail={fic.company ? fic.company.name : undefined}
+            action={statusView.action}
+            onAction={() =>
+              onNavigate({ page: 'integrations', integration: 'fic' })
+            }
+          />
+          <IntegrationCard
+            icon={OrsIcon}
+            name="OpenRouteService"
+            description="Indirizzi, coordinate delle sedi e chilometri delle trasferte."
+            status={orsView}
+            action={orsView.action}
+            onAction={() =>
+              onNavigate({ page: 'integrations', integration: 'ors' })
+            }
+          />
+        </div>
+      </SettingsPageFrame>
+    );
+
   return (
     <>
-      <TabsContent value="integrations">
-        <Tabs defaultValue="ors" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="ors">
-              <Route />
-              OpenRouteService
-            </TabsTrigger>
-            <TabsTrigger value="fic">
-              <Cloud />
-              Fatture in Cloud
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="ors" keepMounted>
-            <OpenRouteServiceCard appState={appState} />
-          </TabsContent>
-          <TabsContent value="fic" keepMounted>
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle>Fatture in Cloud</CardTitle>
-                </div>
-                <CardAction>
-                  <Badge
-                    variant={
-                      deviceState === 'Attiva'
-                        ? 'default'
-                        : deviceState === 'Errore collegamento'
-                          ? 'destructive'
-                          : 'secondary'
-                    }
-                  >
-                    {deviceState}
-                  </Badge>
-                </CardAction>
-              </CardHeader>
-              <CardContent className="space-y-5">
-                <Alert>
-                  <Cloud />
-                  <AlertTitle>
-                    {fic.company?.name ?? 'Azienda non configurata'}
-                  </AlertTitle>
-                  {fic.product ? (
-                    <AlertDescription>{fic.product.name}</AlertDescription>
-                  ) : null}
-                </Alert>
-                <FicApiUsage
-                  observation={quota?.companyId === companyId ? quota : null}
-                />
-                <div className="grid grid-cols-2 gap-4 rounded-lg border p-4 text-sm">
-                  <Field className="col-span-2">
-                    <div className="flex items-center gap-1">
-                      <FieldLabel htmlFor="fic-client-id">Client ID</FieldLabel>
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                            />
-                          }
-                          aria-label="Informazioni sul Client ID"
-                        >
-                          <Info />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          Lo trovi nelle impostazioni dell’app privata in
-                          Fatture in Cloud. È salvato solo su questa postazione.
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                    <div className="flex gap-2">
-                      <Input
-                        id="fic-client-id"
-                        type="password"
-                        autoComplete="off"
-                        value={clientId}
-                        onChange={(event) => setClientId(event.target.value)}
-                        placeholder="Inserisci il Client ID"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => void saveClientId()}
-                        disabled={
-                          savingClientId ||
-                          !clientId.trim() ||
-                          clientId.trim() === ficUi.setupInfo.clientId
-                        }
-                      >
-                        {savingClientId ? 'Salvataggio…' : 'Salva'}
-                      </Button>
-                    </div>
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="fic-saved-token">Token</FieldLabel>
-                    <Input
-                      id="fic-saved-token"
-                      type="password"
-                      value={ficUi.hasToken ? '********' : ''}
-                      placeholder="Non configurato"
-                      aria-label={
-                        ficUi.hasToken
-                          ? 'Token configurato'
-                          : 'Token non configurato'
-                      }
-                      autoComplete="off"
-                      readOnly
-                    />
-                  </Field>
-                  <div className="flex items-center gap-1 self-end">
-                    <span className="text-muted-foreground">
-                      Permessi richiesti
-                    </span>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                          />
-                        }
-                        aria-label="Mostra i permessi richiesti"
-                      >
-                        <Info />
-                      </TooltipTrigger>
-                      <TooltipContent className="block rounded-[6px]">
-                        <FicPermissions
-                          scopes={ficUi.setupInfo.requiredScopes}
-                          compact
-                        />
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
-                  {fic.taxProfile ? (
-                    <div className="col-span-2 flex flex-wrap items-center gap-2 border-t pt-4">
-                      <span className="text-muted-foreground">
-                        Fiscalità aziendale
-                      </span>
-                      <Badge variant="secondary">
-                        {ficRegimeLabel(fic.taxProfile.regime)}
-                      </Badge>
-                      {fic.taxProfile.profitCoefficient ? (
-                        <Badge variant="outline">
-                          Redditività {fic.taxProfile.profitCoefficient}%
-                        </Badge>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {fic.enabled ? (
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        appState.mutate((document) => {
-                          document.settings = disableFic(document.settings);
-                        })
-                      }
-                    >
-                      Disattiva
-                    </Button>
-                  ) : null}
-                  {!fic.enabled &&
-                  fic.company &&
-                  fic.product &&
-                  ficUi.hasToken ? (
-                    <Button
-                      onClick={() =>
-                        appState.mutate((document) => {
-                          document.settings.fic.enabled = true;
-                        })
-                      }
-                    >
-                      Riattiva
-                    </Button>
-                  ) : null}
-                  <Button onClick={() => setWizardOpen(true)}>
-                    {fic.company && fic.product
-                      ? ficUi.hasToken
-                        ? 'Riconfigura postazione'
-                        : 'Configura questa postazione'
-                      : 'Configura Fatture in Cloud'}
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    onClick={() => setRemoveFicOpen(true)}
-                    disabled={!fic.company && !ficUi.hasToken}
-                  >
-                    Rimuovi collegamento
-                  </Button>
-                </div>
-                <FicAccessPanel
-                  key={`${doc.documentId}:${fic.company?.id}:${ficUi.hasToken}:${fic.enabled}:${wizardOpen}:${fic.lastVerification?.at}`}
-                  companyId={fic.company?.id}
-                  enabled={fic.enabled && ficUi.hasToken}
-                  appState={appState}
-                />
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
-      </TabsContent>
-
+      {content}
       <FicWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}

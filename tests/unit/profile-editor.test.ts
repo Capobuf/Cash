@@ -28,7 +28,6 @@ describe('editor del profilo', () => {
           profile,
           doc,
           appState: {} as AppState,
-          onCopy: () => undefined,
         }),
       );
       for (const name of [
@@ -63,7 +62,6 @@ describe('editor del profilo', () => {
         profile,
         doc,
         appState: {} as AppState,
-        onCopy: () => undefined,
       }),
     );
 
@@ -87,7 +85,6 @@ describe('editor del profilo', () => {
         profile,
         doc,
         appState: {} as AppState,
-        onCopy: () => undefined,
       }),
     );
     const input = markup.match(
@@ -110,7 +107,6 @@ describe('editor del profilo', () => {
         profile: copied.value,
         doc,
         appState: {} as AppState,
-        onCopy: () => undefined,
       }),
     );
     expect(markup).toContain('Verifica l’aliquota INPS per il 2027');

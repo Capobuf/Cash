@@ -1,6 +1,8 @@
 import { INTRO_END_EVENT } from '@/components/AsciiHero';
-import { AppHeader } from '@/components/AppHeader';
+import { AppHeader, type SettingsTrail } from '@/components/AppHeader';
 import { AppSidebar, BrandLogo } from '@/components/AppSidebar';
+import { SettingsSidebar } from '@/components/settings/SettingsSidebar';
+import { settingsLocationKey } from '../settings-navigation';
 import { X } from 'lucide-react';
 import {
   useEffect,
@@ -237,6 +239,7 @@ export function AppShell({
   appState,
   view,
   onView,
+  settings,
   onOpenUpdates,
   onOpenBackup,
   years,
@@ -247,6 +250,8 @@ export function AppShell({
   appState: AppState;
   view: View;
   onView: (view: View) => void;
+  /** While Impostazioni is open: its place, and the way back to Cash. */
+  settings?: SettingsTrail & { onExit: () => void };
   onOpenUpdates: () => void;
   onOpenBackup: () => void;
   years: number[];
@@ -257,15 +262,19 @@ export function AppShell({
   const contentRef = useRef<HTMLDivElement>(null);
   // Read before the first paint: no flash of the wrong sidebar width.
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
+  const inSettings = view === 'settings' && settings ? settings : undefined;
+  const section = inSettings
+    ? `settings:${settingsLocationKey(inSettings.location)}`
+    : view;
   useEffect(() => {
     const element = contentRef.current;
     if (!element) return;
     // Restart only on section changes, without remounting the workspace.
     element.classList.remove('section-enter');
-    if (view === 'dashboard') return;
+    if (section === 'dashboard') return;
     void element.offsetWidth;
     element.classList.add('section-enter');
-  }, [view]);
+  }, [section]);
   return (
     <SidebarProvider
       open={sidebarOpen}
@@ -284,11 +293,25 @@ export function AppShell({
         } as CSSProperties
       }
     >
-      <AppSidebar view={view} onView={onView} />
+      {inSettings ? (
+        <SettingsSidebar
+          location={inSettings.location}
+          onNavigate={inSettings.onNavigate}
+          onExit={inSettings.onExit}
+        />
+      ) : (
+        <AppSidebar view={view} onView={onView} />
+      )}
       <SidebarInset className="min-w-0 ring-sidebar-border md:peer-data-[variant=inset]:shadow-none md:peer-data-[variant=inset]:ring-1">
         <AppHeader
           appState={appState}
           view={view}
+          settings={inSettings}
+          onOpenSettings={() =>
+            inSettings
+              ? inSettings.onNavigate({ page: 'overview' })
+              : onView('settings')
+          }
           onOpenBackup={onOpenBackup}
           years={years}
           selectedYear={selectedYear}

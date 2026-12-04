@@ -49,10 +49,12 @@ export function FicAccessPanel({
   companyId,
   enabled,
   appState,
+  className = 'space-y-3 border-t pt-4',
 }: {
   companyId?: string;
   enabled: boolean;
   appState: AppState;
+  className?: string;
 }) {
   const active = useRef(true);
   useEffect(() => {
@@ -92,7 +94,7 @@ export function FicAccessPanel({
     enabled && report?.company.id === companyId ? report : undefined;
   return (
     <section
-      className="space-y-3 border-t pt-4"
+      className={className}
       aria-label="Verifica permessi Fatture in Cloud"
     >
       <div className="flex items-center gap-1">

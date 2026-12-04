@@ -1,5 +1,6 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
+  ArrowRight,
   CircleAlert,
   Landmark,
   Pencil,
@@ -39,13 +40,17 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+  SettingsPageFrame,
+  SettingsPageHeader,
+} from '@/components/settings/SettingsLayout';
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty';
 import {
   Dialog,
   DialogContent,
@@ -85,14 +90,6 @@ const fileFormat: Record<BankName, string> = {
 };
 const importedIt = (count: number) =>
   `${count} ${count === 1 ? 'movimento importato' : 'movimenti importati'}`;
-
-function BankIcon() {
-  return (
-    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
-      <Landmark className="size-4" aria-hidden="true" />
-    </span>
-  );
-}
 
 // Movimenti: one payment card per account; the account filtered alone, centred.
 export function BankAccountsImportCard({
@@ -197,6 +194,52 @@ function CardChip() {
   );
 }
 
+/**
+ * The visual identity of an account, shared by Movimenti and Impostazioni:
+ * brand colour, logo and chip at the ID-1 card ratio. Each context fills the
+ * logo slot and the footer with its own actions.
+ */
+export function BankCardFrame({
+  account,
+  logo,
+  interactive = false,
+  children,
+}: {
+  account: BankAccount;
+  /** Replaces the plain logo, e.g. with a control wrapping it. */
+  logo?: ReactNode;
+  /** The whole card reacts to the pointer through a stretched control. */
+  interactive?: boolean;
+  children: ReactNode;
+}) {
+  const brand = bankBrands[account.bank];
+  return (
+    // ID-1 payment card ratio: every card has the same size whatever it shows.
+    <div
+      className={cn(
+        'relative isolate flex aspect-[85.6/53.98] flex-col justify-between gap-2 overflow-hidden rounded-2xl p-4 shadow-lg',
+        interactive &&
+          'transition-transform hover:-translate-y-0.5 has-[[data-slot=bank-card-filter]:focus-visible]:outline-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-offset-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-ring motion-reduce:transition-none',
+        brand.card,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-16 -right-16 -z-10 size-52 rounded-full bg-current/10 blur-md"
+      />
+      {logo ?? (
+        <img
+          src={brand.logo}
+          alt={account.bank}
+          className={cn('h-5 w-auto self-start', brand.cardLogo)}
+        />
+      )}
+      <CardChip />
+      {children}
+    </div>
+  );
+}
+
 /** An account as a payment card: what to import next; clicking it filters the movements. */
 function BankAccountCard({
   account,
@@ -222,34 +265,28 @@ function BankAccountCard({
   const alert = 'flex gap-1.5 [&>svg]:mt-px [&>svg]:size-3.5 [&>svg]:shrink-0';
   return (
     <div className="space-y-2">
-      {/* ID-1 payment card ratio: every card has the same size whatever it shows. */}
-      <div
-        className={cn(
-          'relative isolate flex aspect-[85.6/53.98] flex-col justify-between gap-2 overflow-hidden rounded-2xl p-4 shadow-lg transition-transform hover:-translate-y-0.5 has-[[data-slot=bank-card-filter]:focus-visible]:outline-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-offset-2 has-[[data-slot=bank-card-filter]:focus-visible]:outline-ring motion-reduce:transition-none',
-          brand.card,
-        )}
+      <BankCardFrame
+        account={account}
+        interactive
+        logo={
+          // Stretched button: the whole card filters the movements by this account.
+          <button
+            type="button"
+            data-slot="bank-card-filter"
+            aria-pressed={selected}
+            aria-label={`Mostra solo i movimenti di ${label}`}
+            onClick={onSelect}
+            className="flex h-7 min-w-0 shrink-0 items-center gap-2 self-start text-left outline-none after:absolute after:inset-0 after:cursor-pointer"
+          >
+            <img
+              id={nameId}
+              src={brand.logo}
+              alt={label}
+              className={cn('h-5 w-auto', brand.cardLogo)}
+            />
+          </button>
+        }
       >
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-16 -right-16 -z-10 size-52 rounded-full bg-current/10 blur-md"
-        />
-        {/* Stretched button: the whole card filters the movements by this account. */}
-        <button
-          type="button"
-          data-slot="bank-card-filter"
-          aria-pressed={selected}
-          aria-label={`Mostra solo i movimenti di ${label}`}
-          onClick={onSelect}
-          className="flex h-7 min-w-0 shrink-0 items-center gap-2 self-start text-left outline-none after:absolute after:inset-0 after:cursor-pointer"
-        >
-          <img
-            id={nameId}
-            src={brand.logo}
-            alt={label}
-            className={cn('h-5 w-auto', brand.cardLogo)}
-          />
-        </button>
-        <CardChip />
         <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
           <p className="min-w-0">
             <span className="block text-xs tracking-wider uppercase opacity-75">
@@ -277,7 +314,7 @@ function BankAccountCard({
             {importing ? 'Importazione in corso…' : 'Importa file'}
           </Button>
         </div>
-      </div>
+      </BankCardFrame>
       {gaps.length ? (
         <ul
           aria-label={`Avvisi per ${label}`}
@@ -465,85 +502,110 @@ function BankImportDialog({
 export function BankAccountsSettings({
   doc,
   appState,
+  onOpenMovements,
 }: {
   doc: CashDocument;
   appState: AppState;
+  /** Finanze → Movimenti, where statements are imported. */
+  onOpenMovements?: () => void;
 }) {
   const [editing, setEditing] = useState<{ account?: BankAccount }>();
   const [deleting, setDeleting] = useState<BankAccount>();
   const readOnly =
     appState.session?.readOnly || appState.status === 'Conflitto esterno';
+  const allBanksUsed = bankNames.every((bank) =>
+    doc.bankAccounts.some((account) => account.bank === bank),
+  );
+  // With every bank used there is nothing to create: no dead button.
+  const newAccount = allBanksUsed ? null : (
+    <Button disabled={readOnly} onClick={() => setEditing({})}>
+      <Plus />
+      Nuovo conto
+    </Button>
+  );
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Conti bancari</CardTitle>
-        <CardDescription>
-          Un conto per banca: Fineco importa file XLSX, Revolut file CSV.
-          L’import si fa da Finanze → Movimenti.
-        </CardDescription>
-        <CardAction>
-          <Button
-            variant="outline"
-            disabled={
-              readOnly ||
-              bankNames.every((bank) =>
-                doc.bankAccounts.some((account) => account.bank === bank),
-              )
-            }
-            onClick={() => setEditing({})}
-          >
-            <Plus />
-            Nuovo conto
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        {!doc.bankAccounts.length ? (
-          <p className="text-sm text-muted-foreground">
-            Crea un conto per ogni banca da cui importi i movimenti.
-          </p>
-        ) : (
-          <ul className="divide-y rounded-lg border">
-            {doc.bankAccounts.map((account) => {
-              const label = account.bank;
-              const used = doc.bankExpenses.filter(
-                (expense) => expense.accountId === account.id,
-              ).length;
-              return (
-                <li
-                  key={account.id}
-                  className="flex items-center gap-3 py-2.5 pr-2 pl-3"
-                >
-                  <BankIcon />
-                  <span className="min-w-0 flex-1 text-sm">
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
-                      <span className="truncate">{label}</span>
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      {`${fileFormat[account.bank]} · `}
-                      {importedIt(used)}
-                    </span>
-                  </span>
-                  <IconAction
-                    label={`Modifica ${label}`}
-                    icon={Pencil}
-                    disabled={readOnly}
-                    onClick={() => setEditing({ account })}
-                  />
-                  <IconAction
-                    label={`Elimina ${label}`}
-                    icon={Trash2}
-                    destructive
-                    disabled={readOnly}
-                    disabledReason={bankAccountDeletionError(doc, account.id)}
-                    onClick={() => setDeleting(account)}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </CardContent>
+    <SettingsPageFrame>
+      <SettingsPageHeader
+        title="Conti bancari"
+        description="Un conto per banca: Fineco importa file XLSX, Revolut file CSV. I movimenti si importano da Finanze → Movimenti."
+        actions={
+          <>
+            {onOpenMovements && doc.bankAccounts.length ? (
+              <Button variant="outline" onClick={onOpenMovements}>
+                Vai ai movimenti
+                <ArrowRight aria-hidden="true" />
+              </Button>
+            ) : null}
+            {newAccount}
+          </>
+        }
+      />
+      {readOnly ? (
+        <p className="text-sm text-muted-foreground" role="status">
+          L’archivio è in sola lettura o in conflitto: i conti non si possono
+          modificare.
+        </p>
+      ) : null}
+      {!doc.bankAccounts.length ? (
+        <Empty className="border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Landmark aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>Nessun conto configurato</EmptyTitle>
+            <EmptyDescription>
+              Crea un conto per ogni banca da cui importi i movimenti.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>{newAccount}</EmptyContent>
+        </Empty>
+      ) : (
+        <ul className="flex flex-wrap justify-center gap-6">
+          {doc.bankAccounts.map((account) => {
+            const label = account.bank;
+            const used = doc.bankExpenses.filter(
+              (expense) => expense.accountId === account.id,
+            ).length;
+            const deletion = bankAccountDeletionError(doc, account.id);
+            return (
+              <li key={account.id} className="w-full max-w-sm min-w-0">
+                <BankCardFrame account={account}>
+                  <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+                    <p className="min-w-0">
+                      <span className="block text-xs tracking-wider uppercase opacity-75">
+                        {fileFormat[account.bank]}
+                      </span>
+                      <span className="block font-medium tabular-nums">
+                        {importedIt(used)}
+                      </span>
+                    </p>
+                    <div className="flex gap-1 [&_button]:bg-white/15 [&_button]:text-current [&_button]:hover:bg-white/25 [&_button]:hover:text-current">
+                      <IconAction
+                        label={`Modifica ${label}`}
+                        icon={Pencil}
+                        disabled={readOnly}
+                        onClick={() => setEditing({ account })}
+                      />
+                      <IconAction
+                        label={`Elimina ${label}`}
+                        icon={Trash2}
+                        disabled={readOnly}
+                        disabledReason={deletion}
+                        onClick={() => setDeleting(account)}
+                      />
+                    </div>
+                  </div>
+                </BankCardFrame>
+                {deletion ? (
+                  <p className="mt-2 px-1 text-xs text-muted-foreground">
+                    {deletion}
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {editing ? (
         <BankAccountDialog
           doc={doc}
@@ -588,7 +650,7 @@ export function BankAccountsSettings({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </SettingsPageFrame>
   );
 }
 

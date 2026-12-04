@@ -10,7 +10,7 @@ import {
 } from '../../src/domain/model';
 import { FinancialDocuments } from '../../src/renderer/components/FinancialDocuments';
 import { ExportDialog } from '../../src/renderer/components/quotes/ExportDialog';
-import { ResourcesView } from '../../src/renderer/views/ResourcesView';
+import { CostsSettings } from '../../src/renderer/views/ResourcesView';
 import { AppState } from '../../src/renderer/state';
 import { eur } from '../../src/renderer/lib/format';
 
@@ -207,7 +207,7 @@ it('passes the exact decimal annual cost total to currency formatting', () => {
     },
   ];
   renderToStaticMarkup(
-    createElement(ResourcesView, {
+    createElement(CostsSettings, {
       doc,
       appState: new AppState(),
       requestDelete: vi.fn(),

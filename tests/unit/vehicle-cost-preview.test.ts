@@ -7,7 +7,10 @@ import {
   ok,
   type FuelEvidence,
 } from '../../src/domain/model';
-import { ResourcesView } from '../../src/renderer/views/ResourcesView';
+import {
+  SitesSettings,
+  VehiclesSettings,
+} from '../../src/renderer/views/ResourcesView';
 import { AppState } from '../../src/renderer/state';
 
 const harness = vi.hoisted(() => ({
@@ -71,7 +74,7 @@ describe('verifica live del costo veicolo', () => {
       });
       harness.calls = 0;
       const markup = renderToStaticMarkup(
-        createElement(ResourcesView, {
+        createElement(SitesSettings, {
           doc,
           appState: new AppState(),
           requestDelete: vi.fn(),
@@ -79,8 +82,7 @@ describe('verifica live del costo veicolo', () => {
       );
       expect(markup).toContain('Ufficio cliente');
       expect(markup).toContain('Cliente storico');
-      expect(markup).toContain('riferimento salvato');
-      expect(markup).toContain('Altre sedi');
+      expect(markup).toContain('Da localizzare');
     },
   );
   beforeEach(() => {
@@ -121,7 +123,11 @@ describe('verifica live del costo veicolo', () => {
       harness.calls = 0;
       harness.check = undefined;
       return renderToStaticMarkup(
-        createElement(ResourcesView, { doc, appState, requestDelete: vi.fn() }),
+        createElement(VehiclesSettings, {
+          doc,
+          appState,
+          requestDelete: vi.fn(),
+        }),
       );
     };
     expect(render()).not.toContain('MIMIT 01/10/2026');

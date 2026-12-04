@@ -1,7 +1,6 @@
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -96,9 +95,6 @@ export function AppSidebar({
           </SidebarGroup>
         ))}
       </SidebarContent>
-      <SidebarFooter className="group-data-[collapsible=icon]:px-0">
-        <NavMenu views={['settings']} view={view} onView={onView} />
-      </SidebarFooter>
       <SidebarRail
         aria-label="Riduci o espandi la barra laterale"
         title="Riduci o espandi la barra laterale (Ctrl+B)"

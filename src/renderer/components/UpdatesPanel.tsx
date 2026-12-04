@@ -26,7 +26,8 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 
-function useCashUpdateStatus(): CashUpdateStatus | null {
+/** Updater state from the native side: reading it never checks remotely. */
+export function useCashUpdateStatus(): CashUpdateStatus | null {
   const [status, setStatus] = useState<CashUpdateStatus | null>(null);
   useEffect(() => {
     let active = true;
@@ -96,6 +97,49 @@ export function UpdatesPanel({
   archiveBlocked?: boolean;
 }) {
   const update = useCashUpdateStatus();
+  const content = (
+    <UpdatesContent
+      appState={appState}
+      update={update}
+      compact={compact}
+      archiveBlocked={archiveBlocked}
+    />
+  );
+  if (compact)
+    return (
+      <section aria-label="Aggiornamenti di Cash" className="space-y-3">
+        <div className="text-sm text-muted-foreground">
+          Versione installata: {update?.currentVersion ?? '—'}
+        </div>
+        {content}
+      </section>
+    );
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Aggiornamenti di Cash</CardTitle>
+        <CardDescription>
+          Versione installata: {update?.currentVersion ?? '—'}. Origine: GitHub
+          Releases del progetto Cash.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">{content}</CardContent>
+    </Card>
+  );
+}
+
+/** Phase, guards and actions of the updater, for whichever frame shows them. */
+export function UpdatesContent({
+  appState,
+  update,
+  compact = false,
+  archiveBlocked = false,
+}: {
+  appState: AppState;
+  update: CashUpdateStatus | null;
+  compact?: boolean;
+  archiveBlocked?: boolean;
+}) {
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -118,7 +162,7 @@ export function UpdatesPanel({
 
   const phase = update?.phase;
   const unsaved = isUnsaved(appState);
-  const content = (
+  return (
     <>
       <p className="text-sm text-muted-foreground" role="status">
         {phase === 'unsupported'
@@ -246,26 +290,5 @@ export function UpdatesPanel({
         ) : null}
       </div>
     </>
-  );
-  if (compact)
-    return (
-      <section aria-label="Aggiornamenti di Cash" className="space-y-3">
-        <div className="text-sm text-muted-foreground">
-          Versione installata: {update?.currentVersion ?? '—'}
-        </div>
-        {content}
-      </section>
-    );
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Aggiornamenti di Cash</CardTitle>
-        <CardDescription>
-          Versione installata: {update?.currentVersion ?? '—'}. Origine: GitHub
-          Releases del progetto Cash.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">{content}</CardContent>
-    </Card>
   );
 }

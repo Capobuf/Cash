@@ -36,6 +36,15 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useAppState } from '@/hooks/use-app-state';
 import { useHistoryState } from '@/hooks/use-history-state';
+import {
+  parseSettingsLocation,
+  parseSettingsReturn,
+  resolveSettingsLocation,
+  resolveSettingsReturn,
+  settingsDetail,
+  type SettingsLocation,
+  type SettingsReturn,
+} from './settings-navigation';
 import { state, type AppState, type ArchiveDecision } from './state';
 import type { DeleteTarget, View } from './types';
 import { CatalogView } from './views/CatalogView';
@@ -249,7 +258,7 @@ function ArchiveWorkspace({
   doc: CashDocument;
   appState: AppState;
   view: View;
-  setView: (view: View) => void;
+  setView: (view: View, also?: Record<string, unknown>) => void;
   ficUi: FicUiState;
 }) {
   const [selectedYear, setSelectedYear] = useState<number>();
@@ -264,15 +273,59 @@ function ArchiveWorkspace({
         ? currentYear
         : (years[0] ?? currentYear);
   const [activeQuoteId, setActiveQuoteId] = useState<string>();
-  const [activeProfileId, setActiveProfileId] = useState<string>();
-  const [settingsTab, setSettingsTab] = useState('profiles');
   const [copyProfileId, setCopyProfileId] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
-  const navigate = (next: View, tab = 'profiles') => {
+  // Impostazioni lives in the history entry with the view: back and forward
+  // restore its pages and details too, validated against this archive.
+  const [storedSettings, pushSettings] = useHistoryState<unknown>(
+    'settings',
+    undefined,
+  );
+  const [storedReturn] = useHistoryState<unknown>('settingsReturn', undefined);
+  // The archive the entry was written in: its record ids mean nothing elsewhere.
+  const [storedArchive] = useHistoryState<unknown>(
+    'settingsArchive',
+    undefined,
+  );
+  const settingsLocation = resolveSettingsLocation(
+    parseSettingsLocation(storedSettings),
+    doc,
+    storedArchive,
+  );
+  /** One history entry per action: entering also records where to return. */
+  const openSettings = (location: SettingsLocation = { page: 'overview' }) => {
+    const settingsArchive = doc.documentId;
+    if (view === 'settings') {
+      pushSettings(location, { settingsArchive });
+      return;
+    }
+    const settingsReturn: SettingsReturn = {
+      view,
+      quoteId: view === 'quotes' ? activeQuoteId : undefined,
+    };
+    setView('settings', {
+      settings: location,
+      settingsReturn,
+      settingsArchive,
+    });
+  };
+  /** «Torna a Cash»: the previous screen while it still exists, else Panoramica. */
+  const exitSettings = () => {
+    const target = resolveSettingsReturn(
+      parseSettingsReturn(storedReturn),
+      doc,
+      storedArchive,
+    );
+    setActiveQuoteId(target.quoteId);
+    setView(target.view);
+  };
+  const navigate = (next: View) => {
+    if (next === 'settings') {
+      openSettings();
+      return;
+    }
     setView(next);
-    if (next === 'settings') setSettingsTab(tab);
     setActiveQuoteId(undefined);
-    if (next !== 'settings') setActiveProfileId(undefined);
   };
 
   const createQuote = () => {
@@ -312,8 +365,7 @@ function ArchiveWorkspace({
     if (!appState.mutate((document) => document.profiles.unshift(copied.value)))
       return;
     setCopyProfileId(undefined);
-    setActiveProfileId(copied.value.id);
-    setView('settings');
+    openSettings({ page: 'profiles', profileId: copied.value.id });
   };
 
   const deleteEntity = (doc: CashDocument, target: DeleteTarget) => {
@@ -390,18 +442,15 @@ function ArchiveWorkspace({
         throw new Error(`Unsupported deletion target: ${unsupportedKind}`);
       }
     });
+    // A deleted profile's detail resolves to the list (resolveSettingsLocation).
     if (!deleted) return false;
-    if (target.kind === 'profile' && activeProfileId === target.id)
-      setActiveProfileId(undefined);
     if (target.kind === 'quote' && activeQuoteId === target.id)
       setActiveQuoteId(undefined);
     return true;
   };
 
-  const openProfile = (id?: string) => {
-    setActiveProfileId(id);
-    setView('settings');
-  };
+  const openProfile = (id?: string) =>
+    openSettings({ page: 'profiles', profileId: id });
   const openQuote = (id: string) => {
     setActiveQuoteId(id);
     setView('quotes');
@@ -458,11 +507,11 @@ function ArchiveWorkspace({
       <SettingsView
         doc={doc}
         appState={appState}
-        tab={settingsTab}
-        onTabChange={setSettingsTab}
-        activeProfileId={activeProfileId}
+        location={settingsLocation}
+        year={financialYear}
         ficUi={ficUi}
-        onEditProfile={setActiveProfileId}
+        onNavigate={openSettings}
+        onOpenView={navigate}
         onCopyProfile={setCopyProfileId}
         requestDelete={setDeleteTarget}
       />
@@ -477,8 +526,14 @@ function ArchiveWorkspace({
         appState={appState}
         view={view}
         onView={navigate}
-        onOpenUpdates={() => navigate('settings', 'application')}
-        onOpenBackup={() => navigate('settings', 'data')}
+        settings={{
+          location: settingsLocation,
+          detail: settingsDetail(settingsLocation, doc),
+          onNavigate: openSettings,
+          onExit: exitSettings,
+        }}
+        onOpenUpdates={() => openSettings({ page: 'application' })}
+        onOpenBackup={() => openSettings({ page: 'data' })}
         years={years}
         selectedYear={financialYear}
         onYearChange={setSelectedYear}

@@ -16,10 +16,17 @@ function subscribe(listener: () => void) {
   };
 }
 
+const same = (a: unknown, b: unknown) =>
+  Object.is(a, b) ||
+  (typeof a === 'object' &&
+    typeof b === 'object' &&
+    JSON.stringify(a) === JSON.stringify(b));
+
 /**
  * State kept in the browser history entry, so the mouse back/forward buttons
  * (see main.ts) return to the previous screen. `resetsOthers` starts a fresh
- * entry: a new screen never inherits a stale detail of another one.
+ * entry: a new screen never inherits a stale detail of another one. `also`
+ * writes other keys in the same entry: one action, one step back.
  */
 export function useHistoryState<T>(
   key: string,
@@ -35,10 +42,12 @@ export function useHistoryState<T>(
     },
     () => initial,
   );
-  const push = (next: T) => {
-    if (Object.is(next, value)) return;
+  const push = (next: T, also?: Entries) => {
+    if (!also && same(next, value)) return;
     history()?.pushState(
-      resetsOthers ? { [key]: next } : { ...entries(), [key]: next },
+      resetsOthers
+        ? { ...also, [key]: next }
+        : { ...entries(), ...also, [key]: next },
       '',
     );
     for (const listener of listeners) listener();

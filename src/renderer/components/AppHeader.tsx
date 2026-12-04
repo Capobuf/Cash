@@ -1,8 +1,10 @@
+import { Fragment } from 'react';
 import {
   CheckCircle2,
   CircleAlert,
   CloudCog,
   LoaderCircle,
+  Settings,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -21,12 +23,68 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { navigation } from '../navigation';
+import { settingsPages, type SettingsLocation } from '../settings-navigation';
 import type { AppState } from '../state';
 import type { View } from '../types';
+
+/** Where Impostazioni is, for the header trail; the page itself has the h1. */
+export interface SettingsTrail {
+  location: SettingsLocation;
+  detail?: string;
+  onNavigate: (location: SettingsLocation) => void;
+}
+
+function SettingsBreadcrumb({ location, detail, onNavigate }: SettingsTrail) {
+  const crumbs: Array<{ label: string; target?: SettingsLocation }> = [
+    {
+      label: 'Impostazioni',
+      target: location.page === 'overview' ? undefined : { page: 'overview' },
+    },
+  ];
+  if (location.page !== 'overview')
+    crumbs.push({
+      label: settingsPages[location.page].label,
+      target: detail
+        ? ({ page: location.page } as SettingsLocation)
+        : undefined,
+    });
+  if (detail) crumbs.push({ label: detail });
+  return (
+    <Breadcrumb>
+      <BreadcrumbList className="flex-nowrap text-sm">
+        {crumbs.map(({ label, target }, index) => (
+          <Fragment key={label}>
+            {index ? <BreadcrumbSeparator /> : null}
+            <BreadcrumbItem
+              className={index === crumbs.length - 1 ? 'min-w-0' : 'shrink-0'}
+            >
+              {target ? (
+                <button
+                  type="button"
+                  className="rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => onNavigate(target)}
+                >
+                  {label}
+                </button>
+              ) : (
+                // Not BreadcrumbPage: the settings sidebar carries aria-current.
+                <span className="truncate font-medium text-foreground">
+                  {label}
+                </span>
+              )}
+            </BreadcrumbItem>
+          </Fragment>
+        ))}
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+}
 
 export function AppHeader({
   appState,
   view,
+  settings,
+  onOpenSettings,
   onOpenBackup,
   years,
   selectedYear,
@@ -34,6 +92,9 @@ export function AppHeader({
 }: {
   appState: AppState;
   view: View;
+  settings?: SettingsTrail;
+  /** Opens Impostazioni; inside it, goes back to Panoramica. */
+  onOpenSettings: () => void;
   onOpenBackup: () => void;
   years: number[];
   selectedYear: number | undefined;
@@ -71,23 +132,29 @@ export function AppHeader({
         </Tooltip>
         <Separator orientation="vertical" className="mr-1 h-4 self-center" />
         <div className="min-w-0">
-          <Breadcrumb>
-            <BreadcrumbList className="flex-nowrap text-sm">
-              {group ? (
-                <>
-                  <BreadcrumbItem className="shrink-0">{group}</BreadcrumbItem>
-                  <BreadcrumbSeparator />
-                </>
-              ) : null}
-              <BreadcrumbItem className="min-w-0">
-                {/* Not BreadcrumbPage: the sidebar entry already carries aria-current. */}
-                <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
-                  {label}
-                </h1>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
-          {description ? (
+          {settings ? (
+            <SettingsBreadcrumb {...settings} />
+          ) : (
+            <Breadcrumb>
+              <BreadcrumbList className="flex-nowrap text-sm">
+                {group ? (
+                  <>
+                    <BreadcrumbItem className="shrink-0">
+                      {group}
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                  </>
+                ) : null}
+                <BreadcrumbItem className="min-w-0">
+                  {/* Not BreadcrumbPage: the sidebar entry already carries aria-current. */}
+                  <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
+                    {label}
+                  </h1>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
+          )}
+          {description && !settings ? (
             <p className="text-xs text-muted-foreground">{description}</p>
           ) : null}
         </div>
@@ -137,6 +204,21 @@ export function AppHeader({
             {appState.status}
           </span>
         )}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant={settings ? 'secondary' : 'ghost'}
+                size="icon-sm"
+                aria-label="Impostazioni"
+                onClick={onOpenSettings}
+              />
+            }
+          >
+            <Settings aria-hidden="true" strokeWidth={1.75} />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Impostazioni</TooltipContent>
+        </Tooltip>
       </div>
     </header>
   );

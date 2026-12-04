@@ -7,7 +7,7 @@ import {
   type CashDocument,
 } from '../../src/domain/model';
 import { SiteDialog } from '../../src/renderer/components/EntityDialogs';
-import { SettingsView } from '../../src/renderer/views/SettingsView';
+import { VehiclesSettings } from '../../src/renderer/views/ResourcesView';
 import { AppState } from '../../src/renderer/state';
 
 const hooks = vi.hoisted(() => ({ cursor: 0, values: [] as unknown[] }));
@@ -211,19 +211,9 @@ it('sets, changes and removes MIMIT territory without a redundant mutation', asy
   const mutate = vi.spyOn(state, 'mutate');
   const blur = (value: string) => {
     hooks.cursor = 0;
-    const tree = SettingsView({
+    const tree = VehiclesSettings({
       doc: state.document!,
       appState: state,
-      ficUi: {
-        hasToken: false,
-        connectionError: false,
-        setupInfo: { clientId: '', requiredScopes: [] },
-        setSetupInfo() {},
-        setHasToken() {},
-        setConnectionError() {},
-      },
-      onEditProfile() {},
-      onCopyProfile() {},
       requestDelete() {},
     });
     find(tree, (e) => e.props.id === 'fuel-territory')!.props.onBlur({

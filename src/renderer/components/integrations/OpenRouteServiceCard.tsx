@@ -1,137 +1,67 @@
-import { Spinner } from '@/components/ui/spinner';
-import { Info } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { AppState } from '../../state';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { useState } from 'react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
+import { Spinner } from '@/components/ui/spinner';
+import type { OrsCredential } from './integration-status';
 
-export function OpenRouteServiceCard({ appState }: { appState: AppState }) {
+/**
+ * The key of this computer. Its presence comes from a local read; only
+ * «Verifica connessione» contacts the service, after saving a new key.
+ */
+export function OpenRouteServiceKeyForm({ ors }: { ors: OrsCredential }) {
   const [apiKey, setApiKey] = useState('');
-  const [hasKey, setHasKey] = useState<boolean>();
-  const [keyReadError, setKeyReadError] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<{ ok: boolean; message: string }>();
-  useEffect(() => {
-    let active = true;
-    void window.cash.ors.hasApiKey().then((result) => {
-      if (!active) return;
-      if (result.ok) setHasKey(result.value);
-      else {
-        setKeyReadError(true);
-        setOutcome({ ok: false, message: result.error.message });
-        appState.setError(result.error);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [appState]);
-  const verify = async () => {
-    setBusy(true);
-    setOutcome(undefined);
-    if (apiKey.trim()) {
-      const saved = await window.cash.ors.setApiKey(apiKey);
-      if (!saved.ok) {
-        setBusy(false);
-        appState.setError(saved.error);
-        return;
-      }
-      setHasKey(true);
-      setKeyReadError(false);
-      setApiKey('');
-    }
-    const result = await window.cash.ors.verify();
-    setBusy(false);
-    setOutcome(
-      result.ok
-        ? {
-            ok: true,
-            message: 'Connessione verificata.',
-          }
-        : {
-            ok: false,
-            message: [result.error.message, result.error.action]
-              .filter(Boolean)
-              .join(' '),
-          },
-    );
-  };
   return (
-    <Card>
-      <CardHeader>
-        <div>
-          <CardTitle>OpenRouteService</CardTitle>
-        </div>
-        <CardAction>
-          <Badge
-            variant={outcome?.ok ? 'default' : hasKey ? 'secondary' : 'outline'}
-          >
-            {outcome?.ok
-              ? 'Verificata'
-              : keyReadError
-                ? 'Non verificabile'
-                : hasKey === undefined
-                  ? 'Verifica credenziali…'
-                  : hasKey
-                    ? 'Chiave presente'
-                    : 'Da configurare'}
-          </Badge>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <Field>
-          <div className="flex items-center gap-1">
-            <FieldLabel htmlFor="ors-key">API key</FieldLabel>
-            <Tooltip>
-              <TooltipTrigger
-                render={<Button type="button" variant="ghost" size="icon-sm" />}
-                aria-label="Informazioni sulla API key"
-              >
-                <Info />
-              </TooltipTrigger>
-              <TooltipContent>
-                La chiave è salvata solo su questa postazione. Inserisci una
-                nuova chiave per sostituirla, poi verifica la connessione.
-              </TooltipContent>
-            </Tooltip>
-          </div>
+    <div className="flex flex-col gap-4">
+      <Field>
+        <FieldLabel htmlFor="ors-key">API key</FieldLabel>
+        <div className="flex flex-wrap gap-2">
           <Input
             id="ors-key"
             type="password"
             autoComplete="off"
+            className="min-w-60 flex-1"
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
-            placeholder={hasKey ? '••••••••' : 'Inserisci la API key'}
+            placeholder={
+              ors.hasKey
+                ? 'Chiave salvata: inserisci per sostituirla'
+                : 'Inserisci la API key'
+            }
           />
-        </Field>
-        <Button
-          onClick={() => void verify()}
-          disabled={busy || (!hasKey && !apiKey.trim())}
-        >
-          {busy ? <Spinner aria-hidden="true" /> : null}
-          {busy ? 'Verifica…' : 'Verifica connessione'}
-        </Button>
-        {outcome ? (
-          <Alert variant={outcome.ok ? 'default' : 'destructive'}>
-            <AlertDescription>{outcome.message}</AlertDescription>
-          </Alert>
-        ) : null}
-      </CardContent>
-    </Card>
+          <Button
+            onClick={() =>
+              void ors.verify(apiKey).then((saved) => {
+                if (saved) setApiKey('');
+              })
+            }
+            disabled={ors.busy || (!ors.hasKey && !apiKey.trim())}
+          >
+            {ors.busy ? <Spinner aria-hidden="true" /> : null}
+            {ors.busy ? 'Verifica…' : 'Verifica connessione'}
+          </Button>
+        </div>
+        <FieldDescription>
+          {ors.readError
+            ? 'La chiave salvata non è leggibile: inseriscine una nuova per sostituirla.'
+            : ors.hasKey
+              ? 'Una chiave è salvata solo su questa postazione. La verifica salva l’eventuale nuova chiave e poi contatta il servizio.'
+              : 'La chiave viene salvata solo su questa postazione, poi Cash verifica la connessione.'}
+        </FieldDescription>
+      </Field>
+      {ors.outcome ? (
+        <Alert variant={ors.outcome.ok ? 'default' : 'destructive'}>
+          <AlertTitle>
+            {ors.outcome.ok
+              ? 'Connessione verificata'
+              : ors.readError
+                ? 'Lettura della chiave non riuscita'
+                : 'Verifica non riuscita'}
+          </AlertTitle>
+          <AlertDescription>{ors.outcome.message}</AlertDescription>
+        </Alert>
+      ) : null}
+    </div>
   );
 }

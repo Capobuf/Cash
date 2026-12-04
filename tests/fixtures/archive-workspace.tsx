@@ -988,18 +988,29 @@ export async function runWorkspaceChecks() {
       'A stale initial response hid the available update',
     );
     await click('Apri impostazioni');
-    const activeTab = document.querySelector(
-      '[role="tab"][aria-selected="true"]',
-    );
+    const settingsTitle = () =>
+      document.querySelector('[data-settings-title]')?.textContent?.trim();
     check(
-      activeTab?.textContent?.trim() === 'Applicazione',
-      'Update notice did not open the application settings tab',
+      settingsTitle() === 'Applicazione' &&
+        document.querySelector('[aria-current="page"]')?.textContent?.trim() ===
+          'Applicazione',
+      'Update notice did not open the application settings page',
     );
     results.push('update-navigation-and-race');
 
+    // Breadcrumb → Panoramica, then the settings sidebar → Integrazioni.
     await click('Impostazioni');
+    check(
+      settingsTitle() === 'Impostazioni',
+      'Breadcrumb did not open Panoramica',
+    );
     await click('Integrazioni');
-    await click('Fatture in Cloud');
+    await clickSelector('[aria-label="Gestisci Fatture in Cloud"]');
+    check(
+      settingsTitle() === 'Fatture in Cloud',
+      'Integration card did not open its detail page',
+    );
+    await clickSelector('[data-slot="settings-advanced-trigger"]');
     const requestsBeforeQuota = clientQueries.length;
     const toastsBefore = document.querySelectorAll(
       '[data-slot="toast"]',
@@ -1109,12 +1120,14 @@ export async function runWorkspaceChecks() {
       previousQuotaListeners.every((listener) => !quotaListeners.has(listener)),
       'Quota listener leaked on unmount',
     );
+    // The page is not a record of the archive: it stays a valid destination.
     check(
-      !document.querySelector('#fic-client-id'),
-      'Settings tab survived archive change',
+      settingsTitle() === 'Fatture in Cloud',
+      'Archive change left Impostazioni without a valid page',
     );
     results.push('settings-and-device');
 
+    await click('Profili annuali');
     await clickSelector('[aria-label="Azioni profilo 2025"]');
     await clickMenu('Copia per nuovo anno');
     check(
@@ -1126,15 +1139,12 @@ export async function runWorkspaceChecks() {
       !document.querySelector('#copy-profile-year'),
       'Copy profile source survived archive change',
     );
-    await clickSelector('[aria-label="Azioni profilo 2025"]');
-    await clickMenu('Apri editor');
-    check(
-      document.body.innerText.includes('Tutti i profili'),
-      'Profile editor did not open',
-    );
+    await clickSelector('[aria-label="Apri profilo 2025"]');
+    check(settingsTitle() === 'Profilo 2025', 'Profile editor did not open');
     await replace('E');
+    // Same profile ids in the new archive: the detail still must not reopen.
     check(
-      !document.body.innerText.includes('Tutti i profili'),
+      settingsTitle() === 'Profili annuali',
       'Active profile survived archive change',
     );
     results.push('profile-selections');
@@ -1177,6 +1187,18 @@ export async function runWorkspaceChecks() {
     });
     const linkedQuote = state.document!.quotes[0]!;
     const foreignQuote = state.document!.quotes[1]!;
+    await click('Torna a Cash');
+    check(
+      !document.querySelector('[data-settings-title]'),
+      'Torna a Cash did not leave Impostazioni',
+    );
+    // Impostazioni opens from the header icon, no longer from the sidebar.
+    await clickSelector('header [aria-label="Impostazioni"]');
+    check(
+      settingsTitle() === 'Impostazioni',
+      'Header icon did not open Panoramica',
+    );
+    await click('Torna a Cash');
     await click('Clienti');
     await clickSelector('[aria-label="Apri dettagli di Cliente F"]');
     const clientDetails = find('[data-slot="dialog-content"]');

@@ -670,12 +670,7 @@ export async function runUiChecks() {
     profile.fiscal.reducedEligibilityConfirmed = true;
     doc.profiles.push(profile);
     await render(
-      <ProfileEditor
-        profile={profile}
-        doc={doc}
-        appState={appState}
-        onCopy={() => {}}
-      />,
+      <ProfileEditor profile={profile} doc={doc} appState={appState} />,
     );
     check(
       new FormData(document.querySelector('form')!).get('activityPhase') ===

@@ -1,13 +1,6 @@
 import { DataTable } from '@/components/ui/data-table';
-import {
-  Building2,
-  Car,
-  MoreHorizontal,
-  Plus,
-  ReceiptText,
-  Star,
-} from 'lucide-react';
-import { useState } from 'react';
+import { MoreHorizontal, Plus, Star } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { calculateVehicleCost } from '../../domain/calculations';
 import { annualPlannedBusinessCosts } from '../../domain/financial-analysis';
 import { coordinatesInput } from '../../domain/locations';
@@ -17,34 +10,47 @@ import {
   SiteDialog,
   VehicleDialog,
 } from '@/components/EntityDialogs';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  SettingsPageFrame,
+  SettingsPageHeader,
+  SettingsRow,
+  SettingsRows,
+  SettingsSection,
+  SettingsStatus,
+} from '@/components/settings/SettingsLayout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from '@/components/ui/empty';
+import { Input } from '@/components/ui/input';
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { dateIt, eur, formatNumber } from '@/lib/format';
+import type { SettingsLocation } from '../settings-navigation';
 import type { AppState } from '../state';
 import type { DeleteTarget } from '../types';
 
 type Editor = { kind: 'cost' | 'vehicle' | 'site'; id?: string } | null;
+
+interface ResourceProps {
+  doc: CashDocument;
+  appState: AppState;
+  requestDelete: (target: DeleteTarget) => void;
+}
 
 function vehicleCostInputs(vehicle: Vehicle, territory?: string): string {
   return JSON.stringify([
@@ -59,15 +65,110 @@ function vehicleCostInputs(vehicle: Vehicle, territory?: string): string {
   ]);
 }
 
-export function ResourcesView({
+/** Impostazioni → Costi aziendali. */
+export function CostsSettings({ doc, appState, requestDelete }: ResourceProps) {
+  const [editor, setEditor] = useState<Editor>(null);
+  const annualCosts = annualPlannedBusinessCosts(doc.businessCosts);
+  const newCost = (
+    <Button onClick={() => setEditor({ kind: 'cost' })}>
+      <Plus />
+      Nuovo costo
+    </Button>
+  );
+  return (
+    <SettingsPageFrame width="wide">
+      <SettingsPageHeader
+        title="Costi aziendali"
+        description="Costi ricorrenti dell’attività: i profili annuali li usano per calcolare il valore da generare."
+        actions={newCost}
+      />
+      {doc.businessCosts.length ? (
+        <section aria-label="Elenco dei costi" className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">
+            Totale annuale:{' '}
+            <strong className="font-semibold text-foreground tabular-nums">
+              {eur(annualCosts)}
+            </strong>
+          </p>
+          <DataTable
+            preferencesKey="business-costs"
+            data={doc.businessCosts}
+            getRowKey={(cost) => cost.id}
+            emptyMessage="Nessun risultato."
+            columns={[
+              {
+                id: 'category',
+                header: 'Categoria',
+                value: (cost) => cost.category,
+                cell: (cost) => (
+                  <Badge variant="secondary">{cost.category}</Badge>
+                ),
+              },
+              {
+                id: 'description',
+                header: 'Descrizione',
+                value: (cost) => cost.description,
+                cell: (cost) => cost.description,
+              },
+              {
+                id: 'monthly',
+                header: 'Mensile',
+                value: (cost) => Number(cost.monthlyAmount),
+                cell: (cost) => eur(cost.monthlyAmount),
+              },
+              {
+                id: 'actions',
+                header: 'Azioni',
+                value: () => undefined,
+                sortable: false,
+                configurable: false,
+                cell: (cost) => (
+                  <RowMenu
+                    label={cost.description}
+                    onEdit={() => setEditor({ kind: 'cost', id: cost.id })}
+                    onDelete={() =>
+                      requestDelete({
+                        kind: 'cost',
+                        id: cost.id,
+                        label: cost.description,
+                      })
+                    }
+                  />
+                ),
+              },
+            ]}
+          />
+        </section>
+      ) : (
+        <EmptyList
+          title="Nessun costo aziendale"
+          description="Aggiungi i costi ricorrenti, come software, affitto o consulenze."
+          action={newCost}
+        />
+      )}
+      <CostDialog
+        open={editor?.kind === 'cost'}
+        onOpenChange={(open) => {
+          if (!open) setEditor(null);
+        }}
+        appState={appState}
+        cost={
+          editor?.kind === 'cost'
+            ? doc.businessCosts.find((entry) => entry.id === editor.id)
+            : undefined
+        }
+      />
+    </SettingsPageFrame>
+  );
+}
+
+/** Impostazioni → Veicoli e trasferte, with the fuel region they depend on. */
+export function VehiclesSettings({
   doc,
   appState,
   requestDelete,
-}: {
-  doc: CashDocument;
-  appState: AppState;
-  requestDelete: (target: DeleteTarget) => void;
-}) {
+  onNavigate,
+}: ResourceProps & { onNavigate?: (location: SettingsLocation) => void }) {
   const [editor, setEditor] = useState<Editor>(null);
   const [vehicleCostPreviews, setVehicleCostPreviews] = useState<
     Record<
@@ -80,22 +181,21 @@ export function ResourcesView({
       }
     >
   >({});
-  const siteGroups = [
-    {
-      label: 'Sedi associate ai clienti',
-      sites: doc.sites.filter((site) => site.client),
-    },
-    { label: 'Altre sedi', sites: doc.sites.filter((site) => !site.client) },
-  ];
-  const annualCosts = annualPlannedBusinessCosts(doc.businessCosts);
+  const territory = doc.settings.fuelTerritory;
+  const departure = doc.sites.find(
+    (site) => site.id === doc.settings.defaultDepartureSiteId,
+  );
 
   const checkVehicleCost = async (id: string) => {
     const vehicle = doc.vehicles.find((entry) => entry.id === id);
     if (!vehicle || !doc.settings.fuelTerritory) {
       appState.setError({
         code: 'MISSING_DATA',
-        message: 'Configura il territorio MIMIT.',
+        field: 'fuelTerritory',
+        message: 'Imposta la regione di riferimento per il carburante.',
+        action: 'Inseriscila nella sezione Carburante di questa pagina.',
       });
+      globalThis.document?.getElementById('fuel-territory')?.focus();
       return;
     }
     const inputs = vehicleCostInputs(vehicle, doc.settings.fuelTerritory);
@@ -124,369 +224,185 @@ export function ResourcesView({
     }));
   };
 
+  const newVehicle = (
+    <Button onClick={() => setEditor({ kind: 'vehicle' })}>
+      <Plus />
+      Nuovo veicolo
+    </Button>
+  );
   return (
-    <>
-      <Tabs defaultValue="costs" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="costs">
-            <ReceiptText />
-            Costi aziendali
-          </TabsTrigger>
-          <TabsTrigger value="vehicles">
-            <Car />
-            Veicoli
-          </TabsTrigger>
-          <TabsTrigger value="sites">
-            <Building2 />
-            Sedi
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="costs">
-          <Card>
-            <CardHeader>
-              <div>
-                <CardTitle>Costi aziendali</CardTitle>
-                <CardDescription>
-                  Totale annuale: <strong>{eur(annualCosts)}</strong>.
-                </CardDescription>
-              </div>
-              <CardAction>
-                <Button onClick={() => setEditor({ kind: 'cost' })}>
-                  <Plus />
-                  Nuovo costo
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent>
-              {doc.businessCosts.length ? (
-                <DataTable
-                  preferencesKey="business-costs"
-                  data={doc.businessCosts}
-                  getRowKey={(cost) => cost.id}
-                  emptyMessage="Nessun risultato."
-                  columns={[
-                    {
-                      id: 'category',
-                      header: 'Categoria',
-                      value: (cost) => cost.category,
-                      cell: (cost) => (
-                        <Badge variant="secondary">{cost.category}</Badge>
-                      ),
-                    },
-                    {
-                      id: 'description',
-                      header: 'Descrizione',
-                      value: (cost) => cost.description,
-                      cell: (cost) => cost.description,
-                    },
-                    {
-                      id: 'monthly',
-                      header: 'Mensile',
-                      value: (cost) => Number(cost.monthlyAmount),
-                      cell: (cost) => eur(cost.monthlyAmount),
-                    },
-                    {
-                      id: 'actions',
-                      header: 'Azioni',
-                      value: () => undefined,
-                      sortable: false,
-                      configurable: false,
-                      cell: (cost) => (
-                        <RowMenu
-                          label={cost.description}
-                          onEdit={() =>
-                            setEditor({ kind: 'cost', id: cost.id })
-                          }
-                          onDelete={() =>
-                            requestDelete({
-                              kind: 'cost',
-                              id: cost.id,
-                              label: cost.description,
-                            })
-                          }
-                        />
-                      ),
-                    },
-                  ]}
-                />
-              ) : (
-                <Empty
-                  title="Nessun costo aziendale"
-                  onAction={() => setEditor({ kind: 'cost' })}
-                />
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="vehicles">
-          <Card>
-            <CardHeader>
-              <div>
-                <CardTitle>Veicoli</CardTitle>
-                <CardDescription>
-                  Il predefinito viene proposto soltanto nelle nuove Trasferte.
-                </CardDescription>
-              </div>
-              <CardAction>
-                <Button onClick={() => setEditor({ kind: 'vehicle' })}>
-                  <Plus />
-                  Nuovo veicolo
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <Alert>
-                <AlertTitle>Evita duplicazioni</AlertTitle>
-                <AlertDescription>
-                  Assicurazione, bollo e manutenzione non vanno duplicati nei
-                  costi aziendali.
-                </AlertDescription>
-              </Alert>
-              {doc.vehicles.length ? (
-                <DataTable
-                  preferencesKey="vehicles"
-                  data={doc.vehicles.map((vehicle) => {
-                    const savedPreview = vehicleCostPreviews[vehicle.id];
-                    const preview =
-                      savedPreview?.inputs ===
-                        vehicleCostInputs(
-                          vehicle,
-                          doc.settings.fuelTerritory,
-                        ) &&
-                      savedPreview.archiveContext === appState.archiveContext
-                        ? savedPreview
-                        : undefined;
-                    return { ...vehicle, preview };
-                  })}
-                  getRowKey={(vehicle) => vehicle.id}
-                  emptyMessage={'Nessun risultato.'}
-                  columns={[
-                    {
-                      id: 'name',
-                      header: 'Veicolo',
-                      value: (vehicle) => vehicle.name,
-                      cell: (vehicle) => (
-                        <div className="flex items-center gap-1">
-                          <span className="font-medium">{vehicle.name}</span>
-                          <DefaultStar
-                            selected={
-                              doc.settings.defaultVehicleId === vehicle.id
-                            }
-                            label={`Veicolo predefinito: ${vehicle.name}`}
-                            onClick={() =>
-                              appState.mutate((document) => {
-                                document.settings.defaultVehicleId =
-                                  document.settings.defaultVehicleId ===
-                                  vehicle.id
-                                    ? undefined
-                                    : vehicle.id;
-                              })
-                            }
-                          />
-                        </div>
-                      ),
-                    },
-                    {
-                      id: 'consumption',
-                      header: 'Consumo',
-                      value: (vehicle) => Number(vehicle.consumption),
-                      cell: (vehicle) => (
-                        <>
-                          {formatNumber(vehicle.consumption, 2)}{' '}
-                          {vehicle.consumptionUnit}
-                        </>
-                      ),
-                    },
-                    {
-                      id: 'cost',
-                      header: 'Costo/km',
-                      value: (vehicle) =>
-                        vehicle.preview
-                          ? Number(vehicle.preview.costPerKm)
-                          : undefined,
-                      cell: (vehicle) => (
-                        <>
-                          {vehicle.preview ? (
-                            <>
-                              {vehicle.preview.costPerKm} €/km{' '}
-                              <span className="text-xs text-muted-foreground">
-                                MIMIT {dateIt(vehicle.preview.referenceDate)}
-                              </span>
-                            </>
-                          ) : null}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void checkVehicleCost(vehicle.id)}
-                          >
-                            Verifica ora
-                          </Button>
-                        </>
-                      ),
-                    },
-                    {
-                      id: 'actions',
-                      header: 'Azioni',
-                      value: () => undefined,
-                      sortable: false,
-                      configurable: false,
-                      cell: (vehicle) => (
-                        <RowMenu
-                          label={vehicle.name}
-                          onEdit={() =>
-                            setEditor({ kind: 'vehicle', id: vehicle.id })
-                          }
-                          onDelete={() =>
-                            requestDelete({
-                              kind: 'vehicle',
-                              id: vehicle.id,
-                              label: vehicle.name,
-                            })
-                          }
-                        />
-                      ),
-                    },
-                  ]}
-                />
-              ) : (
-                <Empty
-                  title="Nessun veicolo"
-                  onAction={() => setEditor({ kind: 'vehicle' })}
-                />
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="sites">
-          <Card>
-            <CardHeader>
-              <div>
-                <CardTitle>Sedi Cash</CardTitle>
-                <CardDescription>
-                  Gestione locale di tutte le Sedi. I riferimenti cliente
-                  salvati non sono dati live FIC.
-                </CardDescription>
-              </div>
-              <CardAction>
-                <Button onClick={() => setEditor({ kind: 'site' })}>
-                  <Plus />
-                  Nuova sede
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {siteGroups.map(({ label, sites }) => (
-                <section key={label} className="space-y-3">
-                  <h3 className="font-medium">{label}</h3>
-                  {sites.length ? (
-                    <DataTable
-                      preferencesKey={`sites:${label}`}
-                      data={sites}
-                      getRowKey={(site) => site.id}
-                      emptyMessage={'Nessun risultato.'}
-                      columns={[
-                        {
-                          id: 'name',
-                          header: 'Nome',
-                          value: (site) => site.name,
-                          cell: (site) => (
-                            <div className="flex items-center gap-1">
-                              <span className="font-medium">{site.name}</span>
-                              <DefaultStar
-                                selected={
-                                  doc.settings.defaultDepartureSiteId ===
-                                  site.id
-                                }
-                                label={`Partenza predefinita: ${site.name}`}
-                                onClick={() =>
-                                  appState.mutate((document) => {
-                                    document.settings.defaultDepartureSiteId =
-                                      document.settings
-                                        .defaultDepartureSiteId === site.id
-                                        ? undefined
-                                        : site.id;
-                                  })
-                                }
-                              />
-                            </div>
-                          ),
-                        },
-                        {
-                          id: 'client',
-                          header: 'Cliente (riferimento salvato)',
-                          value: (site) =>
-                            site.client?.displayName ?? 'Nessuno',
-                          cell: (site) => site.client?.displayName ?? 'Nessuno',
-                        },
-                        {
-                          id: 'address',
-                          header: 'Indirizzo',
-                          value: (site) => site.address,
-                          cell: (site) => site.address ?? 'Non indicato',
-                        },
-                        {
-                          id: 'coordinates',
-                          header: 'Coordinate',
-                          value: (site) =>
-                            site.location
-                              ? coordinatesInput(site.location.coordinates)
-                              : undefined,
-                          cell: (site) =>
-                            site.location
-                              ? coordinatesInput(site.location.coordinates)
-                              : 'Da localizzare',
-                        },
-                        {
-                          id: 'actions',
-                          header: 'Azioni',
-                          value: () => undefined,
-                          sortable: false,
-                          configurable: false,
-                          cell: (site) => (
-                            <RowMenu
-                              label={site.name}
-                              onEdit={() =>
-                                setEditor({ kind: 'site', id: site.id })
-                              }
-                              onDelete={() =>
-                                requestDelete({
-                                  kind: 'site',
-                                  id: site.id,
-                                  label: site.name,
-                                })
-                              }
-                            />
-                          ),
-                        },
-                      ]}
-                    />
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      Nessuna sede in questo gruppo.
-                    </p>
-                  )}
-                </section>
-              ))}
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
-
-      <CostDialog
-        open={editor?.kind === 'cost'}
-        onOpenChange={(open) => {
-          if (!open) setEditor(null);
-        }}
-        appState={appState}
-        cost={
-          editor?.kind === 'cost'
-            ? doc.businessCosts.find((entry) => entry.id === editor.id)
-            : undefined
-        }
+    <SettingsPageFrame width="wide">
+      <SettingsPageHeader
+        title="Veicoli e trasferte"
+        description="Veicoli e carburante da cui Cash ricava il costo chilometrico delle trasferte."
+        actions={newVehicle}
       />
+      <SettingsSection
+        title="Veicoli"
+        description="Il predefinito viene proposto soltanto nelle nuove trasferte. Assicurazione, bollo e manutenzione non vanno duplicati nei costi aziendali."
+      >
+        {doc.vehicles.length ? (
+          <DataTable
+            preferencesKey="vehicles"
+            data={doc.vehicles.map((vehicle) => {
+              const savedPreview = vehicleCostPreviews[vehicle.id];
+              const preview =
+                savedPreview?.inputs ===
+                  vehicleCostInputs(vehicle, doc.settings.fuelTerritory) &&
+                savedPreview.archiveContext === appState.archiveContext
+                  ? savedPreview
+                  : undefined;
+              return { ...vehicle, preview };
+            })}
+            getRowKey={(vehicle) => vehicle.id}
+            emptyMessage={'Nessun risultato.'}
+            columns={[
+              {
+                id: 'name',
+                header: 'Veicolo',
+                value: (vehicle) => vehicle.name,
+                cell: (vehicle) => (
+                  <DefaultName
+                    name={vehicle.name}
+                    selected={doc.settings.defaultVehicleId === vehicle.id}
+                    selectedLabel="Predefinito"
+                    label={`Veicolo predefinito: ${vehicle.name}`}
+                    onClick={() =>
+                      appState.mutate((document) => {
+                        document.settings.defaultVehicleId =
+                          document.settings.defaultVehicleId === vehicle.id
+                            ? undefined
+                            : vehicle.id;
+                      })
+                    }
+                  />
+                ),
+              },
+              {
+                id: 'consumption',
+                header: 'Consumo',
+                value: (vehicle) => Number(vehicle.consumption),
+                cell: (vehicle) => (
+                  <>
+                    {formatNumber(vehicle.consumption, 2)}{' '}
+                    {vehicle.consumptionUnit}
+                  </>
+                ),
+              },
+              {
+                id: 'cost',
+                header: 'Costo/km',
+                value: (vehicle) =>
+                  vehicle.preview
+                    ? Number(vehicle.preview.costPerKm)
+                    : undefined,
+                cell: (vehicle) => (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {vehicle.preview ? (
+                      <span>
+                        {vehicle.preview.costPerKm} €/km{' '}
+                        <span className="text-xs text-muted-foreground">
+                          MIMIT {dateIt(vehicle.preview.referenceDate)}
+                        </span>
+                      </span>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void checkVehicleCost(vehicle.id)}
+                    >
+                      Verifica ora
+                    </Button>
+                  </div>
+                ),
+              },
+              {
+                id: 'actions',
+                header: 'Azioni',
+                value: () => undefined,
+                sortable: false,
+                configurable: false,
+                cell: (vehicle) => (
+                  <RowMenu
+                    label={vehicle.name}
+                    onEdit={() =>
+                      setEditor({ kind: 'vehicle', id: vehicle.id })
+                    }
+                    onDelete={() =>
+                      requestDelete({
+                        kind: 'vehicle',
+                        id: vehicle.id,
+                        label: vehicle.name,
+                      })
+                    }
+                  />
+                ),
+              },
+            ]}
+          />
+        ) : (
+          <EmptyList
+            title="Nessun veicolo"
+            description="Aggiungi il veicolo che usi per le trasferte di lavoro."
+            action={newVehicle}
+          />
+        )}
+      </SettingsSection>
+      <SettingsSection
+        title="Carburante"
+        description="Prezzi medi di riferimento pubblicati dal MIMIT per il costo chilometrico."
+      >
+        <SettingsRows>
+          <SettingsRow
+            label="Regione di riferimento per il carburante"
+            htmlFor="fuel-territory"
+            description="Regione o provincia autonoma come la indica il MIMIT, ad esempio Lazio. SELF o SERVITO dipende dal carburante del veicolo."
+          >
+            <Input
+              id="fuel-territory"
+              className="w-56"
+              defaultValue={territory ?? ''}
+              placeholder="es. Lazio"
+              aria-describedby={
+                !territory && doc.vehicles.length
+                  ? 'fuel-territory-missing'
+                  : undefined
+              }
+              onBlur={(event) => {
+                const value = event.currentTarget.value.trim() || undefined;
+                if (value !== doc.settings.fuelTerritory)
+                  appState.mutate((document) => {
+                    document.settings.fuelTerritory = value;
+                  });
+              }}
+            />
+            {!territory && doc.vehicles.length ? (
+              <SettingsStatus tone="warning">
+                <span id="fuel-territory-missing">
+                  Necessaria per il costo/km
+                </span>
+              </SettingsStatus>
+            ) : null}
+          </SettingsRow>
+          {onNavigate ? (
+            <SettingsRow
+              label="Partenza predefinita"
+              description="Proposta come origine delle nuove trasferte; si sceglie tra le sedi."
+            >
+              <span className="text-sm">
+                {departure?.name ?? 'Non impostata'}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onNavigate({ page: 'sites' })}
+              >
+                Gestisci sedi
+              </Button>
+            </SettingsRow>
+          ) : null}
+        </SettingsRows>
+      </SettingsSection>
       <VehicleDialog
         open={editor?.kind === 'vehicle'}
         onOpenChange={(open) => {
@@ -499,6 +415,112 @@ export function ResourcesView({
             : undefined
         }
       />
+    </SettingsPageFrame>
+  );
+}
+
+/** Impostazioni → Sedi: client sites and the others, with the default departure. */
+export function SitesSettings({ doc, appState, requestDelete }: ResourceProps) {
+  const [editor, setEditor] = useState<Editor>(null);
+  const newSite = (
+    <Button onClick={() => setEditor({ kind: 'site' })}>
+      <Plus />
+      Nuova sede
+    </Button>
+  );
+  return (
+    <SettingsPageFrame width="wide">
+      <SettingsPageHeader
+        title="Sedi"
+        description="Luoghi di partenza e destinazione delle trasferte. La stella indica la partenza predefinita."
+        actions={newSite}
+      />
+      {doc.sites.length ? (
+        <DataTable
+          preferencesKey="sites"
+          data={doc.sites}
+          getRowKey={(site) => site.id}
+          emptyMessage={'Nessun risultato.'}
+          columns={[
+            {
+              id: 'name',
+              header: 'Nome',
+              value: (site) => site.name,
+              cell: (site) => (
+                <DefaultName
+                  name={site.name}
+                  selected={doc.settings.defaultDepartureSiteId === site.id}
+                  selectedLabel="Partenza predefinita"
+                  label={`Partenza predefinita: ${site.name}`}
+                  onClick={() =>
+                    appState.mutate((document) => {
+                      document.settings.defaultDepartureSiteId =
+                        document.settings.defaultDepartureSiteId === site.id
+                          ? undefined
+                          : site.id;
+                    })
+                  }
+                />
+              ),
+            },
+            {
+              id: 'address',
+              header: 'Indirizzo',
+              value: (site) => site.address,
+              cell: (site) => site.address ?? 'Non indicato',
+            },
+            {
+              // The name saved in Cash when the site was linked: not a live read.
+              id: 'client',
+              header: 'Cliente',
+              value: (site) => site.client?.displayName,
+              cell: (site) =>
+                site.client?.displayName ?? (
+                  <span className="text-muted-foreground">—</span>
+                ),
+            },
+            {
+              id: 'position',
+              header: 'Posizione',
+              value: (site) => (site.location ? 1 : 0),
+              cell: (site) =>
+                site.location ? (
+                  <span title={coordinatesInput(site.location.coordinates)}>
+                    Localizzata
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Da localizzare</span>
+                ),
+            },
+            {
+              id: 'actions',
+              header: 'Azioni',
+              value: () => undefined,
+              sortable: false,
+              configurable: false,
+              cell: (site) => (
+                <RowMenu
+                  label={site.name}
+                  onEdit={() => setEditor({ kind: 'site', id: site.id })}
+                  onDelete={() =>
+                    requestDelete({
+                      kind: 'site',
+                      id: site.id,
+                      label: site.name,
+                    })
+                  }
+                />
+              ),
+            },
+          ]}
+        />
+      ) : (
+        <EmptyList
+          title="Nessuna sede"
+          description="Aggiungi il tuo ufficio e i luoghi dei clienti per calcolare le trasferte."
+          action={newSite}
+        />
+      )}
       <SiteDialog
         open={editor?.kind === 'site'}
         onOpenChange={(open) => {
@@ -512,47 +534,58 @@ export function ResourcesView({
             : undefined
         }
       />
-    </>
+    </SettingsPageFrame>
   );
 }
 
-function DefaultStar({
+/** A name with its default toggle; the default is said in words too. */
+function DefaultName({
+  name,
   selected,
+  selectedLabel,
   label,
   onClick,
 }: {
+  name: string;
   selected: boolean;
+  selectedLabel: string;
   label: string;
   onClick: () => void;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={label}
-            aria-pressed={selected}
-            onClick={onClick}
-            className={
-              selected
-                ? 'text-primary hover:text-primary'
-                : 'text-muted-foreground'
-            }
+    <div className="flex flex-wrap items-center gap-1">
+      <span className="font-medium">{name}</span>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={label}
+              aria-pressed={selected}
+              onClick={onClick}
+              className={
+                selected
+                  ? 'text-primary hover:text-primary'
+                  : 'text-muted-foreground'
+              }
+            />
+          }
+        >
+          <Star
+            aria-hidden="true"
+            className={selected ? 'fill-current' : undefined}
           />
-        }
-      >
-        <Star
-          aria-hidden="true"
-          className={selected ? 'fill-current' : undefined}
-        />
-      </TooltipTrigger>
-      <TooltipContent>
-        {selected ? 'Rimuovi predefinito' : 'Imposta come predefinito'}
-      </TooltipContent>
-    </Tooltip>
+        </TooltipTrigger>
+        <TooltipContent>
+          {selected ? 'Rimuovi predefinito' : 'Imposta come predefinito'}
+        </TooltipContent>
+      </Tooltip>
+      {selected ? (
+        <span className="text-xs text-muted-foreground">{selectedLabel}</span>
+      ) : null}
+    </div>
   );
 }
 
@@ -588,16 +621,22 @@ function RowMenu({
   );
 }
 
-function Empty({ title, onAction }: { title: string; onAction: () => void }) {
+function EmptyList({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description: string;
+  action: ReactNode;
+}) {
   return (
-    <div className="grid min-h-40 place-items-center rounded-lg border border-dashed text-center">
-      <div>
-        <p>{title}</p>
-        <Button className="mt-3" size="sm" onClick={onAction}>
-          <Plus />
-          Aggiungi
-        </Button>
-      </div>
-    </div>
+    <Empty className="border border-dashed">
+      <EmptyHeader>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{description}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>{action}</EmptyContent>
+    </Empty>
   );
 }

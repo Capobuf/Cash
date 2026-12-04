@@ -70,6 +70,15 @@ function stateFor(document = createEmptyDocument()) {
   });
   return state;
 }
+/** The editor has no card around it: its form is a direct child. */
+function renderProfileEditor(props: Parameters<typeof ProfileEditor>[0]) {
+  function Harness() {
+    const tree = ProfileEditor(props);
+    captureForm(tree.props as { children: ReactNode });
+    return tree;
+  }
+  renderToStaticMarkup(createElement(Harness));
+}
 function submit() {
   return harness.submit!({
     preventDefault: vi.fn(),
@@ -115,14 +124,7 @@ describe('precisione degli input nei form', () => {
     const state = stateFor(document);
     harness.values = profileValues();
     harness.values[field] = '10,999';
-    renderToStaticMarkup(
-      createElement(ProfileEditor, {
-        profile,
-        doc: document,
-        appState: state,
-        onCopy: vi.fn(),
-      }),
-    );
+    renderProfileEditor({ profile, doc: document, appState: state });
     submit();
     expect(state.error?.code).toBe('VALIDATION');
     expect(state.document).toEqual(document);
@@ -135,14 +137,7 @@ describe('precisione degli input nei form', () => {
     const state = stateFor(document);
     harness.values = profileValues();
     harness.values.revenueTarget = '50.000,25';
-    renderToStaticMarkup(
-      createElement(ProfileEditor, {
-        profile,
-        doc: document,
-        appState: state,
-        onCopy: vi.fn(),
-      }),
-    );
+    renderProfileEditor({ profile, doc: document, appState: state });
     submit();
     expect(state.error).toBeNull();
     expect(state.document?.profiles[0]?.revenueTarget).toBe('50000.25');
