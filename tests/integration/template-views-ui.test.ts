@@ -74,6 +74,9 @@ app.whenReady().then(async () => {
   // if no drag starts, release and press again on the handle's new position.
   const startDrag = async (source) => {
     for (let attempt = 1; ; attempt++) {
+      // The list can be taller than the window: press only where the handle is visible.
+      await js('document.querySelector(' + JSON.stringify(source) + ').scrollIntoView({ block: "center" })');
+      await call('settle');
       const at = await center(source);
       win.webContents.sendInputEvent({ type: 'mouseMove', ...at });
       win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...at });
@@ -84,7 +87,10 @@ app.whenReady().then(async () => {
         if (await js('!!document.querySelector("[data-dnd-dragging]")')) return at;
       }
       win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...at });
-      if (attempt === 3) throw new Error('Timed out waiting for drag start');
+      if (attempt === 3) {
+        const seen = await js('(() => { const e = document.querySelector(' + JSON.stringify(source) + '); const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(' + at.x + ', ' + at.y + '); return JSON.stringify({ at: ' + JSON.stringify(at) + ', rect: [r.x, r.y, r.width, r.height], viewport: [innerWidth, innerHeight], hit: hit ? hit.outerHTML.slice(0, 160) : null, handleHit: !!hit && e.contains(hit) }); })()');
+        throw new Error('Timed out waiting for drag start ' + seen);
+      }
       await call('settle');
     }
   };
