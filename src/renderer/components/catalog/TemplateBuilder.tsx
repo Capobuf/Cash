@@ -70,6 +70,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { kindLabel, reusableDetail } from './ReusableDialog';
 import {
+  builderViewport,
   layoutBuilder,
   OPTION_H,
   type BuilderNode,
@@ -675,10 +676,21 @@ export function TemplateBuilder(actions: BuilderActions) {
     () => layoutBuilder(shown, actions.toggled),
     [shown, actions.toggled],
   );
-  // Always centered: after every layout change and resize, but never moving
-  // the canvas under a block being dragged.
+  // Always centered across: after every layout change and resize, but never
+  // moving the canvas under a block being dragged. A long flow keeps the zoom
+  // and scroll the user chose (builderViewport).
+  const placed = useRef(false);
   const fit = useCallback((duration = 200) => {
-    if (!dragging.current) void flow.current?.fitView({ duration, maxZoom: 1 });
+    const instance = flow.current;
+    const box = wrapper.current;
+    if (dragging.current || !instance || !box) return;
+    const view = builderViewport(
+      instance.getNodesBounds(instance.getNodes()),
+      { width: box.clientWidth, height: box.clientHeight },
+      placed.current ? instance.getViewport() : undefined,
+    );
+    placed.current = true;
+    void instance.setViewport(view, { duration });
   }, []);
   useEffect(() => fit(), [fit, nodes]);
   useEffect(() => {

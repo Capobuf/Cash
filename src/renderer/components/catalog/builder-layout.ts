@@ -1,4 +1,10 @@
-import type { Edge, Node } from '@xyflow/react';
+import {
+  getViewportForBounds,
+  type Edge,
+  type Node,
+  type Rect,
+  type Viewport,
+} from '@xyflow/react';
 import type { Template, TemplateStep } from '../../../domain/model';
 import type { ListRef } from '../../../domain/template-editing';
 import { simpleOptionEffect } from './template-blocks';
@@ -284,4 +290,37 @@ export function layoutBuilder(
     single('end', 96, 32, { kind: 'terminal', label: 'Fine' }),
   ]);
   return { nodes: shift(root, -root.width / 2, 0), edges: root.edges };
+}
+
+/** Below this zoom the blocks' text is no longer readable. */
+export const READABLE_ZOOM = 0.75;
+const VIEW_PAD = 24;
+
+/**
+ * Where the canvas looks after a layout change or a resize. A flow that fits
+ * at a readable zoom is shown whole. A longer one keeps the zoom and vertical
+ * scroll of `current` (opening at the start with a readable zoom when there is
+ * none), stays centered across and never scrolls past its start or end.
+ */
+export function builderViewport(
+  bounds: Rect,
+  size: { width: number; height: number },
+  current?: Viewport,
+): Viewport {
+  const whole = getViewportForBounds(
+    bounds,
+    size.width,
+    size.height,
+    0,
+    1,
+    0.1,
+  );
+  if (whole.zoom >= READABLE_ZOOM) return whole;
+  const zoom = current?.zoom ?? READABLE_ZOOM;
+  const x = size.width / 2 - (bounds.x + bounds.width / 2) * zoom;
+  const start = VIEW_PAD - bounds.y * zoom;
+  const end = size.height - VIEW_PAD - (bounds.y + bounds.height) * zoom;
+  // Zoomed out enough to show it all: centered.
+  if (end >= start) return { x, y: (start + end) / 2, zoom };
+  return { x, y: Math.min(start, Math.max(end, current?.y ?? start)), zoom };
 }
