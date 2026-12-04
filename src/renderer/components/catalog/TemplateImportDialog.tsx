@@ -14,6 +14,8 @@ export type TemplateImportPreview = {
   fileName: string;
   pack: TemplatePack;
   conflicts: Set<number>;
+  /** Templates naming sites or vehicles this archive lacks. */
+  missingResources: Set<number>;
   importAnyway: Record<number, boolean>;
 };
 
@@ -61,6 +63,9 @@ export function TemplateImportDialog({
                   <p className="text-xs text-muted-foreground">
                     {template.items.length}{' '}
                     {template.items.length === 1 ? 'voce' : 'voci'}
+                    {preview.missingResources.has(templateIndex)
+                      ? ' · sedi o veicoli non presenti in questo archivio: andranno scelti quando lo usi'
+                      : ''}
                   </p>
                 </div>
                 {conflict ? (

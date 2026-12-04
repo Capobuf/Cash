@@ -8,7 +8,9 @@ import {
   type SubItemDefinition,
   type Template,
 } from './model';
+import { cloneTemplate } from './catalog';
 import { convertLegacyTemplateItem } from './legacy-templates';
+import { templateSchema } from './schema';
 
 const nonEmptyString = z
   .string()
@@ -141,13 +143,24 @@ const packedTemplateSchema = z
   })
   .strict();
 
+/** v1: voci with variant groups, converted on import. v2: templates as Cash stores them. */
 export const templatePackSchema = z
-  .object({
-    format: z.literal('cash-template-pack'),
-    formatVersion: z.literal(1),
-    templates: z.array(packedTemplateSchema).min(1),
-  })
-  .strict()
+  .discriminatedUnion('formatVersion', [
+    z
+      .object({
+        format: z.literal('cash-template-pack'),
+        formatVersion: z.literal(1),
+        templates: z.array(packedTemplateSchema).min(1),
+      })
+      .strict(),
+    z
+      .object({
+        format: z.literal('cash-template-pack'),
+        formatVersion: z.literal(2),
+        templates: z.array(templateSchema).min(1),
+      })
+      .strict(),
+  ])
   .superRefine((pack, ctx) => {
     const names = new Set<string>();
     for (const [index, template] of pack.templates.entries()) {
@@ -181,7 +194,7 @@ function validationError(error: z.ZodError): CashError {
   return {
     code: 'VALIDATION',
     field: issuePath(error.issues[0]?.path ?? []),
-    message: 'Il file non rispetta il formato cash-template-pack v1.',
+    message: 'Il file non rispetta il formato cash-template-pack.',
     action:
       'Correggi il file JSON e selezionalo nuovamente. Nessun template è stato importato.',
     details,
@@ -224,10 +237,42 @@ const materializeDefinition = (
   definition: z.infer<typeof definitionSchema>,
 ): SubItemDefinition => structuredClone(definition);
 
+/**
+ * Indexes of the templates naming sites or vehicles this archive lacks. They
+ * are imported as they are: the template asks for them when used.
+ */
+export function packTemplatesWithMissingResources(
+  pack: TemplatePack,
+  known: { sites: { id: string }[]; vehicles: { id: string }[] },
+): Set<number> {
+  const ids = new Set([...known.sites, ...known.vehicles].map(({ id }) => id));
+  const named = (node: unknown): string[] =>
+    Array.isArray(node)
+      ? node.flatMap(named)
+      : node && typeof node === 'object'
+        ? Object.entries(node).flatMap(([key, value]) =>
+            (key === 'siteId' || key === 'vehicleId') &&
+            typeof value === 'string'
+              ? [value]
+              : named(value),
+          )
+        : [];
+  return new Set(
+    pack.templates.flatMap((template, index) =>
+      named(template).some((id) => !ids.has(id)) ? [index] : [],
+    ),
+  );
+}
+
 export function materializeTemplatePack(
   pack: TemplatePack,
   templateIndexes = pack.templates.map((_, index) => index),
 ): Template[] {
+  // New ids, with conditions, defaults, parameters and references remapped.
+  if (pack.formatVersion === 2)
+    return templateIndexes.map((index) =>
+      cloneTemplate(pack.templates[index]!),
+    );
   return templateIndexes.map((templateIndex) => {
     const packed = pack.templates[templateIndex]!;
     return {

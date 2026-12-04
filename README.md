@@ -34,6 +34,7 @@ Cash è quindi uno **strumento di calcolo e analisi interno**. Propone riferimen
 ## Cosa fa
 
 - **Preventivi:** componi un lavoro con attività, spese e trasferte; confronta il valore teorico con il prezzo che decidi di proporre.
+- **Catalogo e template:** descrivi un lavoro tipo, per una singola unità, come sequenza di attività, spese e trasferte con scelte, opzionali, condizioni e valori da indicare all'uso, nel Builder visuale o nella Lista equivalente. Nel preventivo rispondi solo alle domande pertinenti e puoi riconfigurare la riga in seguito; la quantità si gestisce duplicando la riga. I template si importano da pack JSON `cash-template-pack` (v1 a varianti, v2 con la struttura completa).
 - **Tempi e spostamenti:** considera sedi, veicoli, consumi, costi e durata dei viaggi. Con OpenRouteService puoi calcolare i percorsi; distanza e tempo possono anche essere inseriti manualmente.
 - **Obiettivi e sostenibilità:** definisci profili annuali con fatturato obiettivo, capacità lavorativa, costi e parametri fiscali per ricavare un valore orario di riferimento.
 - **Spese bancarie:** importa i movimenti dei conti **Fineco** (estratto XLSX) e **Revolut** (estratto CSV), le uniche banche supportate, con la copertura dei periodi per conto, organizza categorie e sottocategorie, crea regole di classificazione basate sulle descrizioni ed escludi movimenti dai conteggi quando necessario.
