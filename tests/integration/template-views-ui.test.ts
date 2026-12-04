@@ -69,12 +69,27 @@ app.whenReady().then(async () => {
   const center = (selector) => js('(() => { const e = document.querySelector(' + JSON.stringify(selector) + '); if (!e) throw new Error("Missing " + ' + JSON.stringify(selector) + '); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()');
   const handle = (id) => '[data-list-id="' + id + '"] [aria-label^="Trascina"]';
   const gap = (id) => '[data-list-gap="' + id + '"]';
+  // On a loaded runner the first move can arrive before the sensor listens, or
+  // the press can land while the list still moves: keep nudging the pointer and,
+  // if no drag starts, release and press again on the handle's new position.
+  const startDrag = async (source) => {
+    for (let attempt = 1; ; attempt++) {
+      const at = await center(source);
+      win.webContents.sendInputEvent({ type: 'mouseMove', ...at });
+      win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...at });
+      const deadline = Date.now() + 1500;
+      for (let nudge = 0; Date.now() < deadline; nudge++) {
+        win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: at.x, y: at.y + 10 + (nudge % 2) });
+        await wait(40);
+        if (await js('!!document.querySelector("[data-dnd-dragging]")')) return at;
+      }
+      win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...at });
+      if (attempt === 3) throw new Error('Timed out waiting for drag start');
+      await call('settle');
+    }
+  };
   const drag = async (source, target) => {
-    const start = await center(source);
-    win.webContents.sendInputEvent({ type: 'mouseMove', ...start });
-    win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...start });
-    win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: start.x, y: start.y + 10 });
-    await until('!!document.querySelector("[data-dnd-dragging]")', 'drag start');
+    const start = await startDrag(source);
     let end = await center(target);
     for (let i = 1; i <= 10; i++) {
       win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: Math.round(start.x + (end.x - start.x) * i / 10), y: Math.round(start.y + (end.y - start.y) * i / 10) });
