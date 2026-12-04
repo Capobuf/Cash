@@ -26,6 +26,7 @@ export function prepareBankExpenseCategory(
   parentId?: string,
   id?: string,
   excludedFromCalculations?: boolean,
+  business?: boolean,
 ): Result<BankExpenseCategory> {
   const existing = id
     ? categories.find((category) => category.id === id)
@@ -85,6 +86,7 @@ export function prepareBankExpenseCategory(
   else delete value.parentId;
   if (excludedFromCalculations !== undefined)
     value.excludedFromCalculations = excludedFromCalculations;
+  if (business !== undefined) value.business = business;
   return ok(value);
 }
 

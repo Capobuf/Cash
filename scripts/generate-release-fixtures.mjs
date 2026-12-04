@@ -10,7 +10,9 @@ import process from 'node:process';
 import { build } from 'esbuild';
 
 // One release per distributed SQLite storage version.
-const tags = process.argv.slice(2).length ? process.argv.slice(2) : ['v0.1.8'];
+const tags = process.argv.slice(2).length
+  ? process.argv.slice(2)
+  : ['v0.1.8', 'v0.1.9'];
 
 const entry = `
 import { writeFile } from 'node:fs/promises';

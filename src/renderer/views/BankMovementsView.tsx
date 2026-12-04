@@ -1,3 +1,4 @@
+import { Amount } from '@/components/Amount';
 import { DataTable } from '@/components/ui/data-table';
 import { useId, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -364,7 +365,8 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 {selectedRows.length === 1
                   ? 'movimento selezionato'
                   : 'movimenti selezionati'}{' '}
-                su {rows.length} filtrati · {eur(selectedTotal)}
+                su {rows.length} filtrati ·{' '}
+                <Amount>{eur(selectedTotal)}</Amount>
               </span>
               <Button
                 variant="outline"
@@ -532,7 +534,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                     eur(expense.amount)
                   ) : (
                     <span className="text-accent dark:text-primary">
-                      {eur(expense.amount)}
+                      <Amount>{eur(expense.amount)}</Amount>
                     </span>
                   ),
               },
@@ -760,7 +762,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
             {deleting?.map((expense) => (
               <p key={expense.id}>
                 {dateIt(expense.date)} · {expense.description} ·{' '}
-                {eur(expense.amount)}
+                <Amount>{eur(expense.amount)}</Amount>
               </p>
             ))}
           </div>

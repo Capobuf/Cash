@@ -61,6 +61,13 @@ const migrations: readonly SchemaMigration[] = [
       }
     },
   },
+  {
+    // Schema 15: account balance and work categories.
+    version: 9,
+    sql: `ALTER TABLE bank_accounts ADD COLUMN balance TEXT;
+      ALTER TABLE bank_expense_categories ADD COLUMN business INTEGER;
+      UPDATE archive_metadata SET schemaVersion=15;`,
+  },
 ];
 
 /** Every step from `from` to `target` exists: the archive can be migrated. */

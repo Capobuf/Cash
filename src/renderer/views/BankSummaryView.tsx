@@ -18,6 +18,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from 'cn';
+import { Amount } from '@/components/Amount';
 import { StatCard, StatGroup } from '@/components/StatCard';
 import { completedMonthsTrend, Sparkline } from '@/components/Sparkline';
 import { clickMonth, PeriodTimeline } from '@/components/PeriodTimeline';
@@ -102,10 +103,13 @@ function AccountCard({
   count,
   share: percent,
   trend,
+  balance,
   onOpen,
 }: {
   label: string;
   bank?: BankName;
+  /** Today's balance, when the account has one. */
+  balance?: string;
   period: string;
   amount: string;
   count: number;
@@ -149,12 +153,20 @@ function AccountCard({
             onClick={onOpen}
             className="text-left outline-none after:absolute after:inset-0 after:cursor-pointer"
           >
-            {eur(amount)}
+            <Amount>{eur(amount)}</Amount>
           </button>
         </p>
         <p className="text-xs opacity-70 tabular-nums">
           {count} {count === 1 ? 'movimento' : 'movimenti'}
         </p>
+        {balance !== undefined ? (
+          <p className="mt-2 flex items-baseline justify-between gap-3 border-t border-current/15 pt-2 text-xs tabular-nums">
+            <span className="opacity-70">Saldo a oggi</span>
+            <span className="text-sm font-semibold">
+              <Amount>{eur(balance)}</Amount>
+            </span>
+          </p>
+        ) : null}
       </div>
       {trend ? (
         <Sparkline values={trend} color={brand?.accent ?? 'var(--primary)'} />
@@ -348,7 +360,7 @@ function MonthlyChart({
                         }
                       </span>
                       <span className="ml-auto tabular-nums">
-                        {eur(String(value))}
+                        <Amount>{eur(String(value))}</Amount>
                       </span>
                     </>
                   )}
@@ -408,7 +420,7 @@ function CategoryRanking({
         </CardAction>
         <CardDescription>
           Totali non sommabili tra categorie · quota sul totale di{' '}
-          {eur(periodTotal)}
+          <Amount>{eur(periodTotal)}</Amount>
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
@@ -441,7 +453,9 @@ function CategoryRanking({
                         {row.name}
                       </span>
                       <span className="shrink-0 tabular-nums">
-                        <span className="font-semibold">{eur(row.amount)}</span>
+                        <span className="font-semibold">
+                          <Amount>{eur(row.amount)}</Amount>
+                        </span>
                         <span className="ml-2 inline-block w-12 text-right text-muted-foreground">
                           {formatNumber(percent, 1)}%
                         </span>
@@ -523,7 +537,7 @@ function LatestExpenses({
                   </p>
                 </div>
                 <span className="shrink-0 font-semibold tabular-nums">
-                  {eur(row.amount)}
+                  <Amount>{eur(row.amount)}</Amount>
                 </span>
               </li>
             ))}
@@ -795,7 +809,12 @@ function ExpenseSummary({
             >
               <p className="tabular-nums">
                 {rows.length} {rows.length === 1 ? 'movimento' : 'movimenti'}
-                {d(taxes).gt(0) ? ` · di cui imposte ${eur(taxes)}` : ''}
+                {d(taxes).gt(0) ? (
+                  <>
+                    {' '}
+                    · di cui imposte <Amount>{eur(taxes)}</Amount>
+                  </>
+                ) : null}
               </p>
               {trend ? <Sparkline values={trend} /> : null}
             </StatCard>
@@ -819,7 +838,7 @@ function ExpenseSummary({
             >
               {top ? (
                 <p className="tabular-nums">
-                  {eur(top.amount)} ·{' '}
+                  <Amount>{eur(top.amount)}</Amount> ·{' '}
                   {formatNumber(share(top.amount, periodTotal), 1)}% delle spese
                 </p>
               ) : null}
@@ -870,6 +889,11 @@ function ExpenseSummary({
                       key={account.key}
                       label={account.label}
                       bank={bankOf(account.key)}
+                      balance={
+                        o.balances.find(
+                          (row) => row.bank === bankOf(account.key),
+                        )?.amount
+                      }
                       period={period}
                       amount={total(accountRows)}
                       count={accountRows.length}

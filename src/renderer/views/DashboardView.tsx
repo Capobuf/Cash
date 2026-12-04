@@ -13,6 +13,7 @@ import {
 import { AsciiHero } from '@/components/AsciiHero';
 import { completedMonthsTrend, Sparkline } from '@/components/Sparkline';
 import { calculateProfile } from '../../domain/calculations';
+import { Amount } from '@/components/Amount';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
 import { quoteTitle } from '../../domain/quotes';
 import { createManualProfile, type CashDocument } from '../../domain/model';
@@ -179,7 +180,7 @@ export function DashboardView({
                   ) : null}
                   {analysis?.percentIssuedVsTarget !== undefined ? (
                     <p className="tabular-nums">
-                      Emesso {eur(analysis.issuedRevenue)} ·{' '}
+                      Emesso <Amount>{eur(analysis.issuedRevenue)}</Amount> ·{' '}
                       {formatNumber(analysis.percentIssuedVsTarget, 0)}%
                     </p>
                   ) : null}
@@ -315,10 +316,10 @@ export function DashboardView({
               {analysis ? (
                 <>
                   <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                    {eur(overview.collectedRevenue)}
+                    <Amount>{eur(overview.collectedRevenue)}</Amount>
                   </p>
                   <p className="tabular-nums">
-                    Emesso {eur(overview.issuedRevenue)}
+                    Emesso <Amount>{eur(overview.issuedRevenue)}</Amount>
                   </p>
                   {collectedTrend ? (
                     <Sparkline values={collectedTrend} />
@@ -339,7 +340,7 @@ export function DashboardView({
               {bank.count ? (
                 <>
                   <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                    {eur(bank.total)}
+                    <Amount>{eur(bank.total)}</Amount>
                   </p>
                   <p className="tabular-nums">
                     {bank.count} {bank.count === 1 ? 'movimento' : 'movimenti'}
@@ -446,7 +447,7 @@ function Metric({
         ) : (
           <>
             <span className="text-2xl font-semibold tracking-tight wrap-anywhere">
-              {value}
+              <Amount>{value}</Amount>
             </span>
             {unit ? (
               <span className="text-sm font-medium text-muted-foreground">

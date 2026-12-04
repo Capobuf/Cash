@@ -6,6 +6,7 @@ import {
   LoaderCircle,
   Settings,
 } from 'lucide-react';
+import { AmountsToggle } from '@/components/Amount';
 import { Badge } from '@/components/ui/badge';
 import {
   Breadcrumb,
@@ -160,6 +161,7 @@ export function AppHeader({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        {usesYear ? <AmountsToggle /> : null}
         {usesYear ? (
           <SelectField
             id="app-year"

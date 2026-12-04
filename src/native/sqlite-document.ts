@@ -4,7 +4,7 @@ import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
 import { tagged } from './diagnostics';
 
-export const STORAGE_VERSION = 8;
+export const STORAGE_VERSION = 9;
 export const APPLICATION_ID = 0x43415348;
 
 type Row = Record<string, SQLInputValue>;
@@ -86,16 +86,16 @@ const tables: Table[] = [
   },
   {
     name: 'bank_expense_categories',
-    fields: `${meta}, name TEXT NOT NULL, parentId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED, systemRole TEXT, excludedFromCalculations INTEGER`,
+    fields: `${meta}, name TEXT NOT NULL, parentId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED, systemRole TEXT, excludedFromCalculations INTEGER, business INTEGER`,
     keys: ['id'],
-    booleans: ['excludedFromCalculations'],
+    booleans: ['excludedFromCalculations', 'business'],
   },
   {
     name: 'bank_accounts',
-    // In the order ALTER TABLE left them: storage v6 added bank, v7 coverage and lastImport.
-    fields: `${meta}, name TEXT NOT NULL, bank TEXT, coverage TEXT, lastImport TEXT`,
+    // In the order ALTER TABLE left them: storage v6 added bank, v7 coverage and lastImport, v9 balance.
+    fields: `${meta}, name TEXT NOT NULL, bank TEXT, coverage TEXT, lastImport TEXT, balance TEXT`,
     keys: ['id'],
-    json: ['coverage', 'lastImport'],
+    json: ['coverage', 'lastImport', 'balance'],
   },
   {
     name: 'bank_expenses',

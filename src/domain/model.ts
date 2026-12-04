@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 14;
+export const CURRENT_SCHEMA_VERSION = 15;
 
 export interface EntityMeta {
   id: string;
@@ -548,6 +548,8 @@ export interface BankAccount extends EntityMeta {
   coverage?: DateRange[];
   /** The last successful import and how many of its rows were not yet booked. */
   lastImport?: { at: string; pending: number };
+  /** What the bank showed at the end of `date`; later movements are added to it. */
+  balance?: { date: string; amount: DecimalString };
 }
 
 /** Inclusive ISO dates. */
@@ -561,6 +563,8 @@ export interface BankExpenseCategory extends EntityMeta {
   parentId?: string;
   systemRole?: 'vat_taxes';
   excludedFromCalculations?: boolean;
+  /** A cost of the activity; subcategories inherit it. */
+  business?: boolean;
 }
 
 export interface BankExpenseRule extends EntityMeta {

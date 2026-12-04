@@ -52,6 +52,7 @@ export function BankCategoriesView({
     parentId?: string;
     name: string;
     excludedFromCalculations?: boolean;
+    business?: boolean;
   }>();
   const [deleting, setDeleting] = useState<BankExpenseCategory>();
   const [error, setError] = useState<string>();
@@ -77,6 +78,12 @@ export function BankCategoriesView({
       (category) => category.id === editing.parentId,
     )?.excludedFromCalculations,
   );
+  const businessByParent = Boolean(
+    editing?.parentId &&
+    doc.bankExpenseCategories.find(
+      (category) => category.id === editing.parentId,
+    )?.business,
+  );
   const openEditor = (value: NonNullable<typeof editing>) => {
     setError(undefined);
     setEditing(value);
@@ -89,6 +96,7 @@ export function BankCategoriesView({
       editing.parentId,
       editing.id,
       Boolean(editing.excludedFromCalculations),
+      Boolean(editing.business),
     );
     if (!prepared.ok) {
       setError(prepared.error.message);
@@ -207,6 +215,9 @@ export function BankCategoriesView({
                   {category.excludedFromCalculations ? (
                     <Badge variant="secondary">Esclusa dai conteggi</Badge>
                   ) : null}
+                  {category.business ? (
+                    <Badge variant="secondary">Costo di lavoro</Badge>
+                  ) : null}
                 </div>
               </div>
               {actions(category)}
@@ -227,6 +238,9 @@ export function BankCategoriesView({
                           </Badge>
                         ) : category.excludedFromCalculations ? (
                           <Badge variant="outline">Esclusa dal padre</Badge>
+                        ) : null}
+                        {child.business && !category.business ? (
+                          <Badge variant="secondary">Costo di lavoro</Badge>
                         ) : null}
                       </div>
                       {actions(child)}
@@ -429,6 +443,38 @@ export function BankCategoriesView({
                 </p>
               ) : null}
             </div>
+            {systemCategory ? null : (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <Checkbox
+                    aria-label="Costo di lavoro"
+                    aria-describedby="bank-category-business-help"
+                    checked={Boolean(editing?.business)}
+                    disabled={readOnly}
+                    onCheckedChange={(checked) => {
+                      if (editing)
+                        setEditing({ ...editing, business: checked === true });
+                    }}
+                  />
+                  Costo di lavoro
+                </label>
+                <p
+                  id="bank-category-business-help"
+                  className="text-xs text-muted-foreground"
+                >
+                  Le uscite di questa categoria
+                  {editing?.parentId ? '' : ' e delle sue sottocategorie'} sono
+                  costi dell’attività: la loro media sostituisce i costi
+                  aziendali pianificati nei profili annuali.
+                </p>
+                {businessByParent ? (
+                  <p className="text-sm text-muted-foreground">
+                    Già costo di lavoro per la categoria principale, anche se
+                    questa opzione è disattivata.
+                  </p>
+                ) : null}
+              </div>
+            )}
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>

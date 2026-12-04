@@ -3,6 +3,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   createEmptyDocument,
   touch,
+  type BankAccount,
   type BankExpenseImportSummary,
   type BankStatement,
   type CashDocument,
@@ -318,7 +319,10 @@ export class AppState {
   }
 
   /** Applies the confirmed summary in one mutation; succeeds only once it is saved. */
-  async confirmBankImport(covered?: DateRange): Promise<boolean> {
+  async confirmBankImport(
+    covered?: DateRange,
+    balance?: BankAccount['balance'],
+  ): Promise<boolean> {
     const preview = this.bankImportPreview;
     if (!preview || !this.document) return false;
     this.bankImportPreview = null;
@@ -364,7 +368,14 @@ export class AppState {
     try {
       if (
         !this.mutate((document) => {
-          result = applyBankImport(document, accountId, plan, pending, covered);
+          result = applyBankImport(
+            document,
+            accountId,
+            plan,
+            pending,
+            covered,
+            balance,
+          );
         })
       )
         return false;

@@ -171,6 +171,7 @@ function calculateProfileCore(
   profile: EconomicProfile,
   costs: BusinessCost[],
   requireConfirmed: boolean,
+  realAnnualCosts?: string,
 ): Result<ProfileAnalysis> {
   try {
     const revenue = d(profile.revenueTarget);
@@ -236,10 +237,14 @@ function calculateProfileCore(
       profile.fiscal,
     );
     if (!fiscalResult.ok) return fiscalResult;
-    const annualCosts = costs.reduce(
-      (sum, cost) => sum.plus(d(cost.monthlyAmount).mul(12)),
-      d(0),
-    );
+    // What the accounts really paid for work wins over the planned list.
+    const annualCosts =
+      realAnnualCosts !== undefined
+        ? d(realAnnualCosts)
+        : costs.reduce(
+            (sum, cost) => sum.plus(d(cost.monthlyAmount).mul(12)),
+            d(0),
+          );
     if (annualCosts.lt(0))
       return fail(
         'I costi aziendali non possono essere negativi.',
@@ -315,17 +320,20 @@ function calculateProfileCore(
   }
 }
 
+/** `realAnnualCosts`: the work costs measured on the accounts, when known. */
 export function previewProfile(
   profile: EconomicProfile,
   costs: BusinessCost[],
+  realAnnualCosts?: string,
 ): Result<ProfileAnalysis> {
-  return calculateProfileCore(profile, costs, false);
+  return calculateProfileCore(profile, costs, false, realAnnualCosts);
 }
 export function calculateProfile(
   profile: EconomicProfile,
   costs: BusinessCost[],
+  realAnnualCosts?: string,
 ): Result<ProfileAnalysis> {
-  return calculateProfileCore(profile, costs, true);
+  return calculateProfileCore(profile, costs, true, realAnnualCosts);
 }
 
 export interface VehicleCost {

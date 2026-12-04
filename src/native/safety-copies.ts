@@ -77,7 +77,10 @@ export async function createSafetyCopy(
   const folder = safetyFolder(archivePath);
   await mkdir(folder, { recursive: true });
   await ensureSpace(folder, (await archiveSize(archivePath)) + 1048576);
-  const temp = join(folder, `.${randomUUID()}.tmp`);
+  // Short name: SQLite on Windows cannot open paths near 260 characters, and
+  // the folder already repeats the archive's name.
+  // shortcut: an archive name so long that the folder alone nears 260 still fails; shorten the folder layout then.
+  const temp = join(folder, `.${randomUUID().slice(0, 8)}.tmp`);
   let source: DatabaseSync | undefined;
   let copy: DatabaseSync | undefined;
   try {

@@ -9,6 +9,8 @@ import {
   ReceiptText,
   WalletCards,
 } from 'lucide-react';
+import { Amount, Amounts } from '@/components/Amount';
+import { BankCardFrame } from '@/components/BankAccounts';
 import { BreakdownBar } from '@/components/BreakdownBar';
 import { completedMonthsTrend, Sparkline } from '@/components/Sparkline';
 import { StatCard, StatGroup } from '@/components/StatCard';
@@ -33,7 +35,7 @@ import {
 } from '../../domain/financial-overview';
 import { clickMonth, PeriodTimeline } from '@/components/PeriodTimeline';
 import { useHistoryState } from '@/hooks/use-history-state';
-import type { FicFinancialSnapshot } from '../../domain/model';
+import type { BankName, FicFinancialSnapshot } from '../../domain/model';
 import { d, money, sumMoney } from '../../domain/decimal';
 import {
   Card,
@@ -174,7 +176,7 @@ function FlowKpis({
             <span>
               Da incassare{' '}
               <span className="font-semibold text-foreground">
-                {eur(a.outstandingRevenue)}
+                <Amount>{eur(a.outstandingRevenue)}</Amount>
               </span>
             </span>
             {a.overdueInvoiceCount > 0 ? (
@@ -201,7 +203,7 @@ function FlowKpis({
         <p className="tabular-nums">
           di cui imposte{' '}
           <span className="font-semibold text-foreground">
-            {eur(paidTaxes)}
+            <Amount>{eur(paidTaxes)}</Amount>
           </span>
         </p>
         {bankTrend ? <Sparkline values={bankTrend} /> : null}
@@ -239,7 +241,11 @@ function FlowKpis({
                     step.value === undefined ? undefined : 'text-foreground'
                   }
                 >
-                  {step.value === undefined ? step.note : eur(step.value)}
+                  {step.value === undefined ? (
+                    step.note
+                  ) : (
+                    <Amount>{eur(step.value)}</Amount>
+                  )}
                 </dd>
               </div>
             ))}
@@ -247,6 +253,130 @@ function FlowKpis({
         )}
       </StatCard>
     </StatGroup>
+  );
+}
+
+/** The accounts as cards with today's balance, then what is left after taxes: they ignore the selected months. */
+function LiquidityPanel({ overview: o }: { overview: FinancialOverview }) {
+  const { need, freeCash } = o;
+  const accounts: { bank: BankName; amount?: string; date?: string }[] = [
+    ...o.balances,
+    ...o.accountsWithoutBalance.map((bank) => ({ bank })),
+  ];
+  return (
+    <section
+      aria-label="Conti e liquidità"
+      className="grid min-w-0 items-stretch gap-4 lg:grid-cols-[auto_minmax(0,1fr)]"
+    >
+      {accounts.length ? (
+        // A panel as tall as the KPIs beside it: the cards keep their ratio and sit centred in it.
+        <Card
+          role="group"
+          aria-label="Saldo dei conti"
+          className="min-w-0 gap-0 py-0"
+        >
+          <p className="px-4 pt-3 pb-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            Saldo dei conti
+          </p>
+          <ul
+            className="grid flex-1 content-center justify-start gap-4 border-t p-4 max-sm:grid-cols-1!"
+            // Two cards per row at most: the panel stays as wide as its cards.
+            style={{
+              gridTemplateColumns: `repeat(${Math.min(accounts.length, 2)}, 16rem)`,
+            }}
+          >
+            {accounts.map((account) => (
+              <li key={account.bank}>
+                <BankCardFrame account={account}>
+                  <p className="min-w-0">
+                    <span className="block text-xs tracking-wider uppercase opacity-75">
+                      Saldo a oggi
+                    </span>
+                    {account.amount === undefined ? (
+                      <>
+                        <span className="block font-medium">Non indicato</span>
+                        <span className="block text-xs opacity-75">
+                          Aggiungilo in Impostazioni
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="block text-2xl leading-tight font-semibold tracking-tight tabular-nums">
+                          <Amount>{eur(account.amount)}</Amount>
+                        </span>
+                        <span className="block text-xs opacity-75">
+                          dal saldo del {dateIt(account.date!)}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </BankCardFrame>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+      <StatGroup title="Liquidità">
+        <StatCard
+          emptyValue="Non disponibile"
+          title="Liquidità Netta"
+          icon={WalletCards}
+          tone={negative(freeCash) ? 'destructive' : 'primary'}
+          value={freeCash === undefined ? undefined : eur(freeCash)}
+          help="Quello che resta sui conti dopo aver messo da parte le imposte ancora da versare quest’anno. Non considera le imposte dell’anno prossimo né le fatture da incassare."
+          className="bg-primary/5"
+        >
+          {o.liquidity === undefined ? (
+            <p>Indica il saldo di almeno un conto per calcolarla.</p>
+          ) : o.fiscalReserve === undefined ? (
+            <p>Manca il totale annuale delle imposte.</p>
+          ) : (
+            <dl className="space-y-1 tabular-nums">
+              <div className="flex justify-between gap-3">
+                <dt>Saldo dei conti</dt>
+                <dd className="text-foreground">
+                  <Amount>{eur(o.liquidity)}</Amount>
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt>− Imposte da versare</dt>
+                <dd className="text-foreground">
+                  <Amount>{eur(o.fiscalReserve)}</Amount>
+                </dd>
+              </div>
+            </dl>
+          )}
+          {freeCash !== undefined && need && d(need.monthly).gt(0) ? (
+            <p className="tabular-nums">
+              Pari a{' '}
+              <span className="font-semibold text-foreground">
+                {formatNumber(d(freeCash).div(need.monthly).toFixed(1), 1)} mesi
+              </span>{' '}
+              delle tue spese
+            </p>
+          ) : null}
+        </StatCard>
+        <StatCard
+          emptyValue="Non disponibile"
+          title="Fabbisogno Mensile"
+          icon={ArrowUpRight}
+          value={need ? eur(need.monthly) : undefined}
+          help="Quanto esce in media ogni mese dai conti, imposte escluse, negli ultimi mesi completi (al massimo dodici)."
+        >
+          {need ? (
+            <p className="tabular-nums">
+              di cui per il lavoro{' '}
+              <span className="font-semibold text-foreground">
+                <Amount>{eur(need.businessMonthly)}</Amount>
+              </span>{' '}
+              · media di {need.months} {need.months === 1 ? 'mese' : 'mesi'}
+            </p>
+          ) : (
+            <p>Serve almeno un mese completo di movimenti importati.</p>
+          )}
+        </StatCard>
+      </StatGroup>
+    </section>
   );
 }
 
@@ -287,9 +417,14 @@ function FiscalPanel({
         ) : null}
         <div className="flex items-center justify-between gap-2">
           <p className="tabular-nums">
-            {total !== undefined
-              ? `Versate ${eur(paid)} di ${eur(total)}`
-              : 'Manca il totale annuale del commercialista.'}
+            {total !== undefined ? (
+              <>
+                Versate <Amount>{eur(paid)}</Amount> di{' '}
+                <Amount>{eur(total)}</Amount>
+              </>
+            ) : (
+              'Manca il totale annuale del commercialista.'
+            )}
           </p>
           {onFiscalCorrection ? (
             <span className="relative z-10 -my-1 shrink-0">
@@ -303,7 +438,9 @@ function FiscalPanel({
           ) : null}
         </div>
         {excess !== undefined && d(excess).gt(0) ? (
-          <p>Versato oltre il totale previsto: {eur(excess)}</p>
+          <p>
+            Versato oltre il totale previsto: <Amount>{eur(excess)}</Amount>
+          </p>
         ) : null}
         {payments.length ? (
           <div className="space-y-1.5 border-t pt-3">
@@ -312,7 +449,9 @@ function FiscalPanel({
               {payments.map((row) => (
                 <li key={row.id} className="flex justify-between gap-3">
                   <span>{dateIt(row.date)}</span>
-                  <span className="text-foreground">{eur(row.amount)}</span>
+                  <span className="text-foreground">
+                    <Amount>{eur(row.amount)}</Amount>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -433,7 +572,7 @@ function MonthlyChart({
                     <>
                       <span>{config[String(name)]?.label}</span>
                       <span className="ml-auto tabular-nums">
-                        {eur(String(value))}
+                        <Amount>{eur(String(value))}</Amount>
                       </span>
                     </>
                   )}
@@ -487,14 +626,16 @@ function Breakdown({
         <CardHeader>
           <CardDescription>Ripartizione</CardDescription>
           <CardTitle className="text-2xl font-semibold tracking-tight tabular-nums">
-            {eur(collected)}
+            <Amount>{eur(collected)}</Amount>
           </CardTitle>
         </CardHeader>
         <CardContent>
           <p role="status" className="text-sm">
-            {!d(collected).gt(0)
-              ? 'Nessun incasso nel periodo.'
-              : `Le uscite superano l’incassato di ${eur(money(d(margin).neg()))}.`}
+            <Amounts>
+              {!d(collected).gt(0)
+                ? 'Nessun incasso nel periodo.'
+                : `Le uscite superano l’incassato di ${eur(money(d(margin).neg()))}.`}
+            </Amounts>
           </p>
         </CardContent>
       </Card>
@@ -602,7 +743,7 @@ function AccountsCard({
                   <span className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="font-medium">{row.account}</span>
                     <span className="font-semibold tabular-nums">
-                      {eur(row.amount)}
+                      <Amount>{eur(row.amount)}</Amount>
                     </span>
                   </span>
                   <span
@@ -622,7 +763,9 @@ function AccountsCard({
                   </span>
                   <span className="block text-xs text-muted-foreground tabular-nums">
                     {row.count} {row.count === 1 ? 'movimento' : 'movimenti'}
-                    {d(row.taxes).gt(0) ? ` · imposte ${eur(row.taxes)}` : ''}
+                    <Amounts>
+                      {d(row.taxes).gt(0) ? ` · imposte ${eur(row.taxes)}` : ''}
+                    </Amounts>
                   </span>
                 </button>
               </li>
@@ -809,6 +952,9 @@ export function FinancialOverviewDashboard({
             className="grid min-w-0 gap-4"
           >
             <FlowKpis overview={overview} range={range} onOpen={setDetail} />
+            {overview.year === Number(overview.today.slice(0, 4)) ? (
+              <LiquidityPanel overview={overview} />
+            ) : null}
             <div className="grid min-w-0 items-stretch gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
               <MonthlyChart
                 overview={overview}

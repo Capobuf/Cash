@@ -754,6 +754,14 @@ export const bankAccountSchema = z.object({
     .object({ at: iso, pending: z.number().int().nonnegative() })
     .strict()
     .optional(),
+  // Signed: an overdrawn account has a negative balance.
+  balance: z
+    .object({
+      date: z.string().date(),
+      amount: z.string().regex(/^-?(?:0|[1-9]\d*)\.\d{2}$/),
+    })
+    .strict()
+    .optional(),
 });
 
 export const cashDocumentSchema: z.ZodType<CashDocument> = z
@@ -767,6 +775,7 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         parentId: uuid.optional(),
         systemRole: z.literal('vat_taxes').optional(),
         excludedFromCalculations: z.boolean().optional(),
+        business: z.boolean().optional(),
       }),
     ),
     bankExpenseRules: z.array(bankExpenseRuleSchema),

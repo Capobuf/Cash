@@ -1,5 +1,7 @@
 import { AlertCircle, Clock3, Gauge, ReceiptText } from 'lucide-react';
 import type { calculateItem, calculateQuote } from '../../domain/calculations';
+import { d } from '../../domain/decimal';
+import type { calculatePocket } from '../../domain/real-need';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { PartialBadge } from '@/components/PartialBadge';
@@ -14,12 +16,18 @@ export function Analysis({
   chosenPrice,
   compact = false,
   totals = false,
+  floor,
+  pocket,
   onShowMissing,
 }: {
   value: AnalysisValue;
   chosenPrice?: string;
   compact?: boolean;
   totals?: boolean;
+  /** Totals only: the value at the rate that just covers the real need. */
+  floor?: string;
+  /** Totals only: what the chosen price leaves after expenses, contributions and tax. */
+  pocket?: ReturnType<typeof calculatePocket>;
   onShowMissing?: (metric: PartialMetric) => void;
 }) {
   const selected =
@@ -100,6 +108,53 @@ export function Analysis({
               onShowMissing={() => onShowMissing?.('chosen')}
             />
           </dl>
+          {floor !== undefined || pocket ? (
+            <p
+              data-quote-pocket
+              className="flex flex-wrap gap-x-5 gap-y-1 border-t px-5 py-3 text-sm text-muted-foreground tabular-nums"
+            >
+              {floor !== undefined ? (
+                <span
+                  className={
+                    selected !== undefined && d(selected).lt(floor)
+                      ? 'text-destructive'
+                      : undefined
+                  }
+                >
+                  Pavimento{' '}
+                  <strong className="font-semibold">{eur(floor)}</strong>
+                  {selected !== undefined && d(selected).lt(floor)
+                    ? ' · prezzo sotto il fabbisogno'
+                    : ''}
+                </span>
+              ) : null}
+              {pocket ? (
+                <>
+                  <span>
+                    Contributi e imposta{' '}
+                    <strong className="font-semibold text-foreground">
+                      {eur(pocket.taxes)}
+                    </strong>
+                  </span>
+                  <span>
+                    Netto in tasca{' '}
+                    <strong className="font-semibold text-foreground">
+                      {eur(pocket.net)}
+                    </strong>
+                  </span>
+                  {pocket.weeks !== undefined ? (
+                    <span>
+                      Copre{' '}
+                      <strong className="font-semibold text-foreground">
+                        {formatNumber(pocket.weeks, 1)} settimane
+                      </strong>{' '}
+                      di spese
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
+            </p>
+          ) : null}
           {value.deficit ? (
             <p className="border-t px-5 py-3 text-sm text-destructive">
               Prezzo inferiore alle spese · Disavanzo previsto:{' '}

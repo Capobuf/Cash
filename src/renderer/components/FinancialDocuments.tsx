@@ -1,3 +1,4 @@
+import { Amount, Amounts } from '@/components/Amount';
 import { useState } from 'react';
 import { financialPaymentSummary } from '../../domain/financial-analysis';
 import { inMonthRange, type MonthRange } from '../../domain/financial-overview';
@@ -277,7 +278,7 @@ export function FinancialDocuments({
       id: 'amount',
       header: 'Importo',
       value: (document) => Number(document.amountGross),
-      cell: (document) => eur(document.amountGross),
+      cell: (document) => <Amount still>{eur(document.amountGross)}</Amount>,
       className: 'text-right tabular-nums',
       headClassName: 'text-right',
     },
@@ -286,7 +287,11 @@ export function FinancialDocuments({
       header: 'Pagato',
       value: (document) =>
         Number(financialPaymentSummary(document, today).paid),
-      cell: (document) => eur(financialPaymentSummary(document, today).paid),
+      cell: (document) => (
+        <Amount still>
+          {eur(financialPaymentSummary(document, today).paid)}
+        </Amount>
+      ),
       className: 'text-right tabular-nums',
       headClassName: 'text-right',
     },
@@ -295,8 +300,11 @@ export function FinancialDocuments({
       header: 'Residuo',
       value: (document) =>
         Number(financialPaymentSummary(document, today).outstanding),
-      cell: (document) =>
-        eur(financialPaymentSummary(document, today).outstanding),
+      cell: (document) => (
+        <Amount still>
+          {eur(financialPaymentSummary(document, today).outstanding)}
+        </Amount>
+      ),
       className: 'text-right tabular-nums',
       headClassName: 'text-right',
     },
@@ -427,7 +435,7 @@ export function FinancialDocuments({
       id: 'amount',
       header: 'Importo',
       value: (row) => Number(row.payment.amount),
-      cell: (row) => eur(row.payment.amount),
+      cell: (row) => <Amount still>{eur(row.payment.amount)}</Amount>,
       className: 'text-right tabular-nums',
       headClassName: 'text-right',
     },
@@ -516,7 +524,9 @@ export function FinancialDocuments({
                           id: 'outstanding',
                           header: 'Residuo',
                           value: (row) => Number(row.outstanding),
-                          cell: (row) => eur(row.outstanding),
+                          cell: (row) => (
+                            <Amount still>{eur(row.outstanding)}</Amount>
+                          ),
                           className: 'text-right tabular-nums',
                           headClassName: 'text-right',
                         },
@@ -524,7 +534,9 @@ export function FinancialDocuments({
                           id: 'overdue',
                           header: 'Di cui scaduto',
                           value: (row) => Number(row.overdue),
-                          cell: (row) => eur(row.overdue),
+                          cell: (row) => (
+                            <Amount still>{eur(row.overdue)}</Amount>
+                          ),
                           className: 'text-right tabular-nums',
                           headClassName: 'text-right',
                         },
@@ -586,9 +598,11 @@ export function FinancialDocuments({
                 </h3>
                 <p className="text-sm">
                   {pending.length} documenti ·{' '}
-                  {amounts.length
-                    ? `${eur(sumMoney(amounts))} su ${amounts.length} documenti con importo disponibile`
-                    : 'Importo complessivo non disponibile'}
+                  <Amounts>
+                    {amounts.length
+                      ? `${eur(sumMoney(amounts))} su ${amounts.length} documenti con importo disponibile`
+                      : 'Importo complessivo non disponibile'}
+                  </Amounts>
                 </p>
                 <p className="text-xs text-muted-foreground">
                   Solo informativi: esclusi da costi documentati, costi pagati e
@@ -646,7 +660,9 @@ export function FinancialDocuments({
                 {fields.map(([label, value]) => (
                   <div key={label} className="min-w-0">
                     <dt className="text-xs text-muted-foreground">{label}</dt>
-                    <dd className="mt-1 break-words">{value ?? '—'}</dd>
+                    <dd className="mt-1 break-words">
+                      <Amounts>{value ?? '—'}</Amounts>
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -662,7 +678,9 @@ export function FinancialDocuments({
                           id: 'amount',
                           header: 'Importo',
                           value: (payment) => Number(payment.amount),
-                          cell: (payment) => eur(payment.amount),
+                          cell: (payment) => (
+                            <Amount still>{eur(payment.amount)}</Amount>
+                          ),
                           className: 'text-right tabular-nums',
                           headClassName: 'text-right',
                         },

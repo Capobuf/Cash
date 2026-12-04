@@ -17,9 +17,15 @@ import {
   UserRound,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { cn } from 'cn';
 import { calculateQuote } from '../../domain/calculations';
+import { localDate } from '../../domain/calendar';
+import {
+  calculateBreakEven,
+  calculatePocket,
+  calculateRealNeed,
+} from '../../domain/real-need';
 import { quoteTitle } from '../../domain/quotes';
 import { defaultTravelName } from '../../domain/locations';
 import {
@@ -156,6 +162,7 @@ export function QuotesView({
     requestDelete,
   });
   const { quote } = controller;
+  const need = useMemo(() => calculateRealNeed(doc, localDate()), [doc]);
   const [overlay, setOverlay] = useState<Overlay>();
   const [rowKinds, setRowKinds] = useState<Record<string, QuickKind>>({});
   const [expandedItems, setExpandedItems] = useState<Set<string>>(
@@ -203,6 +210,28 @@ export function QuotesView({
       : item,
   );
   const total = calculateQuote(previewItems, hourly);
+  // The rate that only covers the real need: the floor under every price.
+  const snapshot = quote.profileSnapshot;
+  const floorHourly =
+    need && snapshot
+      ? calculateBreakEven(
+          need.annual,
+          snapshot.fiscal,
+          snapshot.availableClientMinutes,
+        )?.hourly
+      : undefined;
+  const floor = floorHourly
+    ? calculateQuote(previewItems, floorHourly).theoreticalValue
+    : undefined;
+  const pocket =
+    snapshot && total.chosenTotal !== undefined
+      ? calculatePocket(
+          total.chosenTotal,
+          total.expenses,
+          snapshot.fiscal,
+          need?.monthly,
+        )
+      : undefined;
   const missingTargets =
     analysisNavigation?.quoteId === quote.id
       ? missingAnalysisTargets(
@@ -854,6 +883,7 @@ export function QuotesView({
                 item={item}
                 emptyKind={rowKinds[id]}
                 hourly={hourly}
+                floorHourly={floorHourly}
                 doc={doc}
                 actions={itemActions}
                 expanded={expandedItems.has(id)}
@@ -1000,7 +1030,13 @@ export function QuotesView({
             onSave={controller.saveTemplate}
           />
         ) : null}
-        <Analysis totals value={total} onShowMissing={showMissing} />
+        <Analysis
+          totals
+          value={total}
+          floor={floor}
+          pocket={pocket}
+          onShowMissing={showMissing}
+        />
         {!hourly ? (
           <p className="px-4 text-xs text-muted-foreground">
             Obiettivo orario non disponibile. Associa un profilo confermato e

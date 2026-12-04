@@ -6,12 +6,20 @@ import {
   Cloud,
   MoreHorizontal,
 } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   previewProfile,
   type ProfileAnalysis,
 } from '../../domain/calculations';
-import { italianNationalHolidayEntries } from '../../domain/calendar';
+import {
+  italianNationalHolidayEntries,
+  localDate,
+} from '../../domain/calendar';
+import {
+  calculateBreakEven,
+  calculateRealNeed,
+  type RealNeed,
+} from '../../domain/real-need';
 import { parseDecimalInput } from '../../domain/decimal';
 import { ok, type Result } from '../../domain/model';
 import { confirmProfile, saveProfileRevision } from '../../domain/profiles';
@@ -118,15 +126,27 @@ export function ProfileEditor({
   );
   const [calendarYear, setCalendarYear] = useState(profile.year);
   const [holidayIndex, setHolidayIndex] = useState<number | null>();
-  const [preview, setPreview] = useState<{
-    value?: ProfileAnalysis;
-    error?: string;
-  }>(() => {
-    const result = previewProfile(profile, doc.businessCosts);
+  const need = useMemo(() => calculateRealNeed(doc, localDate()), [doc]);
+  const analyse = (candidate: EconomicProfile): PreviewState => {
+    const result = previewProfile(
+      candidate,
+      doc.businessCosts,
+      need?.businessAnnual,
+    );
     return result.ok
-      ? { value: result.value }
+      ? {
+          value: result.value,
+          breakEven: need
+            ? calculateBreakEven(
+                need.annual,
+                candidate.fiscal,
+                result.value.availableClientMinutes,
+              )
+            : undefined,
+        }
       : { error: result.error.message };
-  });
+  };
+  const [preview, setPreview] = useState(() => analyse(profile));
   const editingHoliday =
     typeof holidayIndex === 'number' ? holidays[holidayIndex] : undefined;
   const nationalHolidays = italianNationalHolidayEntries(calendarYear);
@@ -155,10 +175,7 @@ export function ProfileEditor({
     }
     // Base UI commits the hidden form input after onValueChange returns.
     if (phase !== undefined) draft.value.fiscal.activityPhase = phase;
-    const result = previewProfile(draft.value, doc.businessCosts);
-    setPreview(
-      result.ok ? { value: result.value } : { error: result.error.message },
-    );
+    setPreview(analyse(draft.value));
   };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -636,7 +653,7 @@ export function ProfileEditor({
             </Section>
           </TabsContent>
           <TabsContent value="preview">
-            <Preview value={preview.value} error={preview.error} />
+            <Preview {...preview} need={need} />
           </TabsContent>
         </Tabs>
         <div className="flex items-center justify-between border-t pt-5">
@@ -774,13 +791,19 @@ function NumberField({
   );
 }
 
+interface PreviewState {
+  value?: ProfileAnalysis;
+  error?: string;
+  /** Revenue and hourly rate that only cover the real need. */
+  breakEven?: ReturnType<typeof calculateBreakEven>;
+}
+
 function Preview({
   value,
   error,
-}: {
-  value?: ProfileAnalysis;
-  error?: string;
-}) {
+  breakEven,
+  need,
+}: PreviewState & { need?: RealNeed }) {
   if (error)
     return (
       <Alert variant="destructive">
@@ -788,29 +811,71 @@ function Preview({
         <AlertDescription>{error}</AlertDescription>
       </Alert>
     );
+  const tiles = (rows: string[][]) =>
+    rows.map(([label, result]) => (
+      <div key={label} className="rounded-lg border bg-muted/20 p-4">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="mt-1 text-lg font-semibold tabular-nums">{result}</p>
+      </div>
+    ));
   return (
-    <div className="grid grid-cols-4 gap-3">
-      {[
-        [
-          'Aliquota effettiva',
-          value?.effectiveTaxRate ? `${value.effectiveTaxRate}%` : '—',
-        ],
-        ['Reddito forfettario', eur(value?.forfaitIncome)],
-        ['Contributi', eur(value?.contributions)],
-        ['Imposta', eur(value?.substituteTax)],
-        ['Netto fiscale', eur(value?.fiscalNet)],
-        ['Disponibile', eur(value?.availableIncome)],
-        [
-          'Ore cliente',
-          value ? `${(value.availableClientMinutes / 60).toFixed(1)} h` : '—',
-        ],
-        ['Valore medio', value ? `${eur(value.hourlyTarget)}/h` : '—'],
-      ].map(([label, result]) => (
-        <div key={label} className="rounded-lg border bg-muted/20 p-4">
-          <p className="text-xs text-muted-foreground">{label}</p>
-          <p className="mt-1 text-lg font-semibold tabular-nums">{result}</p>
-        </div>
-      ))}
+    <div className="space-y-4">
+      <div className="grid grid-cols-4 gap-3">
+        {tiles([
+          [
+            'Aliquota effettiva',
+            value?.effectiveTaxRate ? `${value.effectiveTaxRate}%` : '—',
+          ],
+          ['Reddito forfettario', eur(value?.forfaitIncome)],
+          ['Contributi', eur(value?.contributions)],
+          ['Imposta', eur(value?.substituteTax)],
+          ['Netto fiscale', eur(value?.fiscalNet)],
+          ['Disponibile', eur(value?.availableIncome)],
+          [
+            'Ore cliente',
+            value ? `${(value.availableClientMinutes / 60).toFixed(1)} h` : '—',
+          ],
+          ['Valore medio', value ? `${eur(value.hourlyTarget)}/h` : '—'],
+        ])}
+      </div>
+      <div className="space-y-2">
+        <h3 className="text-sm font-medium">Dai conti bancari</h3>
+        {need ? (
+          <>
+            <div className="grid grid-cols-4 gap-3">
+              {tiles([
+                ['Fabbisogno reale', `${eur(need.monthly)}/mese`],
+                [
+                  need.businessAnnual === undefined
+                    ? 'Costi di lavoro pianificati'
+                    : 'Costi di lavoro reali',
+                  `${eur(value?.annualBusinessCosts)}/anno`,
+                ],
+                ['Incasso di pareggio', eur(breakEven?.revenue)],
+                [
+                  'Tariffa di pareggio',
+                  breakEven ? `${eur(breakEven.hourly)}/h` : '—',
+                ],
+              ])}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Media delle uscite degli ultimi {need.months}{' '}
+              {need.months === 1 ? 'mese completo' : 'mesi completi'}, imposte
+              escluse. La tariffa di pareggio è il minimo che, sulle ore
+              cliente, copre il fabbisogno dopo contributi e imposta: sotto
+              quella soglia il lavoro non paga le spese.{' '}
+              {need.businessAnnual === undefined
+                ? 'Segna come «Costo di lavoro» le categorie dell’attività per usare i costi reali al posto di quelli pianificati.'
+                : '«Disponibile» usa i costi di lavoro reali al posto di quelli pianificati.'}
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Serve almeno un mese completo di movimenti importati per calcolare
+            fabbisogno e tariffa di pareggio.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

@@ -19,7 +19,7 @@ import {
 import { useState, type ReactNode, type ComponentProps } from 'react';
 import { calculateItem } from '../../../domain/calculations';
 import { canReuseQuoteSubItem } from '../../../domain/catalog';
-import { parseDecimalInput } from '../../../domain/decimal';
+import { d, parseDecimalInput } from '../../../domain/decimal';
 import { parseDuration } from '../../../domain/duration';
 import type {
   CashDocument,
@@ -214,6 +214,7 @@ export function QuoteItemRow({
   item,
   emptyKind,
   hourly,
+  floorHourly,
   doc,
   actions,
   missingTargets = [],
@@ -228,6 +229,8 @@ export function QuoteItemRow({
   item: QuoteItem;
   emptyKind?: QuickKind;
   hourly?: string;
+  /** The hourly rate that only covers the real need. */
+  floorHourly?: string;
   doc: CashDocument;
   actions: QuoteItemActions;
   missingTargets?: MissingAnalysisTarget[];
@@ -241,6 +244,9 @@ export function QuoteItemRow({
 }) {
   const [pendingKind, setPendingKind] = useState<QuickKind | 'catalog'>();
   const analysis = calculateItem(item, hourly);
+  const floor = floorHourly
+    ? calculateItem(item, floorHourly).theoreticalValue
+    : undefined;
   const displayName = item.name.trim() || 'Voce senza nome';
   const [localExpanded, setLocalExpanded] = useState(false);
   const expanded = controlledExpanded ?? localExpanded;
@@ -492,6 +498,14 @@ export function QuoteItemRow({
               label={`Valore teorico di ${displayName}`}
               onClick={() => actions.showMissing?.('theoretical', item.id)}
             />
+          ) : null}
+          {floor !== undefined ? (
+            <span
+              title="Pavimento: sotto questo prezzo la voce non copre il fabbisogno reale"
+              className={`basis-full text-xs ${item.chosenPrice !== undefined && d(item.chosenPrice).lt(floor) ? 'text-destructive' : 'text-muted-foreground'}`}
+            >
+              min {eur(floor)}
+            </span>
           ) : null}
         </div>
         <div

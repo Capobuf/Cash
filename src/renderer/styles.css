@@ -554,3 +554,8 @@
     opacity: 0;
   }
 }
+
+/* Hidden KPI amounts: the dashboard's glyphs, tinted like its field. */
+.amount-glyphs {
+  color: color-mix(in oklab, currentColor 55%, var(--primary));
+}

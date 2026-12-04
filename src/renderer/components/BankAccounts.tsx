@@ -17,7 +17,7 @@ import {
 } from '../../domain/bank-accounts';
 import { isBankDebit } from '../../domain/bank-expenses';
 import { localDate } from '../../domain/calendar';
-import { d, money } from '../../domain/decimal';
+import { d, money, parseDecimalInput } from '../../domain/decimal';
 import {
   bankNames,
   type BankAccount,
@@ -79,7 +79,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { dateIt, eur } from '@/lib/format';
+import { dateIt, decimalInputValue, eur, moneyInputValue } from '@/lib/format';
+
+/** A typed balance, negative allowed: undefined while the field is empty. */
+const parseBalance = (value: string) =>
+  value.trim()
+    ? parseDecimalInput(decimalInputValue(value), 2, false)
+    : undefined;
 import { bankBrands } from '@/lib/bank-brands';
 
 const periodIt = (range: DateRange) =>
@@ -205,7 +211,7 @@ export function BankCardFrame({
   interactive = false,
   children,
 }: {
-  account: BankAccount;
+  account: Pick<BankAccount, 'bank'>;
   /** Replaces the plain logo, e.g. with a control wrapping it. */
   logo?: ReactNode;
   /** The whole card reacts to the pointer through a stretched control. */
@@ -351,6 +357,9 @@ function BankImportDialog({
   const problem = complete
     ? bankPeriodProblem(statement.rows, period, localDate())
     : undefined;
+  const [balance, setBalance] = useState('');
+  const parsedBalance = parseBalance(balance);
+  const balanceDate = (complete && period.to) || localDate();
   const pending = Object.values(statement.skipped).reduce((a, b) => a + b, 0);
   const sum = (rows: BankStatementRow[]) =>
     eur(money(rows.reduce((total, row) => total.plus(row.amount), d(0))));
@@ -477,16 +486,41 @@ function BankImportDialog({
             </Field>
             {problem ? <FieldError>{problem}</FieldError> : null}
           </FieldSet>
+          <Field
+            data-invalid={parsedBalance && !parsedBalance.ok ? true : undefined}
+          >
+            <FieldLabel htmlFor="bank-import-balance">
+              Saldo del conto al {dateIt(balanceDate)} (€, facoltativo)
+            </FieldLabel>
+            <Input
+              id="bank-import-balance"
+              className="w-44"
+              inputMode="decimal"
+              placeholder="Es. 12.345,67"
+              value={balance}
+              onChange={(event) => setBalance(event.target.value)}
+            />
+            <FieldDescription>
+              Il saldo contabile che la banca mostra a fine giornata: Cash lo
+              aggiorna con i movimenti successivi e ne ricava i soldi liberi.
+            </FieldDescription>
+            {parsedBalance && !parsedBalance.ok ? (
+              <FieldError>{parsedBalance.error.message}</FieldError>
+            ) : null}
+          </Field>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => appState.cancelBankImport()}>
             Annulla
           </Button>
           <Button
-            disabled={Boolean(problem)}
+            disabled={Boolean(problem) || parsedBalance?.ok === false}
             onClick={() =>
               void appState.confirmBankImport(
                 complete ? (period as DateRange) : undefined,
+                parsedBalance?.ok
+                  ? { date: balanceDate, amount: parsedBalance.value }
+                  : undefined,
               )
             }
           >
@@ -578,6 +612,11 @@ export function BankAccountsSettings({
                       <span className="block font-medium tabular-nums">
                         {importedIt(used)}
                       </span>
+                      <span className="block text-xs tabular-nums opacity-75">
+                        {account.balance
+                          ? `Saldo ${eur(account.balance.amount)} al ${dateIt(account.balance.date)}`
+                          : 'Saldo non indicato'}
+                      </span>
                     </p>
                     <div className="flex gap-1 [&_button]:bg-white/15 [&_button]:text-current [&_button]:hover:bg-white/25 [&_button]:hover:text-current">
                       <IconAction
@@ -667,15 +706,32 @@ function BankAccountDialog({
   onClose(): void;
 }) {
   const [bank, setBank] = useState<BankName | undefined>(account?.bank);
+  const [balance, setBalance] = useState(
+    moneyInputValue(account?.balance?.amount),
+  );
+  const [balanceDate, setBalanceDate] = useState(
+    account?.balance?.date ?? localDate(),
+  );
+  const parsedBalance = parseBalance(balance);
+  const balanceError =
+    parsedBalance?.ok === false
+      ? parsedBalance.error.message
+      : parsedBalance && (!balanceDate || balanceDate > localDate())
+        ? 'Indica la data del saldo, non successiva a oggi.'
+        : undefined;
   const prepared = prepareBankAccount(doc, bank, account?.id);
   const save = () => {
-    if (!prepared.ok) return;
+    if (!prepared.ok || balanceError) return;
+    const value = { ...prepared.value };
+    if (parsedBalance?.ok)
+      value.balance = { date: balanceDate, amount: parsedBalance.value };
+    else delete value.balance;
     const saved = appState.mutate((document) => {
       const index = document.bankAccounts.findIndex(
-        (entry) => entry.id === prepared.value.id,
+        (entry) => entry.id === value.id,
       );
-      if (index >= 0) document.bankAccounts[index] = prepared.value;
-      else document.bankAccounts.push(prepared.value);
+      if (index >= 0) document.bankAccounts[index] = value;
+      else document.bankAccounts.push(value);
     });
     if (saved) onClose();
   };
@@ -726,11 +782,42 @@ function BankAccountDialog({
               <FieldError>{prepared.error.message}</FieldError>
             ) : null}
           </Field>
+          <Field data-invalid={balanceError ? true : undefined}>
+            <FieldLabel htmlFor="bank-account-balance">
+              Saldo del conto (€, facoltativo)
+            </FieldLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                id="bank-account-balance"
+                className="w-40"
+                inputMode="decimal"
+                placeholder="Es. 12.345,67"
+                value={balance}
+                onChange={(event) => setBalance(event.target.value)}
+              />
+              <span className="text-sm text-muted-foreground">al</span>
+              <Input
+                aria-label="Data del saldo"
+                type="date"
+                className="w-44"
+                value={balanceDate}
+                onChange={(event) => setBalanceDate(event.target.value)}
+              />
+            </div>
+            <FieldDescription>
+              Il saldo contabile a fine giornata: Cash lo aggiorna con i
+              movimenti importati dopo quella data.
+            </FieldDescription>
+            {balanceError ? <FieldError>{balanceError}</FieldError> : null}
+          </Field>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Annulla
             </Button>
-            <Button type="submit" disabled={!prepared.ok}>
+            <Button
+              type="submit"
+              disabled={!prepared.ok || Boolean(balanceError)}
+            >
               {account ? 'Salva' : 'Crea conto'}
             </Button>
           </DialogFooter>

@@ -72,7 +72,7 @@ const userVersion = (path: string) => {
   }
 };
 /**
- * The v0.1.8 document as the storage 8 migration rewrites it. Ids created by
+ * The v0.1.8 document as the storage 8 and 9 migrations rewrite it. Ids created by
  * the conversion differ on every run: the schema checks that they link up.
  */
 const migratedRelease = async () => {
@@ -107,7 +107,7 @@ const migratedRelease = async () => {
     withoutNewIds,
     expected: withoutNewIds({
       ...legacy,
-      schemaVersion: 14,
+      schemaVersion: 15,
       catalog: {
         ...legacy.catalog,
         templates: legacy.catalog.templates.map((template) => ({
@@ -171,6 +171,26 @@ describe('compatibilità con le release distribuite', () => {
     ).toBe(before.revision + 1);
   });
 
+  // v0.1.9 is storage 8: storage 9 only adds the balance and work-category columns.
+  it('apre e migra un archivio v0.1.9 senza cambiarne i dati', async () => {
+    const path = join(root, 'Cash.sqlite');
+    await copyFile(release('v0.1.9', 'archive.sqlite'), path);
+    const before = JSON.parse(
+      await readFile(release('v0.1.9', 'document.json'), 'utf8'),
+    ) as CashDocument;
+    expect(userVersion(path)).toBe(8);
+    const opened = unwrap(await openArchive(path));
+    expect(opened.storageVersion).toBe(STORAGE_VERSION);
+    expect(opened.document).toEqual({ ...before, schemaVersion: 15 });
+    const changed = structuredClone(opened.document!);
+    changed.bankExpenseCategories[0]!.business = true;
+    await saveArchive(path, changed, opened.token);
+    closeArchive(path);
+    expect(
+      unwrap(await openArchive(path)).document!.bankExpenseCategories[0],
+    ).toMatchObject({ business: true });
+  });
+
   it('ripristina un backup di v0.1.8 lavorando solo sulla copia temporanea', async () => {
     const source = join(root, 'backup.sqlite');
     await copyFile(release('v0.1.8', 'backup.sqlite'), source);
@@ -197,6 +217,20 @@ describe('compatibilità con le release distribuite', () => {
 });
 
 describe('migrazioni', () => {
+  // A backup opened as the archive: its long name is repeated in the safety folder.
+  it('migra un archivio la cui cartella di sicurezza sfiora il limite dei percorsi di Windows', async () => {
+    const name = `Cash-20261203T195644378Z-rev475-${'a'.repeat(36)}.sqlite`;
+    const dir = join(root, 'x'.repeat(Math.max(1, 128 - root.length - 1)));
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, name);
+    await copyFile(release('v0.1.9', 'archive.sqlite'), path);
+    const opened = unwrap(await openArchive(path));
+    expect(opened.storageVersion).toBe(STORAGE_VERSION);
+    expect((await listLocalCopies(path)).map((copy) => copy.reason)).toContain(
+      'migration',
+    );
+  });
+
   it('conserva originale e copia preventiva, annulla tutto e registra la causa', async () => {
     const path = join(root, 'Cash.sqlite');
     await copyFile(release('v0.1.8', 'archive.sqlite'), path);

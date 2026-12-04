@@ -1,3 +1,4 @@
+import { Amounts } from '@/components/Amount';
 import { SelectField } from '@/components/ui/selection-field';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
@@ -255,7 +256,7 @@ function DataTableContent<T>({
           )}
           {summary ? (
             <p className="text-sm font-semibold tabular-nums">
-              {summary(sorted)}
+              <Amounts>{summary(sorted)}</Amounts>
             </p>
           ) : null}
         </div>
@@ -381,9 +382,11 @@ function DataTableContent<T>({
                         : undefined
                     }
                   >
-                    {column.cell
-                      ? column.cell(row)
-                      : String(column.value(row) ?? '—')}
+                    {column.cell ? (
+                      <Amounts still>{column.cell(row)}</Amounts>
+                    ) : (
+                      String(column.value(row) ?? '—')
+                    )}
                   </TableCell>
                 ))}
               </TableRow>
