@@ -5,10 +5,22 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 
 /**
- * Runs Electron on a test runner script and returns its output. On Windows
- * the first concurrent launches of electron.exe can fail with EBUSY while the
- * file is still locked (scanned): only that spawn error is retried, a few
- * times; a process that started and failed is never run again.
+ * Launch failures of the Windows runner, before the checks run: electron.exe
+ * itself (spawn EBUSY) or the Chromium processes it starts cannot be created
+ * while the executable is still locked by concurrent launches.
+ */
+function launchFailed(error: unknown) {
+  const failure = error as NodeJS.ErrnoException & { stderr?: string };
+  return (
+    (failure.code === 'EBUSY' && failure.syscall === 'spawn') ||
+    /GPU process launch failed/.test(failure.stderr ?? '')
+  );
+}
+
+/**
+ * Runs Electron on a test runner script and returns its output. Only launch
+ * failures are retried, a few times: an assertion that fails without them
+ * fails the test at once.
  */
 export async function runElectron(args: string[], timeout: number) {
   const electron = createRequire(import.meta.url)('electron') as string;
@@ -21,14 +33,8 @@ export async function runElectron(args: string[], timeout: number) {
         maxBuffer: 1024 * 1024,
       });
     } catch (error) {
-      const failure = error as NodeJS.ErrnoException;
-      if (
-        failure.code !== 'EBUSY' ||
-        failure.syscall !== 'spawn' ||
-        attempt === 5
-      )
-        throw error;
-      await new Promise((done) => setTimeout(done, attempt * 1000));
+      if (!launchFailed(error) || attempt === 3) throw error;
+      await new Promise((done) => setTimeout(done, attempt * 2000));
     }
   }
 }
