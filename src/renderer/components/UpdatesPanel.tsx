@@ -173,7 +173,7 @@ export function UpdatesContent({
               ? 'Verifica degli aggiornamenti in corso…'
               : phase === 'up-to-date'
                 ? archiveBlocked
-                  ? 'Non sono disponibili aggiornamenti più recenti. Per aprire questo archivio serve comunque una versione compatibile di Cash. Puoi controllare le versioni nella pagina dei download o aprire un altro archivio.'
+                  ? 'Nessun aggiornamento disponibile. Cerca una versione compatibile nella pagina dei download.'
                   : 'Stai già utilizzando la versione più recente pubblicata.'
                 : phase === 'available'
                   ? `È disponibile la versione ${update?.availableVersion}.`

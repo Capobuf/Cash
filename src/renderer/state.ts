@@ -214,7 +214,7 @@ export class AppState {
           message:
             'Per aprire questo archivio serve una versione più recente di Cash',
           action:
-            'Questa versione di Cash non può leggere l’archivio. I tuoi dati non sono stati modificati. Verifica gli aggiornamenti e, se disponibili, installali. Dopo il riavvio, riapri l’archivio.',
+            'I tuoi dati non sono stati modificati. Aggiorna Cash, poi riapri l’archivio.',
           details: [
             session.path,
             `Schema archivio: ${session.schemaVersion ?? 'non disponibile'} · Schema supportato: ${CURRENT_SCHEMA_VERSION}.`,
