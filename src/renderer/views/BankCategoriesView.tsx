@@ -1,6 +1,6 @@
 import { SearchableSelect } from '@/components/ui/selection-field';
 import { useState } from 'react';
-import { Plus, Pencil, Trash2 } from 'lucide-react';
+import { Car, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   bankCategoryDeletionBlocker,
   bankCategoryTree,
@@ -40,6 +40,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { IconPicker, lucideIcon } from '@/components/IconPicker';
+
 export function BankCategoriesView({
   doc,
   appState,
@@ -53,6 +55,7 @@ export function BankCategoriesView({
     name: string;
     excludedFromCalculations?: boolean;
     business?: boolean;
+    icon?: string;
   }>();
   const [deleting, setDeleting] = useState<BankExpenseCategory>();
   const [error, setError] = useState<string>();
@@ -76,6 +79,12 @@ export function BankCategoriesView({
   const vehicleOf = (id?: string) =>
     id ? doc.vehicles.find((vehicle) => vehicle.categoryId === id) : undefined;
   const editingVehicle = vehicleOf(editing?.id);
+  const iconOf = (category: BankExpenseCategory) => {
+    const Icon = vehicleOf(category.id) ? Car : lucideIcon(category.icon);
+    return Icon ? (
+      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    ) : null;
+  };
   const excludedByParent = Boolean(
     editing?.parentId &&
     doc.bankExpenseCategories.find(
@@ -101,6 +110,7 @@ export function BankCategoriesView({
       editing.id,
       Boolean(editing.excludedFromCalculations),
       Boolean(editing.business),
+      editing.icon ?? null,
     );
     if (!prepared.ok) {
       setError(prepared.error.message);
@@ -206,7 +216,10 @@ export function BankCategoriesView({
           <Card key={category.id} className="mb-4 gap-2 break-inside-avoid">
             <CardHeader className="flex items-start justify-between gap-2">
               <div className="min-w-0 space-y-1.5">
-                <CardTitle className="leading-8">{category.name}</CardTitle>
+                <CardTitle className="flex items-center gap-2 leading-8">
+                  {iconOf(category)}
+                  {category.name}
+                </CardTitle>
                 <div className="flex flex-wrap gap-1.5">
                   <Badge variant="outline">
                     {category.children.length}{' '}
@@ -216,9 +229,6 @@ export function BankCategoriesView({
                   </Badge>
                   {category.systemRole ? (
                     <Badge variant="secondary">Sistema · Imposte P.IVA</Badge>
-                  ) : null}
-                  {vehicleOf(category.id) ? (
-                    <Badge variant="secondary">Veicolo</Badge>
                   ) : null}
                   {category.excludedFromCalculations ? (
                     <Badge variant="secondary">Esclusa dai conteggi</Badge>
@@ -239,6 +249,7 @@ export function BankCategoriesView({
                       className="flex items-center justify-between gap-2 py-1 pr-1 pl-3"
                     >
                       <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                        {iconOf(child)}
                         <span className="truncate">{child.name}</span>
                         {child.excludedFromCalculations ? (
                           <Badge variant="secondary">
@@ -425,6 +436,27 @@ export function BankCategoriesView({
                       ? 'La categoria contiene sottocategorie: spostale prima di cambiare il padre.'
                       : 'Scegli una categoria principale per creare o spostare una sottocategoria.'}
               </p>
+            </div>
+            <div className="space-y-2">
+              <label
+                htmlFor="bank-category-icon"
+                className="text-sm font-medium"
+              >
+                Icona
+              </label>
+              <IconPicker
+                id="bank-category-icon"
+                value={editingVehicle ? 'Car' : editing?.icon}
+                disabled={readOnly || Boolean(editingVehicle)}
+                onChange={(icon) => {
+                  if (editing) setEditing({ ...editing, icon });
+                }}
+              />
+              {editingVehicle ? (
+                <p className="text-xs text-muted-foreground">
+                  La categoria di un veicolo mostra sempre l’auto.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-sm font-medium">

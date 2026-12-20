@@ -124,6 +124,12 @@ const migrations: readonly SchemaMigration[] = [
       }
     },
   },
+  {
+    // Schema 17: the icon a category shows.
+    version: 11,
+    sql: `ALTER TABLE bank_expense_categories ADD COLUMN icon TEXT;
+      UPDATE archive_metadata SET schemaVersion=17;`,
+  },
 ];
 
 /** Every step from `from` to `target` exists: the archive can be migrated. */

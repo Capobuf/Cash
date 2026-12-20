@@ -271,6 +271,33 @@ describe('riorganizzazione categorie bancarie', () => {
       ).ok,
     ).toBe(false);
   });
+
+  it('assegna l’icona, la conserva se non indicata e la toglie con null', () => {
+    const { doc, services } = fixture();
+    const save = (icon?: string | null) => {
+      const prepared = prepareBankExpenseCategory(
+        doc.bankExpenseCategories,
+        services.name,
+        undefined,
+        services.id,
+        undefined,
+        undefined,
+        icon,
+      );
+      if (!prepared.ok) throw new Error(prepared.error.message);
+      doc.bankExpenseCategories = doc.bankExpenseCategories.map((category) =>
+        category.id === services.id ? prepared.value : category,
+      );
+      return prepared.value;
+    };
+    expect(save('Laptop')).toMatchObject({ icon: 'Laptop' });
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+    expect(save()).toMatchObject({ icon: 'Laptop' });
+    expect(save(null)).not.toHaveProperty('icon');
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+    Object.assign(save(), { icon: 'shopping-cart' });
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(false);
+  });
 });
 
 describe('categoria principale del veicolo', () => {

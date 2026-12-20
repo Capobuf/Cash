@@ -79,7 +79,7 @@ const userVersion = (path: string) => {
  * principal category, new and named after it, linked through `id`. */
 const withVehicleCategories = (document: CashDocument, id: string) => ({
   ...document,
-  schemaVersion: 16,
+  schemaVersion: 17,
   vehicles: document.vehicles.map((vehicle) => ({
     ...vehicle,
     categoryId: id,

@@ -4,7 +4,7 @@ import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
 import { tagged } from './diagnostics';
 
-export const STORAGE_VERSION = 10;
+export const STORAGE_VERSION = 11;
 export const APPLICATION_ID = 0x43415348;
 
 type Row = Record<string, SQLInputValue>;
@@ -87,7 +87,8 @@ const tables: Table[] = [
   },
   {
     name: 'bank_expense_categories',
-    fields: `${meta}, name TEXT NOT NULL, parentId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED, systemRole TEXT, excludedFromCalculations INTEGER, business INTEGER`,
+    // Storage v9 added business, v11 icon with ALTER TABLE.
+    fields: `${meta}, name TEXT NOT NULL, parentId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED, systemRole TEXT, excludedFromCalculations INTEGER, business INTEGER, icon TEXT`,
     keys: ['id'],
     booleans: ['excludedFromCalculations', 'business'],
   },

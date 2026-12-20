@@ -27,6 +27,8 @@ export function prepareBankExpenseCategory(
   id?: string,
   excludedFromCalculations?: boolean,
   business?: boolean,
+  /** `null` takes the icon away; left out, it stays as it is. */
+  icon?: string | null,
 ): Result<BankExpenseCategory> {
   const existing = id
     ? categories.find((category) => category.id === id)
@@ -87,6 +89,8 @@ export function prepareBankExpenseCategory(
   if (excludedFromCalculations !== undefined)
     value.excludedFromCalculations = excludedFromCalculations;
   if (business !== undefined) value.business = business;
+  if (icon) value.icon = icon;
+  else if (icon === null) delete value.icon;
   return ok(value);
 }
 

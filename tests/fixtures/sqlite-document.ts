@@ -256,6 +256,7 @@ export function comprehensiveDocument(): CashDocument {
     name: 'Software',
     parentId: parent.id,
     excludedFromCalculations: true,
+    icon: 'Laptop',
   };
   document.bankExpenseCategories.push(parent, child);
   document.vehicles[0]!.categoryId = parent.id;

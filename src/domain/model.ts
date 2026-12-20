@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 16;
+export const CURRENT_SCHEMA_VERSION = 17;
 
 export interface EntityMeta {
   id: string;
@@ -568,6 +568,9 @@ export interface BankExpenseCategory extends EntityMeta {
   excludedFromCalculations?: boolean;
   /** A cost of the activity; subcategories inherit it. */
   business?: boolean;
+  /** A Lucide icon, named as lucide-react exports it (ShoppingCart). A
+   * vehicle's category shows the car whatever this says. */
+  icon?: string;
 }
 
 export interface BankExpenseRule extends EntityMeta {

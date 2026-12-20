@@ -776,6 +776,10 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         systemRole: z.literal('vat_taxes').optional(),
         excludedFromCalculations: z.boolean().optional(),
         business: z.boolean().optional(),
+        icon: z
+          .string()
+          .regex(/^[A-Z][A-Za-z0-9]*$/)
+          .optional(),
       }),
     ),
     bankExpenseRules: z.array(bankExpenseRuleSchema),
