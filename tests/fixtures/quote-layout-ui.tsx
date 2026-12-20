@@ -889,8 +889,13 @@ export async function runOperationalChecks() {
       'Riga effettiva senza sottorighe automatiche o salvataggi preliminari',
     );
     assert(
-      document.activeElement?.id === `quote-name-${item.id}`,
-      'Focus sulla descrizione della riga effettiva',
+      kind === 'Trasferta'
+        ? document.querySelector('[data-quote-sub-editor="travel"]') &&
+            document.activeElement?.id === 'sub-description'
+        : document.activeElement?.id === `quote-name-${item.id}`,
+      kind === 'Trasferta'
+        ? 'La trasferta apre subito la sua configurazione'
+        : 'Focus sulla descrizione della riga effettiva',
     );
     return item.id;
   };
@@ -1440,12 +1445,38 @@ export async function runOperationalChecks() {
       'Configurazione aggiorna la riga senza duplicazioni',
     );
   }
+  state.mutate((doc) => {
+    for (const site of doc.sites)
+      site.location = {
+        inputKind: 'address',
+        inputValue: site.address!,
+        coordinates: { latitude: '41.5', longitude: '14.6' },
+      };
+  });
+  let routeRequests = 0;
+  Object.assign(window.cash, {
+    ors: {
+      route: async () => {
+        routeRequests++;
+        return ok({ distanceMeters: '12000', durationSeconds: '900' });
+      },
+    },
+  });
   const defaultTravelId = await create('Trasferta');
   const defaultTravel = () =>
     current().items.find((item) => item.id === defaultTravelId)!;
   assert(
     defaultTravel().name === 'Trasferta - Magazzino <--> Ufficio',
     'La trasferta nasce con il nome del percorso predefinito',
+  );
+  assert(routeRequests === 0, 'Il percorso attende il debounce');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await settle();
+  assert(
+    routeRequests === 1 &&
+      document.querySelector<HTMLInputElement>('#travel-distance')?.value ===
+        '24.0',
+    'Il percorso si calcola da solo, con una sola richiesta',
   );
   await click(`Configura trasferta di ${defaultTravel().name}`);
   await choose('#travel-departure', 'Via Cliente 2');

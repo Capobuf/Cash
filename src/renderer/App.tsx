@@ -392,11 +392,14 @@ function ArchiveWorkspace({
       return false;
     }
     const deleted = appState.mutate((document) => {
-      if (target.kind === 'vehicle')
+      if (target.kind === 'vehicle') {
         document.vehicles = document.vehicles.filter(
           (entry) => entry.id !== target.id,
         );
-      else if (target.kind === 'site')
+        // The only vehicle left is the default one.
+        if (document.vehicles.length === 1)
+          document.settings.defaultVehicleId = document.vehicles[0]!.id;
+      } else if (target.kind === 'site')
         document.sites = document.sites.filter(
           (entry) => entry.id !== target.id,
         );

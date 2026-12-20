@@ -307,6 +307,10 @@ export function QuotesView({
       .document!.quotes.find((entry) => entry.id === quote.id)!
       .items.at(-1)!;
     setRowKinds((current) => ({ ...current, [item.id]: kind }));
+    if (kind === 'travel') {
+      setOverlay({ kind: 'sub', itemId: item.id, initialKind: 'travel' });
+      return;
+    }
     setOverlay(undefined);
     requestAnimationFrame(() =>
       document.getElementById(`quote-name-${item.id}`)?.focus(),

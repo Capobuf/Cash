@@ -3,7 +3,7 @@ import { SearchableSelect } from '@/components/ui/selection-field';
 import { toast } from '@/components/ui/toast';
 import { Route, Plus, ListChecks, ReceiptEuro, Check, X } from 'lucide-react';
 import { quoteColumns } from './QuoteItemRow';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   routeValuesRequireOverwriteConfirmation,
   valuesFromRoute,
@@ -36,7 +36,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -48,6 +47,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
 import {
   InputGroup,
   InputGroupAddon,
@@ -145,8 +145,13 @@ export function SubItemDialog({
   const [vehicleOpen, setVehicleOpen] = useState(false);
   const [confirmRecalculation, setConfirmRecalculation] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [routing, setRouting] = useState(false);
   const [durationError, setDurationError] = useState<string>();
-  const calculateRoute = async (overwrite = false) => {
+  // `cancelled` marks an automatic run: it stays silent and drops stale answers.
+  const calculateRoute = async (
+    overwrite = false,
+    cancelled?: () => boolean,
+  ) => {
     const departure = doc.sites.find((site) => site.id === departureSiteId);
     const destination = doc.sites.find((site) => site.id === destinationSiteId);
     if (
@@ -155,27 +160,30 @@ export function SubItemDialog({
       !siteHasUsableLocation(departure) ||
       !siteHasUsableLocation(destination)
     ) {
-      notifyRouteError({
-        code: 'MISSING_DATA',
-        source: 'OpenRouteService',
-        message: 'Partenza e Destinazione devono avere coordinate risolte.',
-        action: 'Apri la Sede, esegui Cerca e scegli un risultato.',
-      });
+      if (!cancelled)
+        notifyRouteError({
+          code: 'MISSING_DATA',
+          source: 'OpenRouteService',
+          message: 'Partenza e Destinazione devono avere coordinate risolte.',
+          action: 'Apri la Sede, esegui Cerca e scegli un risultato.',
+        });
       return;
     }
     if (
-      routeValuesRequireOverwriteConfirmation(distance, minutes) &&
-      !overwrite
+      !cancelled &&
+      !overwrite &&
+      routeValuesRequireOverwriteConfirmation(distance, minutes)
     ) {
       setConfirmRecalculation(true);
       return;
     }
-    setBusy(true);
+    setRouting(true);
     try {
       const result = await window.cash.ors.route({
         departure: departure.location!.coordinates,
         destination: destination.location!.coordinates,
       });
+      if (cancelled?.()) return;
       if (!result.ok) {
         notifyRouteError(result.error);
         return;
@@ -187,22 +195,58 @@ export function SubItemDialog({
         setMinutes(String(values.value.travelMinutesPerOccurrence));
         setDistanceSource('route');
         setDurationSource('route');
+        setDurationError(undefined);
       }
     } catch {
-      notifyRouteError({
-        code: 'IO',
-        message:
-          'Comunicazione con il servizio di calcolo percorso interrotta.',
-        action: 'Riprova a calcolare il percorso.',
-      });
+      if (!cancelled?.())
+        notifyRouteError({
+          code: 'IO',
+          message:
+            'Comunicazione con il servizio di calcolo percorso interrotta.',
+          action: 'Riprova a calcolare il percorso.',
+        });
     } finally {
-      setBusy(false);
+      setRouting(false);
+    }
+  };
+  const routeKey = `${departureSiteId}|${destinationSiteId}|${roundTrip}`;
+  // Saved values are kept on open: the route is recalculated when the trip changes.
+  const routedKey = useRef(distance !== '' || minutes !== '' ? routeKey : '');
+  useEffect(() => {
+    if (
+      kind !== 'travel' ||
+      disabled ||
+      routeKey === routedKey.current ||
+      distanceSource === 'manual' ||
+      durationSource === 'manual'
+    )
+      return;
+    let cancelled = false;
+    // Debounced, so quick changes send one request; a manual edit cancels it.
+    const timer = setTimeout(() => {
+      routedKey.current = routeKey;
+      void calculateRoute(false, () => cancelled);
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [routeKey, distanceSource, durationSource]);
+  // Route values belong to the previous trip; manual ones stay.
+  const changeTrip = () => {
+    if (distanceSource === 'route') {
+      setDistance('');
+      setDistanceSource(undefined);
+    }
+    if (durationSource === 'route') {
+      setMinutes('');
+      setDurationSource(undefined);
     }
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (disabled || busy) return;
+    if (disabled || busy || routing) return;
     const { get, money } = formReader(event.currentTarget);
     if (kind === 'time') {
       const duration = parseDuration(get('minutes'));
@@ -392,8 +436,31 @@ export function SubItemDialog({
   }
   const Header = inline ? 'div' : DialogHeader;
   const Title = inline ? 'h4' : DialogTitle;
-  const Description = inline ? 'p' : DialogDescription;
   const Footer = inline ? 'div' : DialogFooter;
+  const descriptionField = (
+    <Field className={kind === 'travel' ? 'min-w-60 flex-1' : undefined}>
+      <FieldLabel htmlFor="sub-description">Descrizione</FieldLabel>
+      <Input
+        id="sub-description"
+        name="description"
+        defaultValue={
+          kind === 'travel'
+            ? undefined
+            : (sub?.description ?? initialDescription)
+        }
+        value={
+          kind === 'travel' ? (travelDescription ?? automaticName) : undefined
+        }
+        onChange={
+          kind === 'travel'
+            ? (event) => setTravelDescription(event.target.value)
+            : undefined
+        }
+        autoFocus
+        required={kind !== 'travel'}
+      />
+    </Field>
+  );
   const form = (
     <form
       onSubmit={(event) => void submit(event)}
@@ -404,43 +471,10 @@ export function SubItemDialog({
         <Title className={inline ? 'text-sm font-medium' : undefined}>
           {dialogTitle}
         </Title>
-        {kind === 'travel' ? (
-          <Description
-            className={inline ? 'text-xs text-muted-foreground' : undefined}
-          >
-            Il percorso viene calcolato solo su richiesta e i valori manuali
-            restano indipendenti.
-          </Description>
-        ) : null}
       </Header>
       <fieldset disabled={disabled || busy} className="contents">
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="sub-description">
-              Descrizione{kind === 'travel' ? ' (opzionale)' : ''}
-            </FieldLabel>
-            <Input
-              id="sub-description"
-              name="description"
-              defaultValue={
-                kind === 'travel'
-                  ? undefined
-                  : (sub?.description ?? initialDescription)
-              }
-              value={
-                kind === 'travel'
-                  ? (travelDescription ?? automaticName)
-                  : undefined
-              }
-              onChange={
-                kind === 'travel'
-                  ? (event) => setTravelDescription(event.target.value)
-                  : undefined
-              }
-              autoFocus
-              required={kind !== 'travel'}
-            />
-          </Field>
+        <FieldGroup className={kind === 'travel' ? 'gap-3' : undefined}>
+          {kind !== 'travel' ? descriptionField : null}
           {kind === 'time' ? (
             <Field>
               <FieldLabel htmlFor="sub-minutes">Durata</FieldLabel>
@@ -483,7 +517,7 @@ export function SubItemDialog({
           ) : null}
           {kind === 'travel' ? (
             <>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 <Field>
                   <FieldLabel htmlFor="travel-departure">Partenza</FieldLabel>
                   <SearchableSelect
@@ -491,7 +525,11 @@ export function SubItemDialog({
                     disabled={disabled || busy}
                     value={departureSiteId}
                     onEditOption={(option) => setEditingSiteId(option.value)}
-                    onValueChange={(value) => setDepartureSiteId(value)}
+                    onValueChange={(value) => {
+                      if (value === departureSiteId) return;
+                      setDepartureSiteId(value);
+                      changeTrip();
+                    }}
                     options={[
                       { value: '', label: 'Scegli sede' },
                       ...siteOptions(doc.sites, client),
@@ -507,41 +545,49 @@ export function SubItemDialog({
                     disabled={disabled || busy}
                     value={destinationSiteId}
                     onEditOption={(option) => setEditingSiteId(option.value)}
-                    onValueChange={(value) => setDestinationSiteId(value)}
+                    onValueChange={(value) => {
+                      if (value === destinationSiteId) return;
+                      setDestinationSiteId(value);
+                      changeTrip();
+                    }}
                     options={[
                       { value: '', label: 'Scegli sede' },
                       ...siteOptions(doc.sites, client),
                     ]}
                   />
                 </Field>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
-                <Field>
+                <Field className="md:col-span-2 xl:col-span-1">
                   <FieldLabel htmlFor="travel-vehicle">Veicolo</FieldLabel>
-                  <SearchableSelect
-                    id="travel-vehicle"
-                    value={vehicleId}
-                    onValueChange={(value) => setVehicleId(value)}
-                    options={[
-                      { value: '', label: 'Scegli veicolo' },
-                      ...doc.vehicles.map((vehicle) => ({
-                        value: vehicle.id,
-                        label: [vehicle.name, '·', vehicle.fuel].join(''),
-                      })),
-                    ]}
-                  />
+                  <div className="flex gap-2">
+                    <SearchableSelect
+                      id="travel-vehicle"
+                      className="flex-1"
+                      value={vehicleId}
+                      onValueChange={(value) => setVehicleId(value)}
+                      options={[
+                        { value: '', label: 'Scegli veicolo' },
+                        ...doc.vehicles.map((vehicle) => ({
+                          value: vehicle.id,
+                          label: [vehicle.name, '·', vehicle.fuel].join(''),
+                        })),
+                      ]}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label="Nuovo veicolo"
+                      title="Nuovo veicolo"
+                      onClick={() => setVehicleOpen(true)}
+                    >
+                      <Plus />
+                    </Button>
+                  </div>
                 </Field>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setVehicleOpen(true)}
-                >
-                  <Plus />
-                  Nuovo veicolo
-                </Button>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field>
+              <div className="flex flex-wrap items-end gap-3">
+                {descriptionField}
+                <Field className="w-20">
                   <FieldLabel htmlFor="travel-occurrences">
                     Occorrenze
                   </FieldLabel>
@@ -555,7 +601,7 @@ export function SubItemDialog({
                     required
                   />
                 </Field>
-                <Field orientation="horizontal">
+                <Field orientation="horizontal" className="h-8 w-auto">
                   <Checkbox
                     id="travel-roundtrip"
                     checked={roundTrip}
@@ -568,24 +614,14 @@ export function SubItemDialog({
                       setDurationError(undefined);
                     }}
                   />
-                  <FieldLabel htmlFor="travel-roundtrip">
+                  <FieldLabel
+                    htmlFor="travel-roundtrip"
+                    className="whitespace-nowrap"
+                  >
                     Andata e ritorno
                   </FieldLabel>
                 </Field>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void calculateRoute()}
-                disabled={busy}
-              >
-                <Route />
-                {distanceSource === 'route' || durationSource === 'route'
-                  ? 'Ricalcola percorso'
-                  : 'Calcola percorso'}
-              </Button>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field>
+                <Field className="w-32">
                   <FieldLabel htmlFor="travel-distance">
                     {roundTrip ? 'Distanza A/R' : 'Distanza andata'}
                   </FieldLabel>
@@ -605,11 +641,9 @@ export function SubItemDialog({
                     </InputGroupAddon>
                   </InputGroup>
                 </Field>
-                <Field>
+                <Field className="w-32">
                   <FieldLabel htmlFor="travel-duration">
-                    {roundTrip
-                      ? 'Tempo di viaggio A/R'
-                      : 'Tempo di viaggio andata'}
+                    {roundTrip ? 'Tempo A/R' : 'Tempo andata'}
                   </FieldLabel>
                   <Input
                     id="travel-duration"
@@ -621,33 +655,43 @@ export function SubItemDialog({
                     }}
                     placeholder="es. 45m"
                   />
-                  {durationError ? (
-                    <FieldDescription className="text-destructive">
-                      {durationError}
-                    </FieldDescription>
-                  ) : null}
                 </Field>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Ricalcola percorso"
+                  title="Ricalcola percorso"
+                  onClick={() => void calculateRoute()}
+                  disabled={routing}
+                >
+                  {routing ? <Spinner /> : <Route />}
+                </Button>
               </div>
-              <FieldDescription>
-                Valori per singola occorrenza, modificabili indipendentemente.
-                Le modifiche manuali non vengono sovrascritte senza conferma.
-              </FieldDescription>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setSiteOpen(true)}
+              <FieldDescription
+                className={durationError ? 'text-destructive' : 'text-xs'}
               >
-                <Plus />
-                Nuova sede
-              </Button>
+                {durationError ?? 'Valori per singola occorrenza.'}
+              </FieldDescription>
             </>
           ) : null}
         </FieldGroup>
         <Footer className={inline ? 'flex justify-end gap-2 pt-3' : undefined}>
+          {kind === 'travel' ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="mr-auto"
+              onClick={() => setSiteOpen(true)}
+            >
+              <Plus />
+              Nuova sede
+            </Button>
+          ) : null}
           <Button type="button" variant="outline" onClick={onClose}>
             Annulla
           </Button>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || routing}>
             {busy
               ? 'Elaborazione…'
               : sub

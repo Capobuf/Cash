@@ -415,7 +415,11 @@ export function VehicleDialog({
             values,
             { updatedAt: new Date().toISOString() },
           );
-        else document.vehicles.push({ ...meta(), id, ...values });
+        else {
+          document.vehicles.push({ ...meta(), id, ...values });
+          if (document.vehicles.length === 1)
+            document.settings.defaultVehicleId = id;
+        }
         linkVehicleCategory(document, id, category.value);
       })
     )
