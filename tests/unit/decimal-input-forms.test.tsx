@@ -14,10 +14,7 @@ import {
   type CashDocument,
 } from '../../src/domain/model';
 import { ProfileEditor } from '../../src/renderer/components/ProfileEditor';
-import {
-  CostDialog,
-  VehicleDialog,
-} from '../../src/renderer/components/EntityDialogs';
+import { VehicleDialog } from '../../src/renderer/components/EntityDialogs';
 import { ReusableDialog } from '../../src/renderer/components/catalog/ReusableDialog';
 import { SubItemDialog } from '../../src/renderer/components/quotes/SubItemDialog';
 import { AppState } from '../../src/renderer/state';
@@ -112,8 +109,7 @@ describe('precisione degli input nei form', () => {
   });
 
   it.each([
-    'revenueTarget',
-    'specificAnnualExpenses',
+    'desiredMonthlyNet',
     'contributionCeiling',
     'ordinaryThreshold',
     'cessationThreshold',
@@ -136,11 +132,11 @@ describe('precisione degli input nei form', () => {
     document.profiles.push(profile);
     const state = stateFor(document);
     harness.values = profileValues();
-    harness.values.revenueTarget = '50.000,25';
+    harness.values.desiredMonthlyNet = '3.000,25';
     renderProfileEditor({ profile, doc: document, appState: state });
     submit();
     expect(state.error).toBeNull();
-    expect(state.document?.profiles[0]?.revenueTarget).toBe('50000.25');
+    expect(state.document?.profiles[0]?.desiredMonthlyNet).toBe('3000.25');
   });
 
   it.each([
@@ -191,34 +187,6 @@ describe('precisione degli input nei form', () => {
       annualMaintenance: '300.00',
     });
   });
-
-  it.each([
-    ['10,999', false],
-    ['10,9', true],
-  ] as const)(
-    'valida il costo aziendale %s prima di salvare',
-    (monthlyAmount, valid) => {
-      const state = stateFor();
-      const onOpenChange = vi.fn();
-      harness.values = {
-        category: 'Software',
-        description: 'Licenza',
-        monthlyAmount,
-      };
-      renderToStaticMarkup(
-        createElement(CostDialog, {
-          open: true,
-          appState: state,
-          onOpenChange,
-        }),
-      );
-      submit();
-      expect(state.document?.businessCosts).toHaveLength(valid ? 1 : 0);
-      if (valid)
-        expect(state.document?.businessCosts[0]?.monthlyAmount).toBe('10.90');
-      else expect(onOpenChange).not.toHaveBeenCalled();
-    },
-  );
 
   describe.each([['Catalogo', ReusableDialog]] as const)(
     '%s',
@@ -327,8 +295,7 @@ function profileValues() {
   const profile = createFiscalPreset2026();
   return {
     year: String(profile.year),
-    revenueTarget: '50000',
-    specificAnnualExpenses: '100',
+    desiredMonthlyNet: '3000',
     hoursPerDay: '8',
     clientTimePercentage: '80',
     vacationDays: '20',

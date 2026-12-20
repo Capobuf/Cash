@@ -2,7 +2,6 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
-  createBlankProfile,
   createEmptyDocument,
   createFiscalPreset2026,
 } from '../../src/domain/model';
@@ -54,10 +53,17 @@ describe('selezione anno', () => {
 
   it('usa il profilo dell’anno scelto nella panoramica', () => {
     const doc = createEmptyDocument();
-    const profile2025 = createBlankProfile(2025);
-    profile2025.revenueTarget = '12345.00';
+    const profile2025 = createFiscalPreset2026();
+    Object.assign(profile2025, {
+      year: 2025,
+      confirmed: true,
+      desiredMonthlyNet: '1000.00',
+    });
     const profile2026 = createFiscalPreset2026();
-    profile2026.revenueTarget = '67890.00';
+    Object.assign(profile2026, {
+      confirmed: true,
+      desiredMonthlyNet: '5000.00',
+    });
     doc.profiles.push(profile2025, profile2026);
 
     const html = renderToStaticMarkup(
@@ -72,7 +78,8 @@ describe('selezione anno', () => {
     );
 
     expect(html).toContain('>2025</span>');
-    expect(html).toContain('12.345,00');
-    expect(html).not.toContain('67.890,00');
+    // The revenue each net asks, contributions and tax included.
+    expect(html).toContain('15.978,02');
+    expect(html).not.toContain('79.890,14');
   });
 });

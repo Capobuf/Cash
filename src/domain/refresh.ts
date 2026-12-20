@@ -8,9 +8,9 @@ import {
   nowIso,
   ok,
   touch,
-  type BusinessCost,
   type EconomicProfile,
   type FuelEvidence,
+  type ProfileSnapshot,
   type Quote,
   type Result,
   type Vehicle,
@@ -18,26 +18,26 @@ import {
 
 export interface RefreshSources {
   profileById(id: string): EconomicProfile | undefined;
-  costs: BusinessCost[];
+  /** The fixed work costs from the accounts (fixedWorkCosts). */
+  fixedAnnualCosts: string;
   vehicleById(id: string): Vehicle | undefined;
   fuel(vehicle: Vehicle): Promise<Result<FuelEvidence>>;
 }
 
 export function snapshotProfile(
   profile: EconomicProfile,
-  costs: BusinessCost[],
-) {
-  const analysis = calculateProfile(profile, costs);
+  fixedAnnualCosts: string,
+): Result<ProfileSnapshot> {
+  const analysis = calculateProfile(profile, fixedAnnualCosts);
   if (!analysis.ok) return analysis;
   return ok({
     sourceId: profile.id,
     year: profile.year,
     revision: profile.revision,
-    revenueTarget: analysis.value.revenueTarget,
-    specificAnnualExpenses: profile.specificAnnualExpenses,
-    revenueFromTime: analysis.value.revenueFromTime,
     availableClientMinutes: analysis.value.availableClientMinutes,
     hourlyTarget: analysis.value.hourlyTarget,
+    netHourly: analysis.value.netHourly,
+    fixedCostsHourly: analysis.value.fixedCostsHourly,
     fiscal: structuredClone(profile.fiscal),
   });
 }
@@ -60,7 +60,7 @@ export async function refreshQuote(
       field: 'profileId',
       message: 'Il profilo di origine non esiste più.',
     });
-  const profileSnapshot = snapshotProfile(profile, sources.costs);
+  const profileSnapshot = snapshotProfile(profile, sources.fixedAnnualCosts);
   if (!profileSnapshot.ok) return profileSnapshot;
   next.profileSnapshot = profileSnapshot.value;
   for (const item of next.items) {

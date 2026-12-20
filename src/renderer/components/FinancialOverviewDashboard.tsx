@@ -365,7 +365,7 @@ function LiquidityPanel({ overview: o }: { overview: FinancialOverview }) {
         >
           {need ? (
             <p className="tabular-nums">
-              di cui per il lavoro{' '}
+              di cui costi fissi di lavoro{' '}
               <span className="font-semibold text-foreground">
                 <Amount>{eur(need.businessMonthly)}</Amount>
               </span>{' '}

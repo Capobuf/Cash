@@ -4,7 +4,7 @@ import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
 import { tagged } from './diagnostics';
 
-export const STORAGE_VERSION = 11;
+export const STORAGE_VERSION = 12;
 export const APPLICATION_ID = 0x43415348;
 
 type Row = Record<string, SQLInputValue>;
@@ -40,15 +40,11 @@ const tables: Table[] = [
   },
   {
     name: 'profiles',
-    fields: `${meta}, year INTEGER NOT NULL UNIQUE, revision INTEGER NOT NULL, confirmed INTEGER NOT NULL, revenueTarget TEXT NOT NULL, specificAnnualExpenses TEXT NOT NULL, fiscal TEXT NOT NULL, capacity TEXT NOT NULL`,
+    // Storage v12 added desiredMonthlyNet with ALTER TABLE.
+    fields: `${meta}, year INTEGER NOT NULL UNIQUE, revision INTEGER NOT NULL, confirmed INTEGER NOT NULL, fiscal TEXT NOT NULL, capacity TEXT NOT NULL, desiredMonthlyNet TEXT NOT NULL`,
     keys: ['id'],
     json: ['fiscal', 'capacity'],
     booleans: ['confirmed'],
-  },
-  {
-    name: 'business_costs',
-    fields: `${meta}, category TEXT NOT NULL, description TEXT NOT NULL, monthlyAmount TEXT NOT NULL`,
-    keys: ['id'],
   },
   {
     name: 'vehicles',
@@ -206,7 +202,6 @@ export function documentRows(document: CashDocument): DocumentRows {
     ],
     shared_settings: [{ singleton: 1, settings: document.settings }],
     profiles: document.profiles,
-    business_costs: document.businessCosts,
     vehicles: document.vehicles,
     sites: document.sites,
     catalog_subitems: document.catalog.subItems,
@@ -424,7 +419,6 @@ export function readDocument(db: DatabaseSync): CashDocument {
     ...header,
     settings: data.shared_settings![0]!.settings,
     profiles: data.profiles,
-    businessCosts: data.business_costs,
     vehicles: data.vehicles,
     sites: data.sites,
     catalog: {

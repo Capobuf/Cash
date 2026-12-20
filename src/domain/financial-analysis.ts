@@ -1,12 +1,12 @@
 import {
   calculateFiscalAdvances,
   calculateFiscalProjection,
+  previewProfile,
   type FiscalProjection,
 } from './calculations';
 import { d, money, percentOut, sumMoney } from './decimal';
 import type {
   BankExpense,
-  BusinessCost,
   EconomicProfile,
   FicFinancialSnapshot,
   FicIssuedDocument,
@@ -23,11 +23,6 @@ const paidInYear = (documents: FinancialDocument[], year: number) =>
     .filter(
       (payment) => payment.status === 'paid' && inYear(payment.paidDate, year),
     );
-
-export const annualPlannedBusinessCosts = (costs: BusinessCost[]) =>
-  money(
-    costs.reduce((sum, cost) => sum.plus(d(cost.monthlyAmount).mul(12)), d(0)),
-  );
 
 export function financialYears(
   snapshot: FicFinancialSnapshot | undefined,
@@ -362,7 +357,8 @@ export function calculateFinancialAnalysis(
   snapshot: FicFinancialSnapshot,
   year: number,
   profile: EconomicProfile | undefined,
-  costs: BusinessCost[],
+  /** The fixed work costs from the accounts, which the revenue target covers. */
+  fixedAnnualCosts: string,
   today: string,
   nextProfile?: EconomicProfile,
   taxProfile?: FicTaxProfileSnapshot,
@@ -396,7 +392,10 @@ export function calculateFinancialAnalysis(
     document,
     ...financialPaymentSummary(document, today),
   }));
-  const revenueTarget = annualProfile?.revenueTarget;
+  const target = annualProfile
+    ? previewProfile(annualProfile, fixedAnnualCosts)
+    : undefined;
+  const revenueTarget = target?.ok ? target.value.revenueTarget : undefined;
   let fiscalProjection: ManagementFiscalProjection | undefined;
   let fiscalUnavailableReason: string | undefined;
   const fiscalWarnings: string[] = [];
@@ -537,7 +536,6 @@ export function calculateFinancialAnalysis(
           document.type === 'credit_note' && inYear(document.date, year),
       ),
     ),
-    plannedBusinessCosts: annualPlannedBusinessCosts(costs),
     documentedCosts: total(annualExpenses),
     paidCosts: sumMoney(paidExpenses.map((payment) => payment.amount)),
     receivedCreditNotes: total(

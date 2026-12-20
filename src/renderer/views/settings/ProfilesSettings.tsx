@@ -302,10 +302,10 @@ function ProfileCard({
       </div>
       <dl className="grid gap-1 text-[13px] text-muted-foreground">
         <div className="flex justify-between gap-2">
-          <dt>Obiettivo di fatturato</dt>
+          <dt>Netto mensile desiderato</dt>
           <dd className="text-foreground tabular-nums">
-            {Number(profile.revenueTarget) > 0
-              ? eur(profile.revenueTarget)
+            {Number(profile.desiredMonthlyNet) > 0
+              ? eur(profile.desiredMonthlyNet)
               : 'Non indicato'}
           </dd>
         </div>

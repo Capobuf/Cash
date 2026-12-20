@@ -724,8 +724,8 @@ export async function runWorkspaceChecks() {
     await act(async () => {
       const profile = createFiscalPreset2026();
       profile.confirmed = true;
-      profile.revenueTarget = '50000.00';
-      const snapshot = snapshotProfile(profile, []);
+      profile.desiredMonthlyNet = '3000.00';
+      const snapshot = snapshotProfile(profile, '0.00');
       check(snapshot.ok, 'Test profile is not usable');
       if (!snapshot.ok) return;
       state.mutate((document) => {
@@ -756,7 +756,9 @@ export async function runWorkspaceChecks() {
       });
     };
     const savesBeforeNavigation = counts.saves;
-    await clickSelector('[aria-label="Mostra cosa manca per Valore teorico"]');
+    await clickSelector(
+      '[aria-label="Mostra cosa manca per Prezzo consigliato"]',
+    );
     await afterNavigation();
     const technical = find(`#quote-technical-${missingItem.id}`);
     check(
@@ -815,7 +817,9 @@ export async function runWorkspaceChecks() {
         });
       });
     });
-    await clickSelector('[aria-label="Mostra cosa manca per Valore teorico"]');
+    await clickSelector(
+      '[aria-label="Mostra cosa manca per Prezzo consigliato"]',
+    );
     await afterNavigation();
     check(
       document.activeElement === find('#quote-profile'),
@@ -867,7 +871,9 @@ export async function runWorkspaceChecks() {
       find(expandSelector).getAttribute('aria-expanded') === 'false',
       'Test item did not collapse',
     );
-    await clickSelector('[aria-label="Mostra cosa manca per Valore teorico"]');
+    await clickSelector(
+      '[aria-label="Mostra cosa manca per Prezzo consigliato"]',
+    );
     await afterNavigation();
     check(
       find(expandSelector).getAttribute('aria-expanded') === 'true',
@@ -903,7 +909,7 @@ export async function runWorkspaceChecks() {
       'Partial time did not focus the item without technical data',
     );
     await clickSelector(
-      `[aria-label="Mostra cosa manca per Valore teorico di ${firstItem.name}"]`,
+      `[aria-label="Mostra cosa manca per Prezzo consigliato di ${firstItem.name}"]`,
     );
     await afterNavigation();
     check(

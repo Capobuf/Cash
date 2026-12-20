@@ -9,6 +9,8 @@ import {
   calculateFiscalProjection,
   calculateProfile,
   calculateQuote,
+  expenseLines,
+  snapshotRates,
 } from '../../src/domain/calculations';
 import { calculateFinancialOverview } from '../../src/domain/financial-overview';
 import {
@@ -20,8 +22,9 @@ import {
 import {
   accountBalances,
   calculateBreakEven,
-  calculatePocket,
   calculateRealNeed,
+  fixedWorkCosts,
+  priceBreakdown,
 } from '../../src/domain/real-need';
 import { cashDocumentSchema } from '../../src/domain/schema';
 
@@ -73,7 +76,7 @@ describe('fabbisogno reale', () => {
       monthly: '1250.00',
       annual: '15000.00',
       businessMonthly: '0.00',
-      businessAnnual: undefined,
+      businessAnnual: '0.00',
     });
   });
 
@@ -83,6 +86,7 @@ describe('fabbisogno reale', () => {
     expect(
       calculateRealNeed(createEmptyDocument(), '2026-11-15'),
     ).toBeUndefined();
+    expect(fixedWorkCosts(createEmptyDocument(), '2026-11-15')).toBe('0.00');
   });
 
   it('guarda al massimo dodici mesi', () => {
@@ -111,20 +115,48 @@ describe('fabbisogno reale', () => {
 
     const profile = createFiscalPreset2026();
     profile.confirmed = true;
-    profile.revenueTarget = '40000.00';
-    const planned = calculateProfile(profile, []);
-    const real = calculateProfile(profile, [], need.businessAnnual);
-    if (!planned.ok || !real.ok) throw new Error('profilo non calcolabile');
-    expect(real.value.annualBusinessCosts).toBe('1200.00');
-    expect(Number(planned.value.availableIncome)).toBe(
-      Number(real.value.availableIncome) + 1200,
+    profile.desiredMonthlyNet = '3000.00';
+    const none = calculateProfile(profile, '0.00');
+    const real = calculateProfile(profile, fixedWorkCosts(doc, '2026-11-15'));
+    if (!none.ok || !real.ok) throw new Error('profilo non calcolabile');
+    expect(real.value.annualFixedCosts).toBe('1200.00');
+    // The fixed costs raise the revenue and the rate, never the net.
+    expect(real.value.netHourly).toBe(none.value.netHourly);
+    expect(Number(real.value.revenueTarget)).toBeGreaterThan(
+      Number(none.value.revenueTarget) + 1200,
     );
-    // The hourly target comes from the revenue target, never from the costs.
-    expect(real.value.hourlyTarget).toBe(planned.value.hourlyTarget);
+    expect(Number(real.value.hourlyTarget)).toBeGreaterThan(
+      Number(none.value.hourlyTarget),
+    );
+  });
+
+  it('le categorie dei veicoli restano fuori dai costi fissi: i preventivi le addebitano a km', () => {
+    const { doc, work, hosting } = fixture();
+    doc.bankExpenseCategories[1] = { ...work, business: true };
+    doc.vehicles = [
+      {
+        ...meta(),
+        name: 'Auto',
+        fuel: 'Benzina',
+        consumption: '15',
+        consumptionUnit: 'km/l',
+        annualKm: '10000',
+        annualInsurance: '0.00',
+        annualTax: '0.00',
+        annualMaintenance: '0.00',
+        categoryId: work.id,
+      },
+    ];
+    const need = calculateRealNeed(doc, '2026-11-15')!;
+    // Hosting is a subcategory of the vehicle's category: out with it.
+    expect(hosting.parentId).toBe(work.id);
+    expect(need.businessAnnual).toBe('0.00');
+    // It still counts in what the accounts spend.
+    expect(need.monthly).toBe('1250.00');
   });
 });
 
-describe('pareggio e netto in tasca', () => {
+describe('pareggio e scomposizione del prezzo', () => {
   const { fiscal } = createFiscalPreset2026();
 
   it('l’incasso di pareggio lascia esattamente il fabbisogno dopo contributi e imposta', () => {
@@ -138,42 +170,125 @@ describe('pareggio e netto in tasca', () => {
     expect(calculateBreakEven('15000.00', fiscal, 0)).toBeUndefined();
   });
 
-  it('il netto toglie spese, contributi e imposta e si misura in settimane di spese', () => {
+  it('il prezzo si divide in contributi, imposta, spese, costi fissi e quel che resta', () => {
     // 67% of 1,000 = 670; INPS 26.07% = 174.67; tax 15% of 495.33 = 74.30.
-    expect(calculatePocket('1000.00', '50.00', fiscal, '1300.00')).toEqual({
-      taxes: '248.97',
-      net: '701.03',
-      weeks: '2.3',
-    });
     expect(
-      calculatePocket('1000.00', undefined, fiscal)?.weeks,
-    ).toBeUndefined();
+      priceBreakdown('1000.00', '50.00', 600, {
+        fiscal,
+        netHourly: '50.00',
+        fixedCostsHourly: '5.00',
+      }),
+    ).toEqual({
+      price: '1000.00',
+      minutes: 600,
+      profitabilityCoefficient: '67',
+      forfaitIncome: '670.00',
+      contributionRate: '26.07',
+      taxBase: '495.33',
+      effectiveTaxRate: '15',
+      fixedCostsHourly: '5.00',
+      netHourly: '50.00',
+      contributions: '174.67',
+      substituteTax: '74.30',
+      expenses: '50.00',
+      fixedCosts: '50.00',
+      left: '651.03',
+      target: '500.00',
+    });
   });
 
-  it('i totali del preventivo mostrano pavimento, netto e copertura', () => {
+  it('elenca le spese del preventivo, le trasferte con km e costo al km', () => {
+    expect(
+      expenseLines([
+        {
+          ...meta(),
+          name: 'Sopralluogo',
+          subItems: [
+            { ...meta(), kind: 'expense', description: '', amount: '12.5' },
+            { ...meta(), kind: 'expense', description: 'Da stimare' },
+            {
+              ...meta(),
+              kind: 'travel',
+              description: 'Studio → Cliente',
+              roundTrip: true,
+              occurrences: 1,
+              totalDistanceKm: '120.0',
+              vehicleCostPerKm: '0.350000',
+              vehicleName: 'Auto',
+              totalCost: '42.00',
+            },
+          ],
+        },
+      ]),
+    ).toMatchObject([
+      { description: 'Sopralluogo', amount: '12.50' },
+      {
+        description: 'Studio → Cliente',
+        amount: '42.00',
+        km: '120.0',
+        perKm: '0.350000',
+        vehicle: 'Auto',
+      },
+    ]);
+  });
+
+  it('le spese del preventivo includono contributi e imposta che generano', () => {
+    const rates = snapshotRates({ hourlyTarget: '60.00', fiscal })!;
+    const value = calculateQuote(
+      [
+        {
+          ...meta(),
+          name: 'Voce',
+          subItems: [
+            { ...meta(), kind: 'time', description: 'Lavoro', minutes: 60 },
+            {
+              ...meta(),
+              kind: 'expense',
+              description: 'Pezzo',
+              amount: '100.00',
+            },
+          ],
+        },
+      ],
+      rates,
+    );
+    expect(value.expenses).toBe('100.00');
+    expect(value.theoreticalValue).toBe('193.15');
+    // What the client pays for the expense leaves it whole after taxes.
+    const projection = calculateFiscalProjection('133.15', fiscal);
+    if (!projection.ok) throw new Error(projection.error.message);
+    expect(Number(projection.value.fiscalNet)).toBeCloseTo(100, 1);
+  });
+
+  it('i totali del preventivo mostrano minimo, consigliato e dove va il prezzo', () => {
     const value = calculateQuote(
       [{ ...meta(), name: 'Voce', subItems: [], chosenPrice: '400.00' }],
-      '80.00',
+      snapshotRates({ hourlyTarget: '80.00', fiscal }),
     );
     const html = renderToStaticMarkup(
       createElement(Analysis, {
-        totals: true,
         value,
         floor: '500.00',
-        pocket: calculatePocket('400.00', undefined, fiscal, '1300.00'),
+        breakdown: priceBreakdown('400.00', undefined, 0, {
+          fiscal,
+          netHourly: '50.00',
+          fixedCostsHourly: '5.00',
+        }),
       }),
     );
     for (const text of [
-      'Pavimento',
-      'prezzo sotto il fabbisogno',
-      'Contributi e imposta',
-      'Netto in tasca',
-      'settimane',
+      'Prezzo minimo',
+      'Il prezzo scelto è sotto',
+      'Prezzo consigliato',
+      'Contributi INPS',
+      'Imposta',
+      'Costi fissi',
+      'Resta a te',
     ])
       expect(html).toContain(text);
     expect(
-      renderToStaticMarkup(createElement(Analysis, { totals: true, value })),
-    ).not.toContain('Pavimento');
+      renderToStaticMarkup(createElement(Analysis, { value })),
+    ).not.toContain('Resta a te');
   });
 });
 

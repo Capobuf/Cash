@@ -53,7 +53,7 @@ describe('editor del profilo', () => {
   );
   it('mantiene nel form i campi di tutte le schede', () => {
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '50000.00';
+    profile.desiredMonthlyNet = '3000.00';
     const doc = createEmptyDocument();
     doc.profiles.push(profile);
 
@@ -65,7 +65,7 @@ describe('editor del profilo', () => {
       }),
     );
 
-    expect(markup).toContain('name="revenueTarget"');
+    expect(markup).toContain('name="desiredMonthlyNet"');
     expect(markup).toContain('name="hoursPerDay"');
     expect(markup).toContain('name="atecoCode"');
   });

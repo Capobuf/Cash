@@ -10,7 +10,17 @@ import {
   type LegacyTemplateItem,
 } from '../domain/legacy-templates';
 import { prepareVehicleCategory } from '../domain/bank-expense-editing';
-import type { BankExpenseCategory, Vehicle } from '../domain/model';
+import { d, money } from '../domain/decimal';
+import {
+  convertLegacySnapshot,
+  desiredNetFromLegacy,
+  type LegacyProfileSnapshot,
+} from '../domain/legacy-economics';
+import type {
+  BankExpenseCategory,
+  FiscalParameters,
+  Vehicle,
+} from '../domain/model';
 import { createSafetyCopy, ensureSpace } from './safety-copies';
 import {
   checkIntegrity,
@@ -129,6 +139,60 @@ const migrations: readonly SchemaMigration[] = [
     version: 11,
     sql: `ALTER TABLE bank_expense_categories ADD COLUMN icon TEXT;
       UPDATE archive_metadata SET schemaVersion=17;`,
+  },
+  {
+    // Schema 18: the profile asks the desired monthly net; fixed costs come from the accounts.
+    version: 12,
+    sql: `ALTER TABLE profiles ADD COLUMN desiredMonthlyNet TEXT NOT NULL DEFAULT '0.00';
+      UPDATE archive_metadata SET schemaVersion=18;`,
+    transform: (db) => {
+      const annualCosts = money(
+        db
+          .prepare('SELECT monthlyAmount FROM business_costs')
+          .all()
+          .reduce((sum, row) => sum.plus(String(row.monthlyAmount)), d(0))
+          .mul(12),
+      );
+      const profile = db.prepare(
+        'UPDATE profiles SET desiredMonthlyNet=?, confirmed=? WHERE id=?',
+      );
+      for (const row of db
+        .prepare(
+          'SELECT id, confirmed, revenueTarget, specificAnnualExpenses, fiscal FROM profiles',
+        )
+        .all()) {
+        const net = desiredNetFromLegacy(
+          String(row.revenueTarget),
+          String(row.specificAnnualExpenses),
+          annualCosts,
+          JSON.parse(String(row.fiscal)) as FiscalParameters,
+        );
+        // A confirmed profile needs a positive net: without one it asks to be confirmed again.
+        profile.run(
+          net,
+          d(net).gt(0) ? Number(row.confirmed) : 0,
+          String(row.id),
+        );
+      }
+      const quote = db.prepare('UPDATE quotes SET payload=? WHERE id=?');
+      for (const row of db.prepare('SELECT id, payload FROM quotes').all()) {
+        const payload = JSON.parse(String(row.payload)) as {
+          profileSnapshot?: LegacyProfileSnapshot;
+        };
+        if (!payload.profileSnapshot) continue;
+        const { profileSnapshot, ...rest } = payload;
+        const converted = convertLegacySnapshot(profileSnapshot);
+        quote.run(
+          JSON.stringify(
+            converted ? { ...rest, profileSnapshot: converted } : rest,
+          ),
+          String(row.id),
+        );
+      }
+      db.exec(`ALTER TABLE profiles DROP COLUMN revenueTarget;
+        ALTER TABLE profiles DROP COLUMN specificAnnualExpenses;
+        DROP TABLE business_costs;`);
+    },
   },
 ];
 

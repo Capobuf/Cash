@@ -13,6 +13,10 @@ import {
   type QuoteItem,
   type Vehicle,
 } from '../../src/domain/model';
+import type { Rates } from '../../src/domain/calculations';
+
+// Expenses at face value: these tests are about time and partial data.
+const rate = (hourly: string): Rates => ({ hourly, expenseFactor: '1' });
 
 const evidence: FuelEvidence = {
   fuel: 'Benzina',
@@ -54,7 +58,7 @@ describe('preventivo', () => {
         { ...meta(), kind: 'expense', description: '' },
       ],
     };
-    expect(calculateItem(item, '60.00')).toMatchObject({
+    expect(calculateItem(item, rate('60.00'))).toMatchObject({
       minutes: 60,
       expenses: '10.00',
       theoreticalValue: '70.00',
@@ -63,8 +67,7 @@ describe('preventivo', () => {
       expensesPartial: true,
       theoreticalPartial: true,
     });
-    expect(calculateItem(item, '60.00').yieldPerHour).toBeUndefined();
-    expect(calculateQuote([item], '60.00')).toMatchObject({
+    expect(calculateQuote([item], rate('60.00'))).toMatchObject({
       minutes: 60,
       expenses: '10.00',
       theoreticalValue: '70.00',
@@ -76,7 +79,7 @@ describe('preventivo', () => {
           { ...item, subItems: [item.subItems[0]!] },
           { ...item, ...meta(), subItems: [item.subItems[3]!] },
         ],
-        '60.00',
+        rate('60.00'),
       ),
     ).toMatchObject({
       minutes: 60,
@@ -84,7 +87,7 @@ describe('preventivo', () => {
       expensesPartial: true,
     });
     const blank = { ...item, subItems: [item.subItems[1]!, item.subItems[3]!] };
-    expect(calculateItem(blank, '60.00')).toMatchObject({
+    expect(calculateItem(blank, rate('60.00'))).toMatchObject({
       minutes: undefined,
       expenses: undefined,
       theoreticalValue: undefined,
@@ -189,11 +192,11 @@ describe('preventivo', () => {
         },
       ],
     };
-    const result = calculateItem(item, '100');
+    const result = calculateItem(item, rate('100'));
     expect(result.blockers.join(' ')).toContain('partenza');
     expect(result.blockers.join(' ')).toContain('costo');
   });
-  it('deriva analisi voce e disavanzo', () => {
+  it('deriva il valore della voce', () => {
     const item: QuoteItem = {
       ...meta(),
       name: 'Lavoro',
@@ -208,9 +211,8 @@ describe('preventivo', () => {
         },
       ],
     };
-    const result = calculateItem(item, '100.00');
+    const result = calculateItem(item, rate('100.00'));
     expect(result.theoreticalValue).toBe('170.00');
-    expect(result.deficit).toBe('20.00');
   });
   it('mostra il teorico disponibile come parziale anche con una voce senza dati tecnici', () => {
     const complete: QuoteItem = {
@@ -225,13 +227,12 @@ describe('preventivo', () => {
       chosenPrice: '10',
       subItems: [],
     };
-    const result = calculateQuote([complete, incomplete], '100');
+    const result = calculateQuote([complete, incomplete], rate('100'));
     expect(result.blockingItems).toEqual([]);
     expect(result.theoreticalValue).toBe('100.00');
     expect(result.theoreticalPartial).toBe(true);
     expect(result.chosenTotal).toBe('110.00');
     expect(result.chosenPartial).toBe(false);
-    expect(result.yieldPerHour).toBeUndefined();
   });
 });
 
@@ -248,9 +249,6 @@ describe('disponibilità indipendente dei valori economici', () => {
     expect(item).toMatchObject({ chosenPrice: '400.00', blockers: [] });
     expect(item.theoreticalValue).toBeUndefined();
     expect(item.minutes).toBeUndefined();
-    expect(item.yieldPerHour).toBeUndefined();
-    expect(item.deviationPercent).toBeUndefined();
-    expect(item.coherentMinutes).toBeUndefined();
     expect(calculateQuote([commercialItem('400.00')])).toMatchObject({
       chosenTotal: '400.00',
       chosenPartial: false,
@@ -285,7 +283,7 @@ describe('disponibilità indipendente dei valori economici', () => {
       description: 'Lavoro',
       minutes: 285,
     });
-    expect(calculateQuote([item], '100')).toMatchObject({
+    expect(calculateQuote([item], rate('100'))).toMatchObject({
       theoreticalValue: '475.00',
       theoreticalPartial: false,
       timeValue: '475.00',
@@ -296,24 +294,26 @@ describe('disponibilità indipendente dei valori economici', () => {
       description: 'Materiale',
       amount: '25.00',
     });
-    expect(calculateQuote([item, commercialItem()], '100')).toMatchObject({
-      theoreticalValue: '500.00',
-      theoreticalPartial: true,
-    });
+    expect(calculateQuote([item, commercialItem()], rate('100'))).toMatchObject(
+      {
+        theoreticalValue: '500.00',
+        theoreticalPartial: true,
+      },
+    );
     item.subItems[0] = {
       ...meta(),
       kind: 'time',
       description: 'Lavoro',
       minutes: 60,
     };
-    expect(calculateItem(item, '100').theoreticalValue).toBe('125.00');
+    expect(calculateItem(item, rate('100')).theoreticalValue).toBe('125.00');
     item.subItems.shift();
     expect(calculateItem(item).theoreticalValue).toBe('25.00');
     item.subItems = [];
-    expect(calculateItem(item, '100').theoreticalValue).toBeUndefined();
+    expect(calculateItem(item, rate('100')).theoreticalValue).toBeUndefined();
   });
 
-  it('mantiene spese note e resa senza inventare un obiettivo orario', () => {
+  it('mantiene spese note senza inventare un obiettivo orario', () => {
     const item = commercialItem('125.00');
     item.subItems = [
       { ...meta(), kind: 'time', description: 'Lavoro', minutes: 60 },
@@ -325,15 +325,11 @@ describe('disponibilità indipendente dei valori economici', () => {
         expenses: '25.00',
         theoreticalValue: '25.00',
         theoreticalPartial: true,
-        yieldPerHour: '100.00',
       });
       expect(result.timeValue).toBeUndefined();
-      expect(result.deviationPercent).toBeUndefined();
-      expect(result.coherentMinutes).toBeUndefined();
     }
     item.subItems.pop();
     expect(calculateItem(item).theoreticalValue).toBeUndefined();
-    expect(calculateQuote([item]).yieldPerHour).toBe('125.00');
   });
 
   it('segnala la trasferta incompleta conservando prezzo, tempo e spese indipendenti', () => {
@@ -349,7 +345,10 @@ describe('disponibilità indipendente dei valori economici', () => {
         occurrences: 1,
       },
     ];
-    const result = calculateQuote([item, commercialItem('250.00')], '100');
+    const result = calculateQuote(
+      [item, commercialItem('250.00')],
+      rate('100'),
+    );
     expect(result).toMatchObject({
       chosenTotal: '650.00',
       chosenPartial: false,
@@ -361,7 +360,5 @@ describe('disponibilità indipendente dei valori economici', () => {
       expensesPartial: true,
     });
     expect(result.blockers.join(' ')).toContain('Trasferta');
-    expect(result.yieldPerHour).toBeUndefined();
-    expect(result.deviationPercent).toBeUndefined();
   });
 });

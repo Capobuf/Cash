@@ -46,7 +46,7 @@ const analyze = (
     } satisfies FicFinancialSnapshot,
     2026,
     undefined,
-    [],
+    '0.00',
     today,
   );
 

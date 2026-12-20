@@ -1,6 +1,7 @@
 import { meta, type CashDocument, type Quote } from './model';
 import { snapshotProfile } from './refresh';
 import { localDate } from './calendar';
+import { fixedWorkCosts } from './real-need';
 
 export function createQuote(document: CashDocument): Quote {
   const date = localDate();
@@ -8,7 +9,7 @@ export function createQuote(document: CashDocument): Quote {
     (entry) => entry.confirmed && entry.year === Number(date.slice(0, 4)),
   );
   const snapshot = profile
-    ? snapshotProfile(profile, document.businessCosts)
+    ? snapshotProfile(profile, fixedWorkCosts(document, date))
     : undefined;
   return {
     ...meta(),

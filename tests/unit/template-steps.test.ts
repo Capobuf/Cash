@@ -36,6 +36,10 @@ import {
   time,
   voce,
 } from '../fixtures/template-steps';
+import type { Rates } from '../../src/domain/calculations';
+
+// Expenses at face value: these tests are about time and partial data.
+const rate = (hourly: string): Rates => ({ hourly, expenseFactor: '1' });
 
 const descriptions = (leaves: ResolvedLeaf[]) =>
   leaves.map((leaf) => leaf.step.description);
@@ -123,7 +127,7 @@ describe('resolver dei template', () => {
       row([voce([group])], answers({ choices: { [group.id]: [none.id] } })),
     );
     expect(item.subItems).toEqual([]);
-    expect(calculateItem(item, '100').blockers).toEqual([]);
+    expect(calculateItem(item, rate('100')).blockers).toEqual([]);
   });
 
   it('materializza tutte e sole le opzioni scelte, una volta e in ordine dichiarato', () => {
@@ -664,8 +668,8 @@ describe('conversione dei template dello schema 13', () => {
     expect(
       converted.subItems.slice(1).map((sub) => sub.origin?.stepId),
     ).toEqual(leaves.leaves.map((leaf) => leaf.step.id));
-    expect(calculateItem(converted, '60')).toEqual(
-      calculateItem({ ...legacy, subItems: converted.subItems }, '60'),
+    expect(calculateItem(converted, rate('60'))).toEqual(
+      calculateItem({ ...legacy, subItems: converted.subItems }, rate('60')),
     );
   });
 });

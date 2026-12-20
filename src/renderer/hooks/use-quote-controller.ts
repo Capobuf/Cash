@@ -40,6 +40,8 @@ import {
 } from '../../domain/quote-layout';
 import type { QuoteLayoutEntry } from '../../domain/model';
 import { refreshQuote, snapshotProfile } from '../../domain/refresh';
+import { fixedWorkCosts } from '../../domain/real-need';
+import { localDate } from '../../domain/calendar';
 import {
   applyReconfiguration,
   leafSubItem,
@@ -304,7 +306,7 @@ export function useQuoteController({
     )
       return 'year-mismatch';
     const snapshot = profile
-      ? snapshotProfile(profile, doc.businessCosts)
+      ? snapshotProfile(profile, fixedWorkCosts(doc, localDate()))
       : undefined;
     if (profile && !snapshot?.ok) {
       appState.setError(
@@ -1148,7 +1150,7 @@ export function useQuoteController({
     if (!isCurrent()) return false;
     const result = await refreshQuote(quote, {
       profileById: (id) => doc.profiles.find((entry) => entry.id === id),
-      costs: doc.businessCosts,
+      fixedAnnualCosts: fixedWorkCosts(doc, localDate()),
       vehicleById: (id) => doc.vehicles.find((entry) => entry.id === id),
       fuel: (vehicle) =>
         doc.settings.fuelTerritory

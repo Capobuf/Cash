@@ -7,7 +7,6 @@ import {
 import {
   calculateFiscalAdvances,
   calculateFiscalProjection,
-  calculateProfile,
 } from '../../src/domain/calculations';
 import { d, money } from '../../src/domain/decimal';
 import {
@@ -110,7 +109,7 @@ describe('analisi finanziaria', () => {
         data,
         2026,
         profile,
-        [],
+        '0.00',
         '2026-10-01',
       );
       expect(result.collectedRevenue).toBe('50000.00');
@@ -177,7 +176,7 @@ describe('analisi finanziaria', () => {
       data,
       2026,
       profile,
-      [],
+      '0.00',
       '2026-10-01',
     );
     expect(result.collectedRevenue).toBe('2082.00');
@@ -190,7 +189,7 @@ describe('analisi finanziaria', () => {
       data,
       2026,
       profile,
-      [],
+      '0.00',
       '2026-10-01',
     );
     expect(incomplete.collectedRevenue).toBe('2082.00');
@@ -227,7 +226,7 @@ describe('analisi finanziaria', () => {
           data,
           2026,
           profile,
-          [],
+          '0.00',
           '2026-10-01',
         );
         expect(result.fiscalProjection).toMatchObject({
@@ -282,7 +281,7 @@ describe('analisi finanziaria', () => {
         snapshot(),
         2026,
         profile,
-        [],
+        '0.00',
         '2026-10-01',
         next,
       );
@@ -309,15 +308,20 @@ describe('analisi finanziaria', () => {
     profile.confirmed = true;
     profile.fiscal.contributionCeiling = '100.00';
     expect(
-      calculateFinancialAnalysis(snapshot(), 2026, profile, [], '2026-10-01')
-        .fiscalProjection,
+      calculateFinancialAnalysis(
+        snapshot(),
+        2026,
+        profile,
+        '0.00',
+        '2026-10-01',
+      ).fiscalProjection,
     ).toMatchObject({ contributionBase: '100.00', contributions: '26.07' });
     profile.fiscal.atecoCode = '69.10.10';
     const result = calculateFinancialAnalysis(
       snapshot(),
       2026,
       profile,
-      [],
+      '0.00',
       '2026-10-01',
     );
     expect(result.collectedRevenue).toBe('300.00');
@@ -328,7 +332,7 @@ describe('analisi finanziaria', () => {
         snapshot(),
         2026,
         profile,
-        [],
+        '0.00',
         '2026-10-01',
         undefined,
         { acquiredAt: '2026-01-01T00:00:00Z', regime: 'ordinario' },
@@ -347,7 +351,7 @@ describe('analisi finanziaria', () => {
       snapshot(),
       2026,
       profile,
-      [],
+      '0.00',
       '2026-10-01',
       undefined,
       { acquiredAt: '2026-09-30T17:24:53.927Z', ...values },
@@ -358,20 +362,13 @@ describe('analisi finanziaria', () => {
   });
   it('separa emesso, incassato per anno pagamento, note di credito e costi', () => {
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '1000.00';
+    profile.desiredMonthlyNet = '60.00';
     profile.confirmed = true;
     const result = calculateFinancialAnalysis(
       snapshot(),
       2026,
       profile,
-      [
-        {
-          ...meta(),
-          category: 'Software',
-          description: 'Suite',
-          monthlyAmount: '10.00',
-        },
-      ],
+      '120.00',
       '2026-09-30',
     );
     expect(result).toMatchObject({
@@ -380,13 +377,13 @@ describe('analisi finanziaria', () => {
       outstandingRevenue: '300.00',
       overdueRevenue: '150.00',
       issuedCreditNotes: '25.00',
-      plannedBusinessCosts: '120.00',
       documentedCosts: '80.00',
       paidCosts: '100.00',
       receivedCreditNotes: '10.00',
-      revenueTarget: '1000.00',
-      percentIssuedVsTarget: '40.00',
-      percentCollectedVsTarget: '30.00',
+      // 720 € of net and 120 € of fixed costs after contributions and tax.
+      revenueTarget: '1118.46',
+      percentIssuedVsTarget: '35.76',
+      percentCollectedVsTarget: '26.82',
     });
     expect(result.monthly).toHaveLength(12);
     expect(result.monthly[0]).toMatchObject({
@@ -405,10 +402,7 @@ describe('analisi finanziaria', () => {
       documentedCosts: '0.00',
       paidCosts: '0.00',
     });
-    const planning = calculateProfile(
-      { ...profile, revenueTarget: '300.00' },
-      [],
-    );
+    const planning = calculateFiscalProjection('300.00', profile.fiscal);
     expect(planning.ok).toBe(true);
     if (planning.ok) {
       expect(result.fiscalProjection?.fiscalNet).toBe(planning.value.fiscalNet);
@@ -468,7 +462,7 @@ describe('analisi finanziaria', () => {
         snapshot(),
         2026,
         profile,
-        [],
+        '0.00',
         '2026-09-30',
       );
       expect(result.collectedRevenue).toBe('300.00');
@@ -479,10 +473,15 @@ describe('analisi finanziaria', () => {
 
   it('gestisce obiettivo superato, obiettivo nullo, zero incassi e soglie fiscali sugli incassi', () => {
     const profile = createFiscalPreset2026();
-    Object.assign(profile, { confirmed: true, revenueTarget: '100.00' });
+    Object.assign(profile, { confirmed: true, desiredMonthlyNet: '0.00' });
     const run = () =>
-      calculateFinancialAnalysis(snapshot(), 2026, profile, [], '2026-09-30');
-    profile.revenueTarget = '0.00';
+      calculateFinancialAnalysis(
+        snapshot(),
+        2026,
+        profile,
+        '0.00',
+        '2026-09-30',
+      );
     expect(run().percentCollectedVsTarget).toBeUndefined();
     profile.fiscal.ordinaryThreshold = '200.00';
     profile.fiscal.cessationThreshold = '400.00';
@@ -493,7 +492,7 @@ describe('analisi finanziaria', () => {
     expect(run().fiscalUnavailableReason).toContain('cessazione');
     const empty = { ...snapshot(), issuedDocuments: [], receivedDocuments: [] };
     expect(
-      calculateFinancialAnalysis(empty, 2026, profile, [], '2026-09-30')
+      calculateFinancialAnalysis(empty, 2026, profile, '0.00', '2026-09-30')
         .fiscalProjection?.fiscalNet,
     ).toBe('0.00');
   });
@@ -526,7 +525,7 @@ describe('analisi finanziaria', () => {
       invoice({ id: '2', amountGross: '0.20' }),
     ];
     expect(
-      calculateFinancialAnalysis(data, 2026, undefined, [], '2026-09-30')
+      calculateFinancialAnalysis(data, 2026, undefined, '0.00', '2026-09-30')
         .issuedRevenue,
     ).toBe('0.30');
   });

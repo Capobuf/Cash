@@ -27,6 +27,12 @@ import {
   linkVehicleCategory,
   prepareVehicleCategory,
 } from '../../src/domain/bank-expense-editing';
+import { d, money } from '../../src/domain/decimal';
+import {
+  convertLegacySnapshot,
+  desiredNetFromLegacy,
+  type LegacyProfileSnapshot,
+} from '../../src/domain/legacy-economics';
 import { BackupManager } from '../../src/native/backups';
 import { DatabaseManager } from '../../src/native/database-manager';
 import {
@@ -94,13 +100,56 @@ const withVehicleCategories = (document: CashDocument, id: string) => ({
     })),
   ],
 });
+/** What the storage 12 migration does to a release document: each profile
+ * asks the net its old revenue left, the planned costs go, snapshots split
+ * their rate. */
+const withEconomicModel = (document: CashDocument): CashDocument => {
+  const { businessCosts, ...rest } = document as CashDocument & {
+    businessCosts: { monthlyAmount: string }[];
+  };
+  const annualCosts = money(
+    businessCosts
+      .reduce((sum, cost) => sum.plus(cost.monthlyAmount), d(0))
+      .mul(12),
+  );
+  return {
+    ...rest,
+    schemaVersion: 18,
+    profiles: (
+      rest.profiles as unknown as (CashDocument['profiles'][number] & {
+        revenueTarget: string;
+        specificAnnualExpenses: string;
+      })[]
+    ).map(({ revenueTarget, specificAnnualExpenses, ...profile }) => {
+      const net = desiredNetFromLegacy(
+        revenueTarget,
+        specificAnnualExpenses,
+        annualCosts,
+        profile.fiscal,
+      );
+      return {
+        ...profile,
+        desiredMonthlyNet: net,
+        confirmed: d(net).gt(0) && profile.confirmed,
+      };
+    }),
+    quotes: rest.quotes.map(({ profileSnapshot, ...quote }) => {
+      const converted =
+        profileSnapshot &&
+        convertLegacySnapshot(
+          profileSnapshot as unknown as LegacyProfileSnapshot,
+        );
+      return converted ? { ...quote, profileSnapshot: converted } : quote;
+    }),
+  };
+};
 const linkedVehicleCategory = (document: CashDocument | undefined) =>
   document!.bankExpenseCategories.find(
     (category) => category.id === document!.vehicles[0]!.categoryId,
   );
 
 /**
- * The v0.1.8 document as the storage 8, 9 and 10 migrations rewrite it. Ids created by
+ * The v0.1.8 document as the storage 8 to 12 migrations rewrite it. Ids created by
  * the conversion differ on every run: the schema checks that they link up.
  */
 const migratedRelease = async () => {
@@ -133,24 +182,26 @@ const migratedRelease = async () => {
     ) as CashDocument;
   return {
     withoutNewIds,
-    expected: withVehicleCategories(
-      withoutNewIds({
-        ...legacy,
-        catalog: {
-          ...legacy.catalog,
-          templates: legacy.catalog.templates.map((template) => ({
-            ...template,
-            parameters: [],
-            references: [],
-            items: template.items.map(convertLegacyTemplateItem),
+    expected: withEconomicModel(
+      withVehicleCategories(
+        withoutNewIds({
+          ...legacy,
+          catalog: {
+            ...legacy.catalog,
+            templates: legacy.catalog.templates.map((template) => ({
+              ...template,
+              parameters: [],
+              references: [],
+              items: template.items.map(convertLegacyTemplateItem),
+            })),
+          },
+          quotes: legacy.quotes.map((quote) => ({
+            ...quote,
+            items: quote.items.map(convertLegacyQuoteItem),
           })),
-        },
-        quotes: legacy.quotes.map((quote) => ({
-          ...quote,
-          items: quote.items.map(convertLegacyQuoteItem),
-        })),
-      }),
-      'new',
+        }),
+        'new',
+      ),
     ),
   };
 };
@@ -213,7 +264,7 @@ describe('compatibilità con le release distribuite', () => {
     const opened = unwrap(await openArchive(path));
     expect(opened.storageVersion).toBe(STORAGE_VERSION);
     expect(opened.document).toEqual(
-      withVehicleCategories(before, expect.any(String)),
+      withEconomicModel(withVehicleCategories(before, expect.any(String))),
     );
     expect(linkedVehicleCategory(opened.document)).toMatchObject({
       name: 'Auto',

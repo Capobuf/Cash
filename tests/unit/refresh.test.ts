@@ -12,8 +12,7 @@ describe('snapshot e aggiornamento atomico', () => {
   const profile = createFiscalPreset2026();
   Object.assign(profile, {
     confirmed: true,
-    revenueTarget: '50000.00',
-    specificAnnualExpenses: '1000.00',
+    desiredMonthlyNet: '3000.00',
   });
   const vehicle: Vehicle = {
     ...meta(),
@@ -36,7 +35,7 @@ describe('snapshot e aggiornamento atomico', () => {
     referenceDate: '2026-09-07',
     acquiredAt: '2026-09-08T00:00:00.000Z',
   };
-  const snap = snapshotProfile(profile, []);
+  const snap = snapshotProfile(profile, '0.00');
   if (!snap.ok) throw new Error('snapshot');
   const departure = {
     sourceId: meta().id,
@@ -92,7 +91,7 @@ describe('snapshot e aggiornamento atomico', () => {
     const fuelSource = vi.fn(async () => ({ ok: true as const, value: fuel }));
     const result = await refreshQuote(quote, {
       profileById: () => profile,
-      costs: [],
+      fixedAnnualCosts: '0.00',
       vehicleById: () => vehicle,
       fuel: fuelSource,
     });
@@ -113,7 +112,7 @@ describe('snapshot e aggiornamento atomico', () => {
     const before = JSON.stringify(quote);
     const result = await refreshQuote(quote, {
       profileById: () => profile,
-      costs: [],
+      fixedAnnualCosts: '0.00',
       vehicleById: () => undefined,
       fuel: async () => ({ ok: true, value: fuel }),
     });

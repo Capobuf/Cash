@@ -531,16 +531,8 @@ describe('panoramica finanziaria unificata', () => {
     });
   });
 
-  it('tiene separati costi FIC, pianificati e banca; preserva le note di credito', () => {
+  it('tiene separati costi FIC e banca; preserva le note di credito', () => {
     const doc = fixture('10000.00', '1000.00');
-    doc.businessCosts = [
-      {
-        ...meta(),
-        category: 'Software',
-        description: 'Piano',
-        monthlyAmount: '500.00',
-      },
-    ];
     doc.financialSnapshot!.receivedDocuments = [
       {
         id: 'cost',
@@ -568,7 +560,6 @@ describe('panoramica finanziaria unificata', () => {
       bankExpenses: '1000.00',
       documentedCosts: '1000.00',
       ficPaidCosts: '1000.00',
-      plannedBusinessCosts: '6000.00',
       marginAfterOutflows: '9000.00',
       analysis: { issuedCreditNotes: '100.00', receivedCreditNotes: '50.00' },
     });

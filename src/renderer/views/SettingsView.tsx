@@ -11,11 +11,7 @@ import {
 } from '../settings-navigation';
 import type { AppState } from '../state';
 import type { DeleteTarget, View } from '../types';
-import {
-  CostsSettings,
-  SitesSettings,
-  VehiclesSettings,
-} from './ResourcesView';
+import { SitesSettings, VehiclesSettings } from './ResourcesView';
 import { ApplicationSettings } from './settings/ApplicationSettings';
 import { ProfilesSettings } from './settings/ProfilesSettings';
 import { SettingsOverview } from './settings/SettingsOverview';
@@ -81,8 +77,6 @@ export function SettingsView({
           onCopyProfile={onCopyProfile}
           requestDelete={requestDelete}
         />
-      ) : location.page === 'costs' ? (
-        <CostsSettings {...resources} />
       ) : location.page === 'vehicles' ? (
         <VehiclesSettings
           {...resources}

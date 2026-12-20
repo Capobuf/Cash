@@ -45,7 +45,7 @@ export function TemplateSimulation({
     >
       <p className="px-3 text-sm text-muted-foreground">
         Prova le risposte sul template così com’è ora, anche se non salvato.
-        Nulla viene salvato e nessun preventivo cambia. Il valore teorico
+        Nulla viene salvato e nessun preventivo cambia. Il prezzo consigliato
         compare nel preventivo, con il suo profilo orario.
       </p>
       {config.leaves.some((leaf) => leaf.step.kind === 'travel') ? (

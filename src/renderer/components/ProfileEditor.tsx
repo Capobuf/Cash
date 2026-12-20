@@ -20,7 +20,7 @@ import {
   calculateRealNeed,
   type RealNeed,
 } from '../../domain/real-need';
-import { parseDecimalInput } from '../../domain/decimal';
+import { d, money, parseDecimalInput } from '../../domain/decimal';
 import { ok, type Result } from '../../domain/model';
 import { confirmProfile, saveProfileRevision } from '../../domain/profiles';
 import type {
@@ -46,7 +46,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   InputGroup,
@@ -67,11 +72,9 @@ function draftFromForm(
   const { data, get, money } = formReader(form);
   const draft = structuredClone(source);
   draft.year = Number(get('year'));
-  for (const name of ['revenueTarget', 'specificAnnualExpenses'] as const) {
-    const parsed = parseDecimalInput(money(name), 2);
-    if (!parsed.ok) return parsed;
-    draft[name] = parsed.value;
-  }
+  const net = parseDecimalInput(money('desiredMonthlyNet'), 2);
+  if (!net.ok) return net;
+  draft.desiredMonthlyNet = net.value;
   for (const name of [
     'contributionCeiling',
     'ordinaryThreshold',
@@ -127,12 +130,9 @@ export function ProfileEditor({
   const [calendarYear, setCalendarYear] = useState(profile.year);
   const [holidayIndex, setHolidayIndex] = useState<number | null>();
   const need = useMemo(() => calculateRealNeed(doc, localDate()), [doc]);
+  const fixedCosts = need?.businessAnnual ?? '0.00';
   const analyse = (candidate: EconomicProfile): PreviewState => {
-    const result = previewProfile(
-      candidate,
-      doc.businessCosts,
-      need?.businessAnnual,
-    );
+    const result = previewProfile(candidate, fixedCosts);
     return result.ok
       ? {
           value: result.value,
@@ -203,7 +203,7 @@ export function ProfileEditor({
     const action = (event.nativeEvent as SubmitEvent)
       .submitter as HTMLButtonElement | null;
     if (action?.value === 'confirm') {
-      const confirmed = confirmProfile(saved, doc.businessCosts);
+      const confirmed = confirmProfile(saved, fixedCosts);
       if (!confirmed.ok) {
         appState.setError(confirmed.error);
         return;
@@ -258,9 +258,9 @@ export function ProfileEditor({
           <TabsContent value="goals" keepMounted>
             <Section
               title="Obiettivi annuali"
-              description="Il fatturato da generare con il tempo esclude le spese specifiche previste."
+              description="Quanto vuoi in tasca ogni mese, dopo costi di lavoro, contributi e imposta: Cash ne ricava il fatturato e la tariffa oraria."
             >
-              <FieldGroup className="grid grid-cols-3">
+              <FieldGroup className="grid grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="profile-year">
                     Anno fiscale
@@ -284,14 +284,14 @@ export function ProfileEditor({
                   />
                 </Field>
                 <MoneyField
-                  id="revenueTarget"
-                  label="Fatturato obiettivo"
-                  value={profile.revenueTarget}
-                />
-                <MoneyField
-                  id="specificAnnualExpenses"
-                  label="Spese specifiche annue"
-                  value={profile.specificAnnualExpenses}
+                  id="desiredMonthlyNet"
+                  label="Netto mensile desiderato"
+                  value={profile.desiredMonthlyNet}
+                  description={
+                    need
+                      ? `Le tue spese reali di vita: ${eur(personalMonthly(need))}/mese.`
+                      : undefined
+                  }
                 />
               </FieldGroup>
             </Section>
@@ -723,10 +723,12 @@ function MoneyField({
   id,
   label,
   value,
+  description,
 }: {
   id: string;
   label: string;
   value: string;
+  description?: string;
 }) {
   return (
     <Field>
@@ -743,6 +745,7 @@ function MoneyField({
           required
         />
       </InputGroup>
+      {description ? <FieldDescription>{description}</FieldDescription> : null}
     </Field>
   );
 }
@@ -798,6 +801,10 @@ interface PreviewState {
   breakEven?: ReturnType<typeof calculateBreakEven>;
 }
 
+/** What the accounts spend outside work: life, the vehicles included. */
+const personalMonthly = (need: RealNeed) =>
+  money(d(need.monthly).minus(need.businessMonthly));
+
 function Preview({
   value,
   error,
@@ -818,42 +825,58 @@ function Preview({
         <p className="mt-1 text-lg font-semibold tabular-nums">{result}</p>
       </div>
     ));
+  const taxesHourly = value
+    ? money(
+        d(value.hourlyTarget)
+          .minus(value.netHourly)
+          .minus(value.fixedCostsHourly),
+      )
+    : undefined;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-4 gap-3">
         {tiles([
+          ['Fatturato obiettivo', eur(value?.revenueTarget)],
+          ['Contributi', eur(value?.contributions)],
+          ['Imposta', eur(value?.substituteTax)],
           [
             'Aliquota effettiva',
             value?.effectiveTaxRate ? `${value.effectiveTaxRate}%` : '—',
           ],
-          ['Reddito forfettario', eur(value?.forfaitIncome)],
-          ['Contributi', eur(value?.contributions)],
-          ['Imposta', eur(value?.substituteTax)],
-          ['Netto fiscale', eur(value?.fiscalNet)],
-          ['Disponibile', eur(value?.availableIncome)],
+          ['Netto desiderato', `${eur(value?.annualNet)}/anno`],
+          ['Costi fissi di lavoro', `${eur(value?.annualFixedCosts)}/anno`],
           [
             'Ore cliente',
             value ? `${(value.availableClientMinutes / 60).toFixed(1)} h` : '—',
           ],
-          ['Valore medio', value ? `${eur(value.hourlyTarget)}/h` : '—'],
+          ['Tariffa obiettivo', value ? `${eur(value.hourlyTarget)}/h` : '—'],
         ])}
       </div>
+      {value ? (
+        <p className="text-sm text-muted-foreground tabular-nums">
+          Ogni ora a {eur(value.hourlyTarget)}: {eur(value.netHourly)} a te,{' '}
+          {eur(value.fixedCostsHourly)} ai costi fissi, {eur(taxesHourly)} a
+          contributi e imposta. Le spese di ogni lavoro si aggiungono nel
+          preventivo, maggiorate di contributi e imposta.
+        </p>
+      ) : null}
+      {value?.warnings.length ? (
+        <Alert>
+          <AlertTriangle />
+          <AlertDescription>{value.warnings.join(' ')}</AlertDescription>
+        </Alert>
+      ) : null}
       <div className="space-y-2">
         <h3 className="text-sm font-medium">Dai conti bancari</h3>
         {need ? (
           <>
             <div className="grid grid-cols-4 gap-3">
               {tiles([
-                ['Fabbisogno reale', `${eur(need.monthly)}/mese`],
-                [
-                  need.businessAnnual === undefined
-                    ? 'Costi di lavoro pianificati'
-                    : 'Costi di lavoro reali',
-                  `${eur(value?.annualBusinessCosts)}/anno`,
-                ],
+                ['Spese reali di vita', `${eur(personalMonthly(need))}/mese`],
+                ['Costi fissi di lavoro', `${eur(need.businessMonthly)}/mese`],
                 ['Incasso di pareggio', eur(breakEven?.revenue)],
                 [
-                  'Tariffa di pareggio',
+                  'Tariffa minima',
                   breakEven ? `${eur(breakEven.hourly)}/h` : '—',
                 ],
               ])}
@@ -861,18 +884,17 @@ function Preview({
             <p className="text-xs text-muted-foreground">
               Media delle uscite degli ultimi {need.months}{' '}
               {need.months === 1 ? 'mese completo' : 'mesi completi'}, imposte
-              escluse. La tariffa di pareggio è il minimo che, sulle ore
-              cliente, copre il fabbisogno dopo contributi e imposta: sotto
-              quella soglia il lavoro non paga le spese.{' '}
-              {need.businessAnnual === undefined
-                ? 'Segna come «Costo di lavoro» le categorie dell’attività per usare i costi reali al posto di quelli pianificati.'
-                : '«Disponibile» usa i costi di lavoro reali al posto di quelli pianificati.'}
+              escluse. I costi fissi sono le categorie segnate «Costo di
+              lavoro», veicoli esclusi: i preventivi li addebitano a km. La
+              tariffa minima copre tutte le spese reali dopo contributi e
+              imposta: sotto quella soglia il lavoro non paga le spese.
             </p>
           </>
         ) : (
           <p className="text-sm text-muted-foreground">
             Serve almeno un mese completo di movimenti importati per calcolare
-            fabbisogno e tariffa di pareggio.
+            costi fissi, spese reali e tariffa minima: fino ad allora i costi
+            fissi valgono zero.
           </p>
         )}
       </div>

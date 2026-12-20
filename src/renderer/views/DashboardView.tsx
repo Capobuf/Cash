@@ -16,6 +16,7 @@ import { calculateProfile } from '../../domain/calculations';
 import { Amount } from '@/components/Amount';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
 import { quoteTitle } from '../../domain/quotes';
+import { fixedWorkCosts } from '../../domain/real-need';
 import { createManualProfile, type CashDocument } from '../../domain/model';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -92,7 +93,7 @@ export function DashboardView({
 
   const profile = doc.profiles.find((entry) => entry.year === year);
   const calculated = profile?.confirmed
-    ? calculateProfile(profile, doc.businessCosts)
+    ? calculateProfile(profile, fixedWorkCosts(doc, today))
     : undefined;
   const values = calculated?.ok ? calculated.value : undefined;
   const dayMinutes = Math.round(Number(profile?.capacity.hoursPerDay) * 60);
@@ -171,7 +172,7 @@ export function DashboardView({
                 />
                 <Metric
                   title="Fatturato Obiettivo"
-                  value={profile ? eur(profile.revenueTarget) : undefined}
+                  value={values ? eur(values.revenueTarget) : undefined}
                 >
                   {!profile ? (
                     <p>Profilo non configurato</p>

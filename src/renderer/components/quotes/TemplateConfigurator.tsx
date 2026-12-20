@@ -5,7 +5,11 @@ import {
   ReceiptEuro,
   Route,
 } from 'lucide-react';
-import { calculateItem, calculateTravel } from '../../../domain/calculations';
+import {
+  calculateItem,
+  calculateTravel,
+  type Rates,
+} from '../../../domain/calculations';
 import type {
   FicClientSnapshot,
   QuoteSubItem,
@@ -100,7 +104,7 @@ export function TemplateConfigurator({
   shared,
   onSharedChange,
   env,
-  hourly,
+  rates,
   problems,
   disabled,
 }: {
@@ -112,7 +116,7 @@ export function TemplateConfigurator({
   shared: SharedTravel;
   onSharedChange: (shared: SharedTravel) => void;
   env: TravelEnv;
-  hourly?: string;
+  rates?: Rates;
   problems: string[];
   disabled: boolean;
 }) {
@@ -447,7 +451,7 @@ export function TemplateConfigurator({
               <TemplatePreviewItem
                 key={item.id}
                 item={item}
-                hourly={hourly}
+                rates={rates}
                 leaves={leaves.filter((leaf) => leaf.itemId === item.id)}
               />
             ))}
@@ -459,11 +463,11 @@ export function TemplateConfigurator({
 
 function TemplatePreviewItem({
   item,
-  hourly,
+  rates,
   leaves,
 }: {
   item: TemplateItem;
-  hourly?: string;
+  rates?: Rates;
   leaves: ResolvedLeaf[];
 }) {
   const owners = leafChoices([item]);
@@ -482,7 +486,7 @@ function TemplatePreviewItem({
   };
   const subItems = leaves.map(projectSub);
   const preview = { ...item, subItems };
-  const analysis = calculateItem(preview, hourly);
+  const analysis = calculateItem(preview, rates);
   return (
     <>
       <div
@@ -517,7 +521,7 @@ function TemplatePreviewItem({
         const choice = owners.get(leaf.step.id)?.choice;
         const subAnalysis = calculateItem(
           { ...preview, subItems: [sub] },
-          hourly,
+          rates,
         );
         const Icon =
           sub.kind === 'time'

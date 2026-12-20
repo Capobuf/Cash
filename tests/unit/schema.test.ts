@@ -149,12 +149,7 @@ describe('schema archivio corrente', () => {
     });
     expect(cashDocumentSchema.safeParse(document).success).toBe(true);
     const invalid = structuredClone(document);
-    invalid.businessCosts.push({
-      ...meta(),
-      category: 'Software',
-      description: 'Servizio',
-      monthlyAmount: '1.001',
-    });
+    invalid.profiles[0]!.desiredMonthlyNet = '1.001';
     expect(cashDocumentSchema.safeParse(invalid).success).toBe(false);
   });
   it('rifiuta profili annuali duplicati e default orfani', () => {

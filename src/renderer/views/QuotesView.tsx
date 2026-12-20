@@ -19,12 +19,16 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { cn } from 'cn';
-import { calculateQuote } from '../../domain/calculations';
+import {
+  calculateQuote,
+  expenseLines,
+  snapshotRates,
+} from '../../domain/calculations';
 import { localDate } from '../../domain/calendar';
 import {
   calculateBreakEven,
-  calculatePocket,
   calculateRealNeed,
+  priceBreakdown,
 } from '../../domain/real-need';
 import { quoteTitle } from '../../domain/quotes';
 import { defaultTravelName } from '../../domain/locations';
@@ -195,7 +199,8 @@ export function QuotesView({
       />
     );
 
-  const hourly = quote.profileSnapshot?.hourlyTarget;
+  const snapshot = quote.profileSnapshot;
+  const rates = snapshotRates(snapshot);
   const automaticTitle = quoteTitle({ ...quote, customTitle: undefined });
   const siteContext = `${appState.archiveContext}:${quote.id}:${quote.client?.companyId}:${quote.client?.clientId}`;
   const canAddSite = Boolean(
@@ -209,27 +214,28 @@ export function QuotesView({
       ? { ...item, chosenPrice: pricePreview[item.id] }
       : item,
   );
-  const total = calculateQuote(previewItems, hourly);
+  const total = calculateQuote(previewItems, rates);
   // The rate that only covers the real need: the floor under every price.
-  const snapshot = quote.profileSnapshot;
-  const floorHourly =
+  const floorRates = snapshotRates(
+    snapshot,
     need && snapshot
       ? calculateBreakEven(
           need.annual,
           snapshot.fiscal,
           snapshot.availableClientMinutes,
         )?.hourly
-      : undefined;
-  const floor = floorHourly
-    ? calculateQuote(previewItems, floorHourly).theoreticalValue
+      : undefined,
+  );
+  const floor = floorRates
+    ? calculateQuote(previewItems, floorRates).theoreticalValue
     : undefined;
-  const pocket =
+  const breakdown =
     snapshot && total.chosenTotal !== undefined
-      ? calculatePocket(
+      ? priceBreakdown(
           total.chosenTotal,
           total.expenses,
-          snapshot.fiscal,
-          need?.monthly,
+          total.minutes,
+          snapshot,
         )
       : undefined;
   const missingTargets =
@@ -240,14 +246,14 @@ export function QuotesView({
                 (item) => item.id === analysisNavigation.itemId,
               )
             : previewItems,
-          hourly,
+          rates,
           analysisNavigation.metric,
         )
       : [];
   const showMissing = (metric: PartialMetric, itemId?: string) => {
     const targets = missingAnalysisTargets(
       itemId ? previewItems.filter((item) => item.id === itemId) : previewItems,
-      hourly,
+      rates,
       metric,
     );
     setAnalysisNavigation({ quoteId: quote.id, metric, itemId });
@@ -882,8 +888,8 @@ export function QuotesView({
                 key={item.id}
                 item={item}
                 emptyKind={rowKinds[id]}
-                hourly={hourly}
-                floorHourly={floorHourly}
+                rates={rates}
+                floorRates={floorRates}
                 doc={doc}
                 actions={itemActions}
                 expanded={expandedItems.has(id)}
@@ -1031,13 +1037,13 @@ export function QuotesView({
           />
         ) : null}
         <Analysis
-          totals
           value={total}
           floor={floor}
-          pocket={pocket}
+          breakdown={breakdown}
+          expenseLines={expenseLines(previewItems)}
           onShowMissing={showMissing}
         />
-        {!hourly ? (
+        {!rates ? (
           <p className="px-4 text-xs text-muted-foreground">
             Obiettivo orario non disponibile. Associa un profilo confermato e
             calcolabile.

@@ -392,11 +392,7 @@ function ArchiveWorkspace({
       return false;
     }
     const deleted = appState.mutate((document) => {
-      if (target.kind === 'cost')
-        document.businessCosts = document.businessCosts.filter(
-          (entry) => entry.id !== target.id,
-        );
-      else if (target.kind === 'vehicle')
+      if (target.kind === 'vehicle')
         document.vehicles = document.vehicles.filter(
           (entry) => entry.id !== target.id,
         );

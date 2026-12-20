@@ -4,6 +4,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { SearchableSelect } from '@/components/ui/selection-field';
 import { BookOpen, Check, X } from 'lucide-react';
 import { quoteColumns } from './QuoteItemRow';
+import { snapshotRates } from '../../../domain/calculations';
 import { useState, type ComponentProps } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import type {
@@ -334,7 +335,7 @@ export function InsertTemplateEditor({
           shared={shared}
           onSharedChange={setShared}
           env={env}
-          hourly={quote.profileSnapshot?.hourlyTarget}
+          rates={snapshotRates(quote.profileSnapshot)}
           problems={problems}
           disabled={disabled || busy}
         />
@@ -466,7 +467,7 @@ export function ReconfigureEditor({
         shared={shared}
         onSharedChange={setShared}
         env={env}
-        hourly={quote.profileSnapshot?.hourlyTarget}
+        rates={snapshotRates(quote.profileSnapshot)}
         problems={problems}
         disabled={disabled || busy}
       />

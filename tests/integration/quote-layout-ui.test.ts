@@ -118,6 +118,7 @@ app.whenReady().then(async () => {
     await js(readFileSync(join(__dirname, 'fixture.js'), 'utf8'));
     const ids = await js('Checks.setup()');
     assert.deepEqual((await info()).domOrder, ids);
+    assert.equal(await js('Checks.runBreakdownChecks()'), 'BREAKDOWN_UI_OK');
     const rename = (value) => js('Checks.fill("#quote-title", ' + JSON.stringify(value) + '); document.querySelector("#quote-title").dispatchEvent(new FocusEvent("focusout", { bubbles: true })); Checks.settle()');
     const title = () => js('document.querySelector("#quote-title").value');
     assert.equal(await js('!!document.querySelector("[aria-label=\\"Rinomina preventivo\\"]")'), false, 'no rename pencil');

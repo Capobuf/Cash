@@ -10,9 +10,6 @@ import {
 } from '../../src/domain/model';
 import { FinancialDocuments } from '../../src/renderer/components/FinancialDocuments';
 import { ExportDialog } from '../../src/renderer/components/quotes/ExportDialog';
-import { CostsSettings } from '../../src/renderer/views/ResourcesView';
-import { AppState } from '../../src/renderer/state';
-import { eur } from '../../src/renderer/lib/format';
 
 const selection = vi.hoisted(() => ({
   value: undefined as unknown,
@@ -30,11 +27,6 @@ vi.mock('react', async (original) => {
       return actual.useState(initial);
     },
   };
-});
-vi.mock('@/lib/format', async (original) => {
-  const actual =
-    await original<typeof import('../../src/renderer/lib/format')>();
-  return { ...actual, eur: vi.fn(actual.eur) };
 });
 vi.mock('@/components/ui/dialog', () => {
   const pass = ({ children }: { children: ReactNode }) => children;
@@ -188,30 +180,4 @@ it('keeps provider diagnostics visible inside the export dialog', () => {
   expect(markup).toContain('Esito non verificabile.');
   expect(markup).toContain('Controlla Fatture in Cloud prima di ripetere.');
   expect(markup).toContain('HTTP 500: provider unavailable');
-});
-
-it('passes the exact decimal annual cost total to currency formatting', () => {
-  const doc = createEmptyDocument();
-  doc.businessCosts = [
-    {
-      ...meta(),
-      description: 'Primo costo',
-      monthlyAmount: '0.10',
-      category: 'Servizi',
-    },
-    {
-      ...meta(),
-      description: 'Secondo costo',
-      monthlyAmount: '0.20',
-      category: 'Servizi',
-    },
-  ];
-  renderToStaticMarkup(
-    createElement(CostsSettings, {
-      doc,
-      appState: new AppState(),
-      requestDelete: vi.fn(),
-    }),
-  );
-  expect(eur).toHaveBeenCalledWith('3.60');
 });

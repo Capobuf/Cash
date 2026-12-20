@@ -5,12 +5,15 @@ import {
 } from './bank-expenses';
 import {
   aggregateCollectionsByClient,
-  annualPlannedBusinessCosts,
   calculateFinancialAnalysis,
 } from './financial-analysis';
 import { d, money, percentOut, sumMoney } from './decimal';
 import type { CashDocument } from './model';
-import { accountBalances, calculateRealNeed } from './real-need';
+import {
+  accountBalances,
+  calculateRealNeed,
+  fixedWorkCosts,
+} from './real-need';
 
 export function calculateFiscalReserve(
   total: string | undefined,
@@ -37,7 +40,7 @@ export function calculateFinancialOverview(
         doc.financialSnapshot,
         year,
         doc.profiles.find((profile) => profile.year === year),
-        doc.businessCosts,
+        fixedWorkCosts(doc, today),
         today,
         doc.profiles.find((profile) => profile.year === year + 1),
         doc.settings.fic.company?.id === doc.financialSnapshot.company.id
@@ -178,9 +181,6 @@ export function calculateFinancialOverview(
     collectionsByClient: doc.financialSnapshot
       ? aggregateCollectionsByClient(doc.financialSnapshot, year)
       : [],
-    plannedBusinessCosts:
-      analysis?.plannedBusinessCosts ??
-      annualPlannedBusinessCosts(doc.businessCosts),
     documentedCosts: analysis?.documentedCosts,
     ficPaidCosts: analysis?.paidCosts,
   };

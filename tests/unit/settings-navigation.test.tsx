@@ -65,9 +65,8 @@ function withProfile(year: number, confirmed = false) {
 
 describe('posizione nelle impostazioni', () => {
   it('legge pagine, dettagli e schede storiche', () => {
-    expect(parseSettingsLocation('costs')).toEqual({ page: 'costs' });
     expect(parseSettingsLocation('planning')).toEqual({ page: 'vehicles' });
-    expect(parseSettingsLocation('resources')).toEqual({ page: 'costs' });
+    expect(parseSettingsLocation('resources')).toEqual({ page: 'vehicles' });
     expect(parseSettingsLocation('profiles')).toEqual({ page: 'profiles' });
     expect(
       parseSettingsLocation({ page: 'profiles', profileId: 'p1' }),

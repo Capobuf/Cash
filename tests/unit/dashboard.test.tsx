@@ -15,7 +15,7 @@ import { formatNumber, workdays } from '../../src/renderer/lib/format';
 const fixture = () => {
   const doc = createEmptyDocument();
   const profile = createFiscalPreset2026();
-  Object.assign(profile, { confirmed: true, revenueTarget: '50000.00' });
+  Object.assign(profile, { confirmed: true, desiredMonthlyNet: '3000.00' });
   doc.profiles.push(profile);
   return doc;
 };
@@ -56,7 +56,7 @@ describe('Panoramica iniziale', () => {
 
   it('uses confirmed calculations and shows the hourly reference once in the annual profile', () => {
     const doc = fixture();
-    const result = calculateProfile(doc.profiles[0]!, doc.businessCosts);
+    const result = calculateProfile(doc.profiles[0]!, '0.00');
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const html = render(doc);
@@ -104,7 +104,7 @@ describe('Panoramica iniziale', () => {
   it('reports calculation errors without replacing missing results with zero', () => {
     const doc = fixture();
     doc.profiles[0]!.capacity.clientTimePercentage = '0';
-    const result = calculateProfile(doc.profiles[0]!, []);
+    const result = calculateProfile(doc.profiles[0]!, '0.00');
     expect(result.ok).toBe(false);
     if (result.ok) return;
     const html = render(doc);
@@ -116,7 +116,8 @@ describe('Panoramica iniziale', () => {
 
   it('keeps profile warnings visible above the cessation threshold', () => {
     const doc = fixture();
-    doc.profiles[0]!.revenueTarget = '100000.01';
+    // About 104.000 € of revenue.
+    doc.profiles[0]!.desiredMonthlyNet = '6500.00';
     const html = render(doc);
     expect(html).toContain('Superata la soglia di cessazione');
     expect(html).toContain('Indicazioni sul profilo');

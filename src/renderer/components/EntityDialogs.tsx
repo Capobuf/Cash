@@ -8,7 +8,6 @@ import { parseDecimalInput } from '../../domain/decimal';
 import { coordinatesInput, parseCoordinates } from '../../domain/locations';
 import {
   meta,
-  type BusinessCost,
   type CashDocument,
   type FicClientSnapshot,
   type GeocodingResult,
@@ -47,119 +46,6 @@ interface DialogBaseProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: (id: string) => void;
-}
-
-export function CostDialog({
-  open,
-  onOpenChange,
-  appState,
-  cost,
-}: DialogBaseProps & { appState: AppState; cost?: BusinessCost }) {
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const { get, money } = formReader(event.currentTarget);
-    const amount = parseDecimalInput(money('monthlyAmount'), 2);
-    if (!amount.ok) {
-      appState.setError(amount.error);
-      return;
-    }
-    if (!get('category') || !get('description')) {
-      appState.setError({
-        code: 'VALIDATION',
-        message: 'Completa categoria, descrizione e importo mensile.',
-      });
-      return;
-    }
-    const id = cost?.id ?? meta().id;
-    if (
-      !appState.mutate((document) => {
-        if (cost)
-          Object.assign(
-            document.businessCosts.find((entry) => entry.id === cost.id)!,
-            {
-              category: get('category'),
-              description: get('description'),
-              monthlyAmount: amount.value,
-              updatedAt: new Date().toISOString(),
-            },
-          );
-        else
-          document.businessCosts.push({
-            ...meta(),
-            id,
-            category: get('category'),
-            description: get('description'),
-            monthlyAmount: amount.value,
-          });
-      })
-    )
-      return;
-    onOpenChange(false);
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <form
-          key={cost?.id ?? 'new-cost'}
-          onSubmit={submit}
-          className="contents"
-        >
-          <DialogHeader>
-            <DialogTitle>
-              {cost ? 'Modifica costo' : 'Nuovo costo aziendale'}
-            </DialogTitle>
-            <DialogDescription>
-              Indica il valore medio mensile; Cash calcola il totale annuale.
-            </DialogDescription>
-          </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="cost-category">Categoria</FieldLabel>
-              <Input
-                id="cost-category"
-                name="category"
-                defaultValue={cost?.category}
-                required
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="cost-description">Descrizione</FieldLabel>
-              <Input
-                id="cost-description"
-                name="description"
-                defaultValue={cost?.description}
-                required
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="cost-amount">Importo mensile</FieldLabel>
-              <InputGroup>
-                <InputGroupAddon>
-                  <InputGroupText>€</InputGroupText>
-                </InputGroupAddon>
-                <InputGroupInput
-                  id="cost-amount"
-                  name="monthlyAmount"
-                  defaultValue={moneyInputValue(cost?.monthlyAmount ?? '0.00')}
-                  required
-                />
-              </InputGroup>
-            </Field>
-          </FieldGroup>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-            >
-              Annulla
-            </Button>
-            <Button type="submit">Salva</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 export function SiteDialog({
@@ -550,9 +436,9 @@ export function VehicleDialog({
       <Header>
         <Title>{existing ? 'Modifica veicolo' : 'Nuovo veicolo'}</Title>
         <Description>
-          I costi annuali stimati confluiscono nel costo chilometrico e non
-          vanno duplicati nei costi aziendali. Il nome è anche la categoria
-          principale delle spese reali del veicolo.
+          I costi annuali stimati confluiscono nel costo chilometrico che i
+          preventivi addebitano. Il nome è anche la categoria principale delle
+          spese reali del veicolo, che resta fuori dai costi fissi di lavoro.
         </Description>
       </Header>
       <FieldGroup className="grid grid-cols-2">

@@ -11,7 +11,6 @@ export type View =
 
 export interface DeleteTarget {
   kind:
-    | 'cost'
     | 'vehicle'
     | 'site'
     | 'catalog'

@@ -3,9 +3,9 @@ import {
   isBankDebit,
   isBankExpenseExcluded,
 } from './bank-expenses';
-import { calculateFiscalProjection } from './calculations';
-import { d, money } from './decimal';
-import type { CashDocument, FiscalParameters } from './model';
+import { calculateFiscalProjection, revenueForNet } from './calculations';
+import { d, decimalHours, money } from './decimal';
+import type { CashDocument, FiscalParameters, ProfileSnapshot } from './model';
 
 const monthsBack = (month: string, back: number): string =>
   new Date(
@@ -20,12 +20,13 @@ const monthsBack = (month: string, back: number): string =>
 
 /**
  * What life and work really cost: the included debits, taxes apart, averaged
- * over the complete months before `today` (twelve at most).
+ * over the complete months before `today` (twelve at most). The fixed work
+ * costs leave the vehicles out: quotes charge them per km.
  */
 export function calculateRealNeed(
   doc: Pick<
     CashDocument,
-    'bankExpenses' | 'bankExpenseCategories' | 'bankExpenseRules'
+    'bankExpenses' | 'bankExpenseCategories' | 'bankExpenseRules' | 'vehicles'
   >,
   today: string,
 ) {
@@ -43,11 +44,18 @@ export function calculateRealNeed(
   const categories = new Map(
     doc.bankExpenseCategories.map((category) => [category.id, category]),
   );
+  const vehicleCategories = new Set(
+    doc.vehicles.map((vehicle) => vehicle.categoryId),
+  );
   const isBusiness = (id: string) => {
     const category = categories.get(id);
+    const parent = category?.parentId
+      ? categories.get(category.parentId)
+      : undefined;
     return Boolean(
-      category?.business ||
-      (category?.parentId && categories.get(category.parentId)?.business),
+      (category?.business || parent?.business) &&
+      !vehicleCategories.has(id) &&
+      !vehicleCategories.has(parent?.id),
     );
   };
   let total = d(0);
@@ -74,14 +82,15 @@ export function calculateRealNeed(
     monthly: money(total.div(months.size)),
     annual: money(total.div(months.size).mul(12)),
     businessMonthly: money(business.div(months.size)),
-    /** Only once a category is marked as work: until then the planned costs stand. */
-    businessAnnual: doc.bankExpenseCategories.some(
-      (category) => category.business,
-    )
-      ? money(business.div(months.size).mul(12))
-      : undefined,
+    businessAnnual: money(business.div(months.size).mul(12)),
   };
 }
+
+/** The fixed work costs of a year, from the accounts; none without a complete month. */
+export const fixedWorkCosts = (
+  doc: Parameters<typeof calculateRealNeed>[0],
+  today: string,
+): string => calculateRealNeed(doc, today)?.businessAnnual ?? '0.00';
 
 export type RealNeed = NonNullable<ReturnType<typeof calculateRealNeed>>;
 
@@ -92,41 +101,52 @@ export function calculateBreakEven(
   clientMinutes: number,
 ) {
   if (clientMinutes <= 0) return undefined;
-  let revenue = d(annualNeed);
-  // Taxes grow slower than revenue, so need + taxes(revenue) converges.
-  for (let step = 0; step < 40; step++) {
-    const projection = calculateFiscalProjection(money(revenue), fiscal);
-    if (!projection.ok) return undefined;
-    revenue = d(annualNeed).plus(projection.value.totalToReserve);
-  }
+  const revenue = revenueForNet(annualNeed, fiscal);
+  if (!revenue.ok) return undefined;
   return {
-    revenue: money(revenue),
-    hourly: money(revenue.div(clientMinutes).mul(60)),
+    revenue: revenue.value,
+    hourly: money(d(revenue.value).div(clientMinutes).mul(60)),
   };
 }
 
-/** What a price leaves in the pocket: after its own expenses, contributions and tax. */
-export function calculatePocket(
+/** Where a price goes: contributions, tax, the job's own expenses, its hours'
+ * share of the fixed work costs and what is left, against the desired net. */
+export function priceBreakdown(
   price: string,
   expenses: string | undefined,
-  fiscal: FiscalParameters,
-  monthlyNeed?: string,
+  minutes: number | undefined,
+  snapshot: Pick<ProfileSnapshot, 'fiscal' | 'netHourly' | 'fixedCostsHourly'>,
 ) {
-  const projection = calculateFiscalProjection(price, fiscal);
+  const projection = calculateFiscalProjection(price, snapshot.fiscal);
   if (!projection.ok) return undefined;
-  const net = d(price)
-    .minus(projection.value.totalToReserve)
-    .minus(expenses ?? 0);
+  const hours = decimalHours(minutes ?? 0);
+  const fixedCosts = money(hours.mul(snapshot.fixedCostsHourly));
   return {
-    taxes: projection.value.totalToReserve,
-    net: money(net),
-    /** Weeks of real need the net covers. */
-    weeks:
-      monthlyNeed && d(monthlyNeed).gt(0)
-        ? net.div(d(monthlyNeed).mul(12).div(52)).toFixed(1)
-        : undefined,
+    price,
+    minutes: minutes ?? 0,
+    // How each part is reached, for the reader who asks.
+    profitabilityCoefficient: snapshot.fiscal.profitabilityCoefficient,
+    forfaitIncome: projection.value.forfaitIncome,
+    contributionRate: snapshot.fiscal.contributionRate,
+    taxBase: projection.value.taxBase,
+    effectiveTaxRate: projection.value.effectiveTaxRate,
+    fixedCostsHourly: snapshot.fixedCostsHourly,
+    netHourly: snapshot.netHourly,
+    contributions: projection.value.contributions,
+    substituteTax: projection.value.substituteTax,
+    expenses: money(expenses ?? 0),
+    fixedCosts,
+    left: money(
+      d(price)
+        .minus(projection.value.totalToReserve)
+        .minus(expenses ?? 0)
+        .minus(fixedCosts),
+    ),
+    target: money(hours.mul(snapshot.netHourly)),
   };
 }
+
+export type PriceBreakdown = NonNullable<ReturnType<typeof priceBreakdown>>;
 
 /** Each declared balance plus every movement booked on the account after its day. */
 export function accountBalances(

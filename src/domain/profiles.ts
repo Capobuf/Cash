@@ -4,7 +4,6 @@ import {
   meta,
   nowIso,
   ok,
-  type BusinessCost,
   type EconomicProfile,
   type Result,
 } from './model';
@@ -40,14 +39,14 @@ export function saveProfileRevision(
 
 export function confirmProfile(
   profile: EconomicProfile,
-  costs: BusinessCost[],
+  fixedAnnualCosts: string,
 ): Result<EconomicProfile> {
   const candidate = {
     ...structuredClone(profile),
     confirmed: true,
     updatedAt: nowIso(),
   };
-  const validation = calculateProfile(candidate, costs);
+  const validation = calculateProfile(candidate, fixedAnnualCosts);
   if (!validation.ok) return validation;
   return ok(candidate);
 }

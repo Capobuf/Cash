@@ -7,7 +7,6 @@ import {
   MapPin,
   Settings2,
   ShieldCheck,
-  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import type { CashDocument } from '../domain/model';
@@ -22,7 +21,6 @@ export const settingsGroups = [
 export type SettingsPage =
   | 'overview'
   | 'profiles'
-  | 'costs'
   | 'vehicles'
   | 'sites'
   | 'bank-accounts'
@@ -62,11 +60,6 @@ export const settingsPages: Record<SettingsPage, SettingsDestination> = {
     icon: CalendarRange,
     group: 'Attività professionale',
   },
-  costs: {
-    label: 'Costi aziendali',
-    icon: Wallet,
-    group: 'Attività professionale',
-  },
   vehicles: {
     label: 'Veicoli e trasferte',
     icon: CarFront,
@@ -99,7 +92,7 @@ const views: readonly View[] = [
 /** Destinations of the former tabs, for callers that still name them. */
 const legacyTabs: Record<string, SettingsLocation> = {
   planning: { page: 'vehicles' },
-  resources: { page: 'costs' },
+  resources: { page: 'vehicles' },
 };
 
 const record = (value: unknown): Record<string, unknown> | undefined =>

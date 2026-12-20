@@ -18,6 +18,10 @@ import {
   closeArchive,
 } from '../../src/native/persistence';
 import { listLocalCopies } from '../../src/native/safety-copies';
+import type { Rates } from '../../src/domain/calculations';
+
+// Expenses at face value: these tests are about time and partial data.
+const rate = (hourly: string): Rates => ({ hourly, expenseFactor: '1' });
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -47,9 +51,9 @@ describe('obiettivi prestazionali MVP', () => {
         },
       ],
     }));
-    calculateQuote(items, '80.00');
+    calculateQuote(items, rate('80.00'));
     const started = performance.now();
-    for (let run = 0; run < 10; run++) calculateQuote(items, '80.00');
+    for (let run = 0; run < 10; run++) calculateQuote(items, rate('80.00'));
     const elapsed = (performance.now() - started) / 10;
     expect(elapsed).toBeLessThan(100);
   });
@@ -59,11 +63,9 @@ describe('obiettivi prestazionali MVP', () => {
     directories.push(dir);
     const path = join(dir, 'Cash.sqlite');
     const document = createEmptyDocument();
-    document.businessCosts.push({
+    document.sites.push({
       ...meta(),
-      category: 'Dati',
-      description: `Archivio ${'x'.repeat(10 * 1024 * 1024)}`,
-      monthlyAmount: '0.00',
+      name: `Archivio ${'x'.repeat(10 * 1024 * 1024)}`,
     });
     const created = await createArchive(path, document);
     if (!created.ok) throw new Error(created.error.message);

@@ -17,7 +17,7 @@ import {
   removeQuoteItem,
   orderedQuoteItems,
 } from '../../src/domain/quote-layout';
-import { calculateQuote } from '../../src/domain/calculations';
+import { calculateQuote, snapshotRates } from '../../src/domain/calculations';
 import { cashDocumentSchema } from '../../src/domain/schema';
 import { AppState } from '../../src/renderer/state';
 import { useAppState } from '../../src/renderer/hooks/use-app-state';
@@ -97,9 +97,9 @@ export async function setup(empty = false) {
   rootQuoteId = quote.id;
   const profile = createFiscalPreset2026();
   profile.confirmed = true;
-  profile.revenueTarget = '50000.00';
+  profile.desiredMonthlyNet = '3000.00';
   doc.profiles.push(profile);
-  const snapshot = snapshotProfile(profile, []);
+  const snapshot = snapshotProfile(profile, '0.00');
   if (!snapshot.ok) throw new Error(snapshot.error.message);
   quote.profileId = profile.id;
   quote.profileSnapshot = snapshot.value;
@@ -186,7 +186,7 @@ export async function setup(empty = false) {
     cashDocumentSchema.parse(doc).quotes[0]!.items,
   );
   originalTotal = JSON.stringify(
-    calculateQuote(quote.items, quote.profileSnapshot.hourlyTarget),
+    calculateQuote(quote.items, snapshotRates(quote.profileSnapshot)),
   );
   state.acceptNativeSession({
     path: 'test.sqlite',
@@ -211,7 +211,7 @@ export function info() {
     unchangedItems: JSON.stringify(quote.items) === originalItems,
     unchangedTotal:
       JSON.stringify(
-        calculateQuote(quote.items, quote.profileSnapshot?.hourlyTarget),
+        calculateQuote(quote.items, snapshotRates(quote.profileSnapshot)),
       ) === originalTotal,
     domOrder: [...document.querySelectorAll('[data-quote-item]')].map(
       (element) => element.getAttribute('data-quote-item'),
@@ -445,6 +445,54 @@ export async function runExportComposerChecks() {
   );
   await click('Indietro');
   return 'EXPORT_COMPOSER_UI_OK';
+}
+
+/** The parts of the chosen price open their explanation, from the legend or the bar. */
+export async function runBreakdownChecks() {
+  const assert = (condition: unknown, message: string) => {
+    if (!condition) throw new Error(message);
+  };
+  const part = (label: string) =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Parti del prezzo scelto"] button',
+      ),
+    ].find((button) => button.textContent?.startsWith(label))!;
+  const detail = () =>
+    document.querySelector('[data-quote-breakdown-detail]')?.textContent ?? '';
+  assert(part('Contributi INPS'), 'price parts missing');
+  assert(
+    document
+      .querySelector('[aria-label="Parti del prezzo scelto"] button')
+      ?.textContent?.startsWith('Resta a te'),
+    'revenue is not the first part',
+  );
+  assert(!detail(), 'a part is open before any selection');
+  part('Contributi INPS').click();
+  await settle();
+  assert(
+    part('Contributi INPS').getAttribute('aria-pressed') === 'true',
+    'selected part not pressed',
+  );
+  assert(
+    detail().includes('Reddito forfettario'),
+    'contributions not explained',
+  );
+  const bar = document.querySelectorAll<HTMLElement>(
+    '[data-quote-breakdown-bar] > span',
+  );
+  // Revenue comes first, the outflows after it.
+  bar[0]!.click();
+  await settle();
+  assert(detail().includes('Obiettivo'), 'the bar does not select its part');
+  assert(
+    part('Contributi INPS').getAttribute('aria-pressed') === 'false',
+    'two parts selected at once',
+  );
+  part('Resta a te').click();
+  await settle();
+  assert(!detail(), 'selecting the open part again does not close it');
+  return 'BREAKDOWN_UI_OK';
 }
 
 export async function runQuickEntryChecks() {

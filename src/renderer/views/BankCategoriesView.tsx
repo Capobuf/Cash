@@ -511,8 +511,9 @@ export function BankCategoriesView({
                 >
                   Le uscite di questa categoria
                   {editing?.parentId ? '' : ' e delle sue sottocategorie'} sono
-                  costi dell’attività: la loro media sostituisce i costi
-                  aziendali pianificati nei profili annuali.
+                  costi fissi dell’attività: la loro media entra nella tariffa
+                  oraria dei profili annuali. Le categorie dei veicoli restano
+                  fuori, perché i preventivi le addebitano a km.
                 </p>
                 {businessByParent ? (
                   <p className="text-sm text-muted-foreground">

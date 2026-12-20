@@ -39,14 +39,6 @@ export function comprehensiveDocument(): CashDocument {
     { kind: 'specific', name: 'Chiusura', date: '2026-12-24' },
   ];
   document.profiles = [profile];
-  document.businessCosts = [
-    {
-      ...meta(),
-      category: 'Software',
-      description: 'Suite',
-      monthlyAmount: '99.00',
-    },
-  ];
   const vehicle = {
     ...meta(),
     name: 'Auto',
@@ -208,11 +200,10 @@ export function comprehensiveDocument(): CashDocument {
         sourceId: profile.id,
         year: profile.year,
         revision: profile.revision,
-        revenueTarget: '85000.00',
-        specificAnnualExpenses: '0.00',
-        revenueFromTime: '85000.00',
         availableClientMinutes: 60000,
         hourlyTarget: '85.000000',
+        netHourly: '63.84',
+        fixedCostsHourly: '1.00',
         fiscal: structuredClone(profile.fiscal),
       },
       client: { ...site.client, vatNumber: '' },

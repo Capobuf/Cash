@@ -3,14 +3,9 @@ import { MoreHorizontal, Plus, Star } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { summarizeBankExpenses } from '../../domain/bank-expenses';
 import { calculateVehicleCost } from '../../domain/calculations';
-import { annualPlannedBusinessCosts } from '../../domain/financial-analysis';
 import { coordinatesInput } from '../../domain/locations';
 import type { CashDocument, Vehicle } from '../../domain/model';
-import {
-  CostDialog,
-  SiteDialog,
-  VehicleDialog,
-} from '@/components/EntityDialogs';
+import { SiteDialog, VehicleDialog } from '@/components/EntityDialogs';
 import {
   SettingsPageFrame,
   SettingsPageHeader,
@@ -20,7 +15,6 @@ import {
   SettingsStatus,
 } from '@/components/settings/SettingsLayout';
 import { Amount } from '@/components/Amount';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -46,7 +40,7 @@ import type { SettingsLocation } from '../settings-navigation';
 import type { AppState } from '../state';
 import type { DeleteTarget } from '../types';
 
-type Editor = { kind: 'cost' | 'vehicle' | 'site'; id?: string } | null;
+type Editor = { kind: 'vehicle' | 'site'; id?: string } | null;
 
 interface ResourceProps {
   doc: CashDocument;
@@ -65,103 +59,6 @@ function vehicleCostInputs(vehicle: Vehicle, territory?: string): string {
     vehicle.annualTax,
     vehicle.annualMaintenance,
   ]);
-}
-
-/** Impostazioni → Costi aziendali. */
-export function CostsSettings({ doc, appState, requestDelete }: ResourceProps) {
-  const [editor, setEditor] = useState<Editor>(null);
-  const annualCosts = annualPlannedBusinessCosts(doc.businessCosts);
-  const newCost = (
-    <Button onClick={() => setEditor({ kind: 'cost' })}>
-      <Plus />
-      Nuovo costo
-    </Button>
-  );
-  return (
-    <SettingsPageFrame width="wide">
-      <SettingsPageHeader
-        title="Costi aziendali"
-        description="Costi ricorrenti dell’attività: i profili annuali li usano per calcolare il valore da generare."
-        actions={newCost}
-      />
-      {doc.businessCosts.length ? (
-        <section aria-label="Elenco dei costi" className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">
-            Totale annuale:{' '}
-            <strong className="font-semibold text-foreground tabular-nums">
-              {eur(annualCosts)}
-            </strong>
-          </p>
-          <DataTable
-            preferencesKey="business-costs"
-            data={doc.businessCosts}
-            getRowKey={(cost) => cost.id}
-            emptyMessage="Nessun risultato."
-            columns={[
-              {
-                id: 'category',
-                header: 'Categoria',
-                value: (cost) => cost.category,
-                cell: (cost) => (
-                  <Badge variant="secondary">{cost.category}</Badge>
-                ),
-              },
-              {
-                id: 'description',
-                header: 'Descrizione',
-                value: (cost) => cost.description,
-                cell: (cost) => cost.description,
-              },
-              {
-                id: 'monthly',
-                header: 'Mensile',
-                value: (cost) => Number(cost.monthlyAmount),
-                cell: (cost) => eur(cost.monthlyAmount),
-              },
-              {
-                id: 'actions',
-                header: 'Azioni',
-                value: () => undefined,
-                sortable: false,
-                configurable: false,
-                cell: (cost) => (
-                  <RowMenu
-                    label={cost.description}
-                    onEdit={() => setEditor({ kind: 'cost', id: cost.id })}
-                    onDelete={() =>
-                      requestDelete({
-                        kind: 'cost',
-                        id: cost.id,
-                        label: cost.description,
-                      })
-                    }
-                  />
-                ),
-              },
-            ]}
-          />
-        </section>
-      ) : (
-        <EmptyList
-          title="Nessun costo aziendale"
-          description="Aggiungi i costi ricorrenti, come software, affitto o consulenze."
-          action={newCost}
-        />
-      )}
-      <CostDialog
-        open={editor?.kind === 'cost'}
-        onOpenChange={(open) => {
-          if (!open) setEditor(null);
-        }}
-        appState={appState}
-        cost={
-          editor?.kind === 'cost'
-            ? doc.businessCosts.find((entry) => entry.id === editor.id)
-            : undefined
-        }
-      />
-    </SettingsPageFrame>
-  );
 }
 
 /** Impostazioni → Veicoli e trasferte, with the fuel region they depend on. */
@@ -255,7 +152,7 @@ export function VehiclesSettings({
       />
       <SettingsSection
         title="Veicoli"
-        description="Il predefinito viene proposto soltanto nelle nuove trasferte. Assicurazione, bollo e manutenzione stimati non vanno duplicati nei costi aziendali. Ogni veicolo è anche una categoria principale delle spese: le sue sottocategorie si aggiungono in Categorie, e le spese reali restano separate dal costo/km."
+        description="Il predefinito viene proposto soltanto nelle nuove trasferte. Assicurazione, bollo e manutenzione stimati formano il costo/km che i preventivi addebitano. Ogni veicolo è anche una categoria principale delle spese: le sue sottocategorie si aggiungono in Categorie, e le spese reali restano fuori dai costi fissi di lavoro."
       >
         {doc.vehicles.length ? (
           <DataTable
