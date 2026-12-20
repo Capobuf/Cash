@@ -22,6 +22,20 @@ const api: CashNativeApi = {
       return () => ipcRenderer.removeListener(IPC.backupChanged, wrapped);
     },
   },
+  shared: {
+    getState: () => ipcRenderer.invoke(IPC.sharedState),
+    selectFolder: () => ipcRenderer.invoke(IPC.sharedSelectFolder),
+    sync: () => ipcRenderer.invoke(IPC.sharedSync),
+    disable: () => ipcRenderer.invoke(IPC.sharedDisable),
+    onState: (listener) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        state: Parameters<typeof listener>[0],
+      ) => listener(state);
+      ipcRenderer.on(IPC.sharedChanged, wrapped);
+      return () => ipcRenderer.removeListener(IPC.sharedChanged, wrapped);
+    },
+  },
   database: {
     getState: () => ipcRenderer.invoke(IPC.databaseState),
     copyDiagnostics: () => ipcRenderer.invoke(IPC.diagnosticsCopy),

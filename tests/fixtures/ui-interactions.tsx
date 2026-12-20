@@ -168,6 +168,10 @@ export async function runUiChecks() {
           }),
       },
       database: { onState: () => () => {} },
+      shared: {
+        getState: async () => ok({ folder: null, status: 'off', strays: [] }),
+        onState: () => () => {},
+      },
       archive: {
         openLast: () => opening.promise,
         create: async () => {

@@ -18,12 +18,13 @@ import { readBankStatement } from './bank-expense-import';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { release } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import {
   createEmptyDocument,
   err,
   ok,
   type CashDocument,
+  type CashError,
   type Coordinates,
   type Fuel,
   type Result,
@@ -75,6 +76,7 @@ import {
   type FicLinkServices,
 } from './fic-link';
 import { readPreferences, setFicClientId } from './preferences';
+import { sharedProblem, type SharedOutcome } from './shared-archive';
 import {
   calculateRoute,
   reverseCoordinates,
@@ -98,6 +100,9 @@ let closingApproved = false;
 let closePromptOpen = false;
 let backupClosePromptOpen = false;
 let shuttingDown = false;
+let sharedClosePending = false;
+let sharedReleased = false;
+let sharedFlowActive = false;
 const smokeArgument = process.argv.find((argument) =>
   argument.startsWith('--cash-storage-smoke='),
 );
@@ -112,9 +117,14 @@ const db = new DatabaseManager({
   defaultBackupDestination: process.env.LOCALAPPDATA
     ? join(process.env.LOCALAPPDATA, 'Cash', 'Backups')
     : '',
-  closing: () => backupClosePromptOpen || closePromptOpen || shuttingDown,
+  closing: () =>
+    backupClosePromptOpen ||
+    closePromptOpen ||
+    shuttingDown ||
+    sharedClosePending,
   changed: (state) => send(IPC.databaseChanged, state),
   backupChanged: (state) => send(IPC.backupChanged, state),
+  sharedChanged: (state) => send(IPC.sharedChanged, state),
   reloaded: (session) => send(IPC.appArchiveReloaded, session),
 });
 const hasSingleInstanceLock = smokeArgument
@@ -170,7 +180,156 @@ async function selectOpen() {
   });
   if (choice.canceled || !choice.filePaths[0])
     return err({ code: 'CANCELLED', message: 'Apertura annullata.' });
+  const managed = await managedLocation(choice.filePaths[0]);
+  if (managed) return err(managed);
   return openExisting(choice.filePaths[0]);
+}
+/** Copies Cash manages (backups, the shared copy) never become the working archive. */
+async function managedLocation(path: string): Promise<CashError | null> {
+  const preferences = await readPreferences();
+  if (!preferences.ok) return preferences.error;
+  const inside = (folder?: string) => {
+    if (!folder) return false;
+    const rest = relative(folder, path);
+    return Boolean(rest) && !rest.startsWith('..') && !isAbsolute(rest);
+  };
+  return inside(preferences.value.backup?.destination) ||
+    inside(preferences.value.shared?.folder)
+    ? {
+        code: 'VALIDATION',
+        source: 'archive',
+        message:
+          'Questo file è nella cartella dei backup o dell’archivio condiviso su Google Drive: non può diventare l’archivio di lavoro.',
+        action:
+          'Per usarne il contenuto scegli Ripristina dati; per il nuovo archivio scegli una cartella locale.',
+      }
+    : null;
+}
+
+const date = (value: string) => new Date(value).toLocaleString('it-IT');
+function ask(options: Electron.MessageBoxOptions) {
+  return window && !window.isDestroyed()
+    ? dialog.showMessageBox(window, options)
+    : dialog.showMessageBox(options);
+}
+async function askWait(
+  outcome: SharedOutcome,
+): Promise<'retry' | 'force' | 'upload' | 'cancel'> {
+  const { decision, note } = outcome;
+  if (decision.action !== 'wait') return 'cancel';
+  const missing = decision.reason === 'missing';
+  const canUpload =
+    missing && Boolean(db.current?.document && !db.current.readOnly);
+  const answers: Array<'retry' | 'force' | 'upload' | 'cancel'> = missing
+    ? canUpload
+      ? ['retry', 'upload', 'cancel']
+      : ['retry', 'cancel']
+    : ['retry', 'force', 'cancel'];
+  const labels = {
+    retry: 'Riprova',
+    force: 'Continua comunque',
+    upload: 'Carica la copia di questo computer',
+    cancel: 'Annulla',
+  };
+  const choice = await ask({
+    type: 'warning',
+    title: 'Archivio condiviso su Google Drive',
+    message: sharedProblem(outcome).message,
+    detail:
+      decision.reason === 'in-use'
+        ? 'Se su quel computer hai già chiuso Cash, Google Drive potrebbe non aver ancora sincronizzato: attendi qualche istante e riprova.\n\nScegli “Continua comunque” solo se Cash è chiuso sull’altro computer, per esempio perché si è bloccato: se lavorano entrambi, dovrai scegliere quale versione tenere.'
+        : decision.reason === 'syncing'
+          ? `L’ultima versione è stata salvata su ${note?.computer ?? 'un altro computer'}${note ? ` il ${date(note.at)}` : ''}. Attendi che Google Drive per desktop completi la sincronizzazione, poi riprova.`
+          : 'Il file Cash.sqlite non è nella cartella condivisa: Google Drive per desktop potrebbe non averlo ancora scaricato. Attendi la sincronizzazione, poi riprova.',
+    buttons: answers.map((answer) => labels[answer]),
+    defaultId: 0,
+    cancelId: answers.length - 1,
+  });
+  return answers[choice.response] ?? 'cancel';
+}
+async function askKeep(
+  outcome: SharedOutcome,
+): Promise<'drive' | 'local' | null> {
+  const local = db.current?.document?.updatedAt;
+  const choice = await ask({
+    type: 'question',
+    title: 'Versioni diverse',
+    message: sharedProblem(outcome).message,
+    detail: `Google Drive: salvata${outcome.note ? ` da ${outcome.note.computer}` : ''}${outcome.sharedUpdatedAt ? ` il ${date(outcome.sharedUpdatedAt)}` : ''}.\nQuesto computer: ${local ? `salvata il ${date(local)}` : 'nessun archivio'}.\n\nScegli quale tenere. L’altra non viene persa: resta tra le copie di sicurezza in Impostazioni → Dati e backup.`,
+    buttons: [
+      'Tieni la versione di Google Drive',
+      'Tieni la versione di questo computer',
+      'Decidi dopo',
+    ],
+    defaultId: 2,
+    cancelId: 2,
+  });
+  return choice.response === 0
+    ? 'drive'
+    : choice.response === 1
+      ? 'local'
+      : null;
+}
+/** Synchronizes with Google Drive and asks the user whatever needs a choice. */
+async function sharedFlow(): Promise<void> {
+  if (sharedFlowActive) return;
+  sharedFlowActive = true;
+  let pulled = false;
+  try {
+    let ignoreNote = false;
+    for (;;) {
+      const result = await db.shared.sync({ ignoreNote });
+      if (!result.ok) {
+        const choice = await ask({
+          type: 'error',
+          title: 'Archivio condiviso su Google Drive',
+          message: result.error.message,
+          detail: `${result.error.action ?? ''}\n\nFinché non sincronizzi, Cash usa l’archivio di questo computer.`,
+          buttons: ['Riprova', 'Continua senza sincronizzare'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (choice.response === 0) continue;
+        return;
+      }
+      pulled ||= Boolean(result.value.pulled);
+      const { decision } = result.value;
+      if (decision.action === 'choose') {
+        const keep = await askKeep(result.value);
+        if (keep) {
+          const resolved = await db.shared.resolve(keep);
+          pulled ||= resolved.ok && Boolean(resolved.value.pulled);
+        }
+        return;
+      }
+      if (decision.action !== 'wait') return;
+      const answer = await askWait(result.value);
+      if (answer === 'upload') {
+        await db.shared.resolve('local');
+        return;
+      }
+      if (answer === 'cancel') return;
+      ignoreNote ||= answer === 'force';
+    }
+  } finally {
+    sharedFlowActive = false;
+    // Only a download replaces the renderer's session: its pending edits are never dropped otherwise.
+    if (pulled && db.current) send(IPC.appArchiveReloaded, db.current);
+  }
+}
+/** Every few minutes: publishes saved changes while this computer holds the archive. */
+async function sharedTick(): Promise<void> {
+  if (!db.shared.held || db.operation || sharedFlowActive || shuttingDown)
+    return;
+  const result = await db.shared.sync();
+  // Another computer took over, or the copies diverged: the hold is gone, ask once.
+  if (
+    result.ok &&
+    !db.shared.held &&
+    (result.value.decision.action === 'wait' ||
+      result.value.decision.action === 'choose')
+  )
+    await sharedFlow();
 }
 function openExisting(path: string) {
   return db.exclusive('open', async () => {
@@ -278,6 +437,24 @@ function registerHandlers(): void {
     db.backups.verify(id),
   );
   ipcMain.handle(IPC.databaseState, () => ok(db.state));
+  ipcMain.handle(IPC.sharedState, () => db.shared.refresh());
+  ipcMain.handle(IPC.sharedSelectFolder, async () => {
+    const choice = await dialog.showOpenDialog({
+      title: 'Cartella di Google Drive per l’archivio condiviso',
+      properties: ['openDirectory'],
+    });
+    if (choice.canceled || !choice.filePaths[0])
+      return err({ code: 'CANCELLED', message: 'Selezione annullata.' });
+    const selected = await db.shared.selectFolder(choice.filePaths[0]);
+    if (!selected.ok) return selected;
+    await sharedFlow();
+    return ok(db.shared.snapshot);
+  });
+  ipcMain.handle(IPC.sharedSync, async () => {
+    await sharedFlow();
+    return ok(db.shared.snapshot);
+  });
+  ipcMain.handle(IPC.sharedDisable, () => db.shared.disable());
   ipcMain.handle(IPC.diagnosticsCopy, async () => {
     clipboard.writeText(await diagnostics());
     return ok(undefined);
@@ -391,10 +568,13 @@ function registerHandlers(): void {
     const preferences = await readPreferences();
     if (!preferences.ok) return preferences;
     const path = preferences.value.lastArchivePath;
-    if (!path) return { ok: true, value: null };
-    const result = await openExisting(path);
-    if (!result.ok && result.error.code === 'FILE_NOT_FOUND') return ok(null);
-    return result;
+    if (path) {
+      const result = await openExisting(path);
+      if (!result.ok && result.error.code !== 'FILE_NOT_FOUND') return result;
+    }
+    // Before any edit: take the newer copy from Drive, or learn who holds it.
+    if (preferences.value.shared) await sharedFlow();
+    return ok(db.current);
   });
   ipcMain.handle(IPC.archiveCreate, (_event, document: CashDocument) =>
     db.exclusive('open', async () => {
@@ -405,6 +585,8 @@ function registerHandlers(): void {
       });
       if (choice.canceled || !choice.filePath)
         return err({ code: 'CANCELLED', message: 'Creazione annullata.' });
+      const managed = await managedLocation(choice.filePath);
+      if (managed) return err(managed);
       const result = await createArchive(
         choice.filePath,
         document ?? createEmptyDocument(),
@@ -1014,12 +1196,41 @@ async function createWindow(): Promise<void> {
       }
       return;
     }
-    if (!db.dirty || closingApproved) return;
-    event.preventDefault();
-    if (!closePromptOpen) {
-      closePromptOpen = true;
-      window?.webContents.send(IPC.appCloseRequested);
+    if (db.dirty && !closingApproved) {
+      event.preventDefault();
+      if (!closePromptOpen) {
+        closePromptOpen = true;
+        window?.webContents.send(IPC.appCloseRequested);
+      }
+      return;
     }
+    // Last step: the saved state goes to Google Drive and the archive is freed.
+    if (sharedReleased || !db.shared.held) return;
+    event.preventDefault();
+    if (sharedClosePending) return;
+    sharedClosePending = true;
+    void db.shared
+      .release()
+      .then(async (result) => {
+        if (!result.ok) {
+          const choice = await dialog.showMessageBox(createdWindow, {
+            type: 'warning',
+            title: 'Google Drive non aggiornato',
+            message: result.error.message,
+            detail: `${result.error.action ?? ''}\n\nSe chiudi ora, l’ultima versione resta solo su questo computer.`,
+            buttons: ['Resta in Cash', 'Chiudi comunque'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (choice.response === 0) return;
+        }
+        sharedReleased = true;
+        shuttingDown = true;
+        createdWindow.close();
+      })
+      .finally(() => {
+        sharedClosePending = false;
+      });
   });
 }
 
@@ -1061,6 +1272,7 @@ else {
     });
     setInterval(() => void detectExternalChange(), 30_000);
     setInterval(() => void db.backups.check(), 15 * 60_000);
+    setInterval(() => void sharedTick(), 2 * 60_000);
     powerMonitor.on('resume', () => void db.backups.check());
   });
   app.on('will-quit', () => closeAllArchives());

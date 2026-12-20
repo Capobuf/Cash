@@ -6,6 +6,7 @@ import { settingsLocationKey } from '../settings-navigation';
 import {
   ChevronDown,
   ClipboardCopy,
+  Cloud,
   FolderOpen,
   History,
   Plus,
@@ -207,6 +208,20 @@ export function Onboarding({ appState }: { appState: AppState }) {
               >
                 <FolderOpen />
                 {blocked ? 'Apri un altro archivio' : 'Apri archivio'}
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void window.cash.shared.selectFolder().then((result) => {
+                    if (!result.ok && result.error.code !== 'CANCELLED')
+                      appState.setError(result.error);
+                  })
+                }
+              >
+                <Cloud />
+                Usa archivio su Google Drive
               </Button>
             </CardContent>
             <CardFooter className="justify-between gap-2">

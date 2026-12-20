@@ -25,7 +25,13 @@ import {
   restoreArchiveCopy,
   waitForArchiveSaves,
 } from './persistence';
-import { readPreferences, rememberArchive } from './preferences';
+import {
+  readPreferences,
+  rememberArchive,
+  updatePreferences,
+} from './preferences';
+import { SharedArchive } from './shared-archive';
+import type { SharedState } from '../shared/shared-archive';
 import { STORAGE_VERSION } from './sqlite-document';
 
 const waiting: Record<DatabaseOperation, string> = {
@@ -51,6 +57,7 @@ export class DatabaseManager {
   current: ArchiveSession | null = null;
   dirty = false;
   readonly backups: BackupManager;
+  readonly shared: SharedArchive;
   operation: DatabaseOperation | null = null;
   private saves = 0;
   private phase: DatabasePhase = 'initializing';
@@ -64,6 +71,7 @@ export class DatabaseManager {
       closing(): boolean;
       changed(state: DatabaseState): void;
       backupChanged(state: BackupState): void;
+      sharedChanged?(state: SharedState): void;
       /** The active archive changed under the renderer. */
       reloaded(session: ArchiveSession): void;
     },
@@ -77,6 +85,26 @@ export class DatabaseManager {
       changed: services.backupChanged,
       localWarnings: () =>
         this.current ? archiveWarnings(this.current.path) : [],
+    });
+    this.shared = new SharedArchive({
+      current: () => this.current,
+      dirty: () => this.dirty,
+      stagingRoot: join(services.userData, 'shared-staging'),
+      readConfig: async () => {
+        const preferences = await readPreferences();
+        return preferences.ok
+          ? ok(preferences.value.shared ?? null)
+          : preferences;
+      },
+      writeConfig: (shared) =>
+        updatePreferences({ shared: shared ?? undefined }),
+      // The restore flow: verified staging, safety copy of the replaced data.
+      pull: (path) =>
+        this.restore(
+          async () => ok(path),
+          async () => true,
+        ),
+      changed: (state) => services.sharedChanged?.(state),
     });
   }
 

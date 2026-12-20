@@ -23,7 +23,7 @@ export interface BackupEntry {
   id: string;
   path: string;
   kind: CopyKind;
-  reason?: 'session' | 'migration' | 'restore' | 'quarantine';
+  reason?: 'session' | 'migration' | 'restore' | 'drive' | 'quarantine';
   completedAt: string;
   documentId?: string;
   revision?: number;
