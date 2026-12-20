@@ -49,7 +49,7 @@ describe('coordinatore autosalvataggio', () => {
         code: 'SCHEMA_NEWER',
         message:
           'Per aprire questo archivio serve una versione più recente di Cash',
-        action: expect.stringContaining('Verifica gli aggiornamenti'),
+        action: expect.stringContaining('Aggiorna Cash'),
         details: expect.arrayContaining([archive.path]),
       });
       const mutation = vi.fn();
