@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 15;
+export const CURRENT_SCHEMA_VERSION = 16;
 
 export interface EntityMeta {
   id: string;
@@ -119,6 +119,9 @@ export interface Vehicle extends EntityMeta {
   annualInsurance: DecimalString;
   annualTax: DecimalString;
   annualMaintenance: DecimalString;
+  /** Its principal expense category, named after it: what it really costs,
+   * apart from the estimates above that make the cost per km. */
+  categoryId?: string;
 }
 
 export interface FicClientRef {

@@ -351,7 +351,7 @@ export function DeleteDialog({
             {target?.kind === 'item'
               ? `La voce “${target.label ?? 'senza nome'}” verrà eliminata definitivamente dal preventivo.`
               : target?.label
-                ? `“${target.label}” verrà eliminato dall’archivio.`
+                ? `“${target.label}” verrà eliminato dall’archivio.${target.kind === 'vehicle' ? ' La sua categoria di spesa e i movimenti restano.' : ''}`
                 : 'L’operazione aggiornerà l’archivio corrente.'}
           </AlertDialogDescription>
         </AlertDialogHeader>

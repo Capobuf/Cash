@@ -23,6 +23,10 @@ import {
   type LegacyQuoteItem,
   type LegacyTemplateItem,
 } from '../../src/domain/legacy-templates';
+import {
+  linkVehicleCategory,
+  prepareVehicleCategory,
+} from '../../src/domain/bank-expense-editing';
 import { BackupManager } from '../../src/native/backups';
 import { DatabaseManager } from '../../src/native/database-manager';
 import {
@@ -71,8 +75,32 @@ const userVersion = (path: string) => {
     db.close();
   }
 };
+/** What the storage 10 migration adds to a release document: each vehicle's
+ * principal category, new and named after it, linked through `id`. */
+const withVehicleCategories = (document: CashDocument, id: string) => ({
+  ...document,
+  schemaVersion: 16,
+  vehicles: document.vehicles.map((vehicle) => ({
+    ...vehicle,
+    categoryId: id,
+  })),
+  bankExpenseCategories: [
+    ...document.bankExpenseCategories,
+    ...document.vehicles.map((vehicle) => ({
+      id,
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+      name: vehicle.name,
+    })),
+  ],
+});
+const linkedVehicleCategory = (document: CashDocument | undefined) =>
+  document!.bankExpenseCategories.find(
+    (category) => category.id === document!.vehicles[0]!.categoryId,
+  );
+
 /**
- * The v0.1.8 document as the storage 8 and 9 migrations rewrite it. Ids created by
+ * The v0.1.8 document as the storage 8, 9 and 10 migrations rewrite it. Ids created by
  * the conversion differ on every run: the schema checks that they link up.
  */
 const migratedRelease = async () => {
@@ -105,23 +133,25 @@ const migratedRelease = async () => {
     ) as CashDocument;
   return {
     withoutNewIds,
-    expected: withoutNewIds({
-      ...legacy,
-      schemaVersion: 15,
-      catalog: {
-        ...legacy.catalog,
-        templates: legacy.catalog.templates.map((template) => ({
-          ...template,
-          parameters: [],
-          references: [],
-          items: template.items.map(convertLegacyTemplateItem),
+    expected: withVehicleCategories(
+      withoutNewIds({
+        ...legacy,
+        catalog: {
+          ...legacy.catalog,
+          templates: legacy.catalog.templates.map((template) => ({
+            ...template,
+            parameters: [],
+            references: [],
+            items: template.items.map(convertLegacyTemplateItem),
+          })),
+        },
+        quotes: legacy.quotes.map((quote) => ({
+          ...quote,
+          items: quote.items.map(convertLegacyQuoteItem),
         })),
-      },
-      quotes: legacy.quotes.map((quote) => ({
-        ...quote,
-        items: quote.items.map(convertLegacyQuoteItem),
-      })),
-    }),
+      }),
+      'new',
+    ),
   };
 };
 const content = (document: CashDocument | undefined) => ({
@@ -171,8 +201,9 @@ describe('compatibilità con le release distribuite', () => {
     ).toBe(before.revision + 1);
   });
 
-  // v0.1.9 is storage 8: storage 9 only adds the balance and work-category columns.
-  it('apre e migra un archivio v0.1.9 senza cambiarne i dati', async () => {
+  // v0.1.9 is storage 8: storage 9 adds the balance and work-category columns,
+  // storage 10 each vehicle's category.
+  it('apre e migra un archivio v0.1.9 creando solo la categoria del veicolo', async () => {
     const path = join(root, 'Cash.sqlite');
     await copyFile(release('v0.1.9', 'archive.sqlite'), path);
     const before = JSON.parse(
@@ -181,7 +212,12 @@ describe('compatibilità con le release distribuite', () => {
     expect(userVersion(path)).toBe(8);
     const opened = unwrap(await openArchive(path));
     expect(opened.storageVersion).toBe(STORAGE_VERSION);
-    expect(opened.document).toEqual({ ...before, schemaVersion: 15 });
+    expect(opened.document).toEqual(
+      withVehicleCategories(before, expect.any(String)),
+    );
+    expect(linkedVehicleCategory(opened.document)).toMatchObject({
+      name: 'Auto',
+    });
     const changed = structuredClone(opened.document!);
     changed.bankExpenseCategories[0]!.business = true;
     await saveArchive(path, changed, opened.token);
@@ -189,6 +225,50 @@ describe('compatibilità con le release distribuite', () => {
     expect(
       unwrap(await openArchive(path)).document!.bankExpenseCategories[0],
     ).toMatchObject({ business: true });
+  });
+
+  // v0.1.10 is storage 9: storage 10 gives each vehicle its principal category.
+  it('apre e migra un archivio v0.1.10 riprendendo la categoria principale col nome del veicolo', async () => {
+    const path = join(root, 'Cash.sqlite');
+    await copyFile(release('v0.1.10', 'archive.sqlite'), path);
+    const before = JSON.parse(
+      await readFile(release('v0.1.10', 'document.json'), 'utf8'),
+    ) as CashDocument;
+    expect(userVersion(path)).toBe(9);
+    const db = new DatabaseSync(path);
+    try {
+      db.exec(
+        "UPDATE bank_expense_categories SET name='auto' WHERE name='Servizi'",
+      );
+    } finally {
+      db.close();
+    }
+    const services = before.bankExpenseCategories.find(
+      (category) => category.name === 'Servizi',
+    )!;
+    const opened = unwrap(await openArchive(path));
+    expect(opened.storageVersion).toBe(STORAGE_VERSION);
+    expect(opened.document!.bankExpenseCategories).toHaveLength(
+      before.bankExpenseCategories.length,
+    );
+    expect(linkedVehicleCategory(opened.document)).toEqual({
+      ...services,
+      name: 'auto',
+    });
+    // From then on the vehicle names it: saving it renames the category.
+    const changed = structuredClone(opened.document!);
+    const renamed = prepareVehicleCategory(
+      changed,
+      changed.vehicles[0]!.id,
+      'Auto',
+    );
+    if (!renamed.ok) throw new Error(renamed.error.message);
+    linkVehicleCategory(changed, changed.vehicles[0]!.id, renamed.value);
+    await saveArchive(path, changed, opened.token);
+    closeArchive(path);
+    expect(
+      linkedVehicleCategory(unwrap(await openArchive(path)).document),
+    ).toMatchObject({ id: services.id, name: 'Auto' });
   });
 
   it('ripristina un backup di v0.1.8 lavorando solo sulla copia temporanea', async () => {
@@ -256,10 +336,11 @@ describe('migrazioni', () => {
     const preventive = (await listLocalCopies(path)).filter(
       (copy) => copy.reason === 'migration',
     );
-    expect(preventive.map((copy) => userVersion(copy.path)).sort()).toEqual([
-      7,
-      STORAGE_VERSION,
-    ]);
+    expect(
+      preventive
+        .map((copy) => Number(userVersion(copy.path)))
+        .sort((a, b) => a - b),
+    ).toEqual([7, STORAGE_VERSION]);
     await logEvent({ operation: 'flush', outcome: 'ok' });
     const events = (await readFile(join(root, 'logs', 'database.log'), 'utf8'))
       .trim()

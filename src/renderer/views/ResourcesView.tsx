@@ -1,6 +1,7 @@
 import { DataTable } from '@/components/ui/data-table';
 import { MoreHorizontal, Plus, Star } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { summarizeBankExpenses } from '../../domain/bank-expenses';
 import { calculateVehicleCost } from '../../domain/calculations';
 import { annualPlannedBusinessCosts } from '../../domain/financial-analysis';
 import { coordinatesInput } from '../../domain/locations';
@@ -18,6 +19,7 @@ import {
   SettingsSection,
   SettingsStatus,
 } from '@/components/settings/SettingsLayout';
+import { Amount } from '@/components/Amount';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -167,8 +169,15 @@ export function VehiclesSettings({
   doc,
   appState,
   requestDelete,
+  year,
   onNavigate,
-}: ResourceProps & { onNavigate?: (location: SettingsLocation) => void }) {
+  onOpenMovements,
+}: ResourceProps & {
+  /** The year selected in Cash: the one Movimenti opens on. */
+  year: number;
+  onNavigate?: (location: SettingsLocation) => void;
+  onOpenMovements?: (categoryId: string) => void;
+}) {
   const [editor, setEditor] = useState<Editor>(null);
   const [vehicleCostPreviews, setVehicleCostPreviews] = useState<
     Record<
@@ -224,6 +233,13 @@ export function VehiclesSettings({
     }));
   };
 
+  const spending = summarizeBankExpenses(
+    doc.bankExpenses,
+    doc.bankExpenseCategories,
+    year,
+    doc.bankExpenseRules,
+  ).categories;
+
   const newVehicle = (
     <Button onClick={() => setEditor({ kind: 'vehicle' })}>
       <Plus />
@@ -239,7 +255,7 @@ export function VehiclesSettings({
       />
       <SettingsSection
         title="Veicoli"
-        description="Il predefinito viene proposto soltanto nelle nuove trasferte. Assicurazione, bollo e manutenzione non vanno duplicati nei costi aziendali."
+        description="Il predefinito viene proposto soltanto nelle nuove trasferte. Assicurazione, bollo e manutenzione stimati non vanno duplicati nei costi aziendali. Ogni veicolo è anche una categoria principale delle spese: le sue sottocategorie si aggiungono in Categorie, e le spese reali restano separate dal costo/km."
       >
         {doc.vehicles.length ? (
           <DataTable
@@ -252,7 +268,13 @@ export function VehiclesSettings({
                 savedPreview.archiveContext === appState.archiveContext
                   ? savedPreview
                   : undefined;
-              return { ...vehicle, preview };
+              return {
+                ...vehicle,
+                preview,
+                expenses: spending.find(
+                  (category) => category.id === vehicle.categoryId,
+                )?.amount,
+              };
             })}
             getRowKey={(vehicle) => vehicle.id}
             emptyMessage={'Nessun risultato.'}
@@ -315,6 +337,36 @@ export function VehiclesSettings({
                     </Button>
                   </div>
                 ),
+              },
+              {
+                id: 'expenses',
+                header: `Spese ${year}`,
+                value: (vehicle) =>
+                  vehicle.expenses === undefined
+                    ? undefined
+                    : Number(vehicle.expenses),
+                cell: (vehicle) =>
+                  vehicle.expenses === undefined ? (
+                    <span
+                      className="text-muted-foreground"
+                      title="Nessuna categoria: salvando il veicolo viene creata col suo nome."
+                    >
+                      —
+                    </span>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Amount>{eur(vehicle.expenses)}</Amount>
+                      {onOpenMovements ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onOpenMovements(vehicle.categoryId!)}
+                        >
+                          Movimenti
+                        </Button>
+                      ) : null}
+                    </div>
+                  ),
               },
               {
                 id: 'actions',

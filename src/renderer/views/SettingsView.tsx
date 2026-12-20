@@ -44,7 +44,7 @@ export function SettingsView({
   year: number;
   ficUi: FicUiState;
   onNavigate: (location: SettingsLocation) => void;
-  onOpenView: (view: View) => void;
+  onOpenView: (view: View, also?: Record<string, unknown>) => void;
   onCopyProfile: (id: string) => void;
   requestDelete: (target: DeleteTarget) => void;
 }) {
@@ -84,7 +84,14 @@ export function SettingsView({
       ) : location.page === 'costs' ? (
         <CostsSettings {...resources} />
       ) : location.page === 'vehicles' ? (
-        <VehiclesSettings {...resources} onNavigate={onNavigate} />
+        <VehiclesSettings
+          {...resources}
+          year={year}
+          onNavigate={onNavigate}
+          onOpenMovements={(categoryId) =>
+            onOpenView('bank-movements', { movementsCategory: categoryId })
+          }
+        />
       ) : location.page === 'sites' ? (
         <SitesSettings {...resources} />
       ) : location.page === 'bank-accounts' ? (

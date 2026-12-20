@@ -9,6 +9,8 @@ import {
   type LegacyQuoteItem,
   type LegacyTemplateItem,
 } from '../domain/legacy-templates';
+import { prepareVehicleCategory } from '../domain/bank-expense-editing';
+import type { BankExpenseCategory, Vehicle } from '../domain/model';
 import { createSafetyCopy, ensureSpace } from './safety-copies';
 import {
   checkIntegrity,
@@ -21,6 +23,8 @@ export interface SchemaMigration {
   sql: string;
   /** Rewrites JSON content in the same transaction, after `sql`. */
   transform?: (db: DatabaseSync) => void;
+  /** The tables the step adds rows to: only these may grow, none may shrink. */
+  adds?: readonly string[];
 }
 
 // Archives older than v0.1.8 (storage 7) are not migrated: they fail with SCHEMA_UNSUPPORTED.
@@ -67,6 +71,58 @@ const migrations: readonly SchemaMigration[] = [
     sql: `ALTER TABLE bank_accounts ADD COLUMN balance TEXT;
       ALTER TABLE bank_expense_categories ADD COLUMN business INTEGER;
       UPDATE archive_metadata SET schemaVersion=15;`,
+  },
+  {
+    // Schema 16: each vehicle's principal expense category, made as the vehicle dialog makes it.
+    version: 10,
+    sql: `ALTER TABLE vehicles ADD COLUMN categoryId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED;
+      UPDATE archive_metadata SET schemaVersion=16;`,
+    adds: ['bank_expense_categories'],
+    transform: (db) => {
+      const document = {
+        // NULL columns are absent fields in the document.
+        bankExpenseCategories: db
+          .prepare(
+            'SELECT id, name, parentId, systemRole FROM bank_expense_categories',
+          )
+          .all()
+          .map((row) =>
+            Object.fromEntries(
+              Object.entries(row).filter(([, value]) => value !== null),
+            ),
+          ) as unknown as BankExpenseCategory[],
+        vehicles: db
+          .prepare('SELECT id, name FROM vehicles ORDER BY position')
+          .all() as unknown as Vehicle[],
+      };
+      let position = Number(
+        db
+          .prepare(
+            'SELECT COALESCE(MAX(position), -1) AS last FROM bank_expense_categories',
+          )
+          .get()!.last,
+      );
+      const insert = db.prepare(
+        'INSERT INTO bank_expense_categories (id, createdAt, updatedAt, position, name) VALUES (?, ?, ?, ?, ?)',
+      );
+      const link = db.prepare('UPDATE vehicles SET categoryId=? WHERE id=?');
+      for (const vehicle of document.vehicles) {
+        const category = prepareVehicleCategory(
+          document,
+          vehicle.id,
+          vehicle.name,
+        );
+        // shortcut: a vehicle named like one already linked keeps no category; saving it under another name makes one.
+        if (!category.ok) continue;
+        const { id, createdAt, updatedAt, name } = category.value;
+        if (!document.bankExpenseCategories.includes(category.value)) {
+          insert.run(id, createdAt, updatedAt, ++position, name);
+          document.bankExpenseCategories.push(category.value);
+        }
+        link.run(id, vehicle.id);
+        vehicle.categoryId = id;
+      }
+    },
   },
 ];
 
@@ -155,9 +211,11 @@ export async function runSchemaMigrations(
     transaction = true;
     if (Number(db.prepare('PRAGMA user_version').get()!.user_version) !== from)
       throw new Error('Schema SQLite cambiato durante la copia di sicurezza.');
+    const growing = new Set<string>();
     for (let next = from + 1; next <= target; next++) {
       try {
         const step = steps.find((candidate) => candidate.version === next)!;
+        step.adds?.forEach((table) => growing.add(table));
         db.exec(step.sql);
         step.transform?.(db);
       } catch (cause) {
@@ -169,7 +227,12 @@ export async function runSchemaMigrations(
     validate(db);
     const after = rowCounts(db);
     for (const [table, count] of counts)
-      if (after.has(table) && after.get(table) !== count)
+      if (
+        after.has(table) &&
+        (growing.has(table)
+          ? after.get(table)! < count
+          : after.get(table) !== count)
+      )
         throw new Error(
           `Invariante di migrazione violata: ${table} da ${count} a ${after.get(table)} righe.`,
         );

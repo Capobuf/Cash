@@ -258,6 +258,7 @@ export function comprehensiveDocument(): CashDocument {
     excludedFromCalculations: true,
   };
   document.bankExpenseCategories.push(parent, child);
+  document.vehicles[0]!.categoryId = parent.id;
   document.bankExpenses = [
     {
       ...meta(),

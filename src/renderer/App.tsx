@@ -319,12 +319,12 @@ function ArchiveWorkspace({
     setActiveQuoteId(target.quoteId);
     setView(target.view);
   };
-  const navigate = (next: View) => {
+  const navigate = (next: View, also?: Record<string, unknown>) => {
     if (next === 'settings') {
       openSettings();
       return;
     }
-    setView(next);
+    setView(next, also);
     setActiveQuoteId(undefined);
   };
 

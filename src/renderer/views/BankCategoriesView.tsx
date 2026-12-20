@@ -72,6 +72,10 @@ export function BankCategoriesView({
     ),
   );
   const systemCategory = editingCategory?.systemRole === 'vat_taxes';
+  // Its name and level follow the vehicle: they change in Veicoli e trasferte.
+  const vehicleOf = (id?: string) =>
+    id ? doc.vehicles.find((vehicle) => vehicle.categoryId === id) : undefined;
+  const editingVehicle = vehicleOf(editing?.id);
   const excludedByParent = Boolean(
     editing?.parentId &&
     doc.bankExpenseCategories.find(
@@ -127,6 +131,7 @@ export function BankCategoriesView({
       doc.bankExpenses,
       category.id,
       doc.bankExpenseRules,
+      doc.vehicles,
     );
     return (
       <div className="flex shrink-0 items-center">
@@ -211,6 +216,9 @@ export function BankCategoriesView({
                   </Badge>
                   {category.systemRole ? (
                     <Badge variant="secondary">Sistema · Imposte P.IVA</Badge>
+                  ) : null}
+                  {vehicleOf(category.id) ? (
+                    <Badge variant="secondary">Veicolo</Badge>
                   ) : null}
                   {category.excludedFromCalculations ? (
                     <Badge variant="secondary">Esclusa dai conteggi</Badge>
@@ -358,7 +366,7 @@ export function BankCategoriesView({
               id="bank-category-name"
               autoFocus
               required
-              disabled={readOnly}
+              disabled={readOnly || Boolean(editingVehicle)}
               value={editing?.name ?? ''}
               onChange={(event) => {
                 if (editing)
@@ -376,7 +384,12 @@ export function BankCategoriesView({
                 id="bank-category-parent"
                 className="w-full"
                 value={editing?.parentId ?? ''}
-                disabled={readOnly || hasChildren || systemCategory}
+                disabled={
+                  readOnly ||
+                  hasChildren ||
+                  systemCategory ||
+                  Boolean(editingVehicle)
+                }
                 aria-describedby="bank-category-parent-help"
                 onValueChange={(value) => {
                   if (editing)
@@ -406,9 +419,11 @@ export function BankCategoriesView({
               >
                 {systemCategory
                   ? 'La categoria di sistema deve restare una categoria principale.'
-                  : hasChildren
-                    ? 'La categoria contiene sottocategorie: spostale prima di cambiare il padre.'
-                    : 'Scegli una categoria principale per creare o spostare una sottocategoria.'}
+                  : editingVehicle
+                    ? `È la categoria del veicolo ${editingVehicle.name}: nome e livello si cambiano in Impostazioni → Veicoli e trasferte.`
+                    : hasChildren
+                      ? 'La categoria contiene sottocategorie: spostale prima di cambiare il padre.'
+                      : 'Scegli una categoria principale per creare o spostare una sottocategoria.'}
               </p>
             </div>
             <div className="space-y-2">
@@ -520,6 +535,7 @@ export function BankCategoriesView({
                   doc.bankExpenses,
                   deleting.id,
                   doc.bankExpenseRules,
+                  doc.vehicles,
                 );
                 if (blocker) {
                   appState.setError({ code: 'VALIDATION', message: blocker });

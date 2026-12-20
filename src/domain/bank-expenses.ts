@@ -3,6 +3,7 @@ import {
   type BankExpense,
   type BankExpenseCategory,
   type BankExpenseRule,
+  type Vehicle,
 } from './model';
 
 export const normalizeBankDescription = (value: string): string =>
@@ -160,6 +161,7 @@ export function bankCategoryDeletionBlocker(
   expenses: BankExpense[],
   id: string,
   rules: BankExpenseRule[] = [],
+  vehicles: Pick<Vehicle, 'name' | 'categoryId'>[] = [],
 ): string | undefined {
   if (
     categories.some(
@@ -167,6 +169,9 @@ export function bankCategoryDeletionBlocker(
     )
   )
     return 'La categoria di sistema non può essere eliminata.';
+  const vehicle = vehicles.find((item) => item.categoryId === id);
+  if (vehicle)
+    return `La categoria è del veicolo ${vehicle.name}: elimina prima il veicolo.`;
   if (categories.some((category) => category.parentId === id))
     return 'La categoria contiene sottocategorie.';
   if (expenses.some((expense) => expense.categoryIds.includes(id)))

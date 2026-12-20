@@ -90,6 +90,58 @@ export function prepareBankExpenseCategory(
   return ok(value);
 }
 
+/** A vehicle's principal category, named after it: its own, renamed; else the
+ * principal category with that name no other vehicle has; else a new one. */
+export function prepareVehicleCategory(
+  document: Pick<CashDocument, 'bankExpenseCategories' | 'vehicles'>,
+  vehicleId: string,
+  nameInput: string,
+): Result<BankExpenseCategory> {
+  const categories = document.bankExpenseCategories;
+  const own = categories.find(
+    (category) =>
+      category.id ===
+      document.vehicles.find((vehicle) => vehicle.id === vehicleId)?.categoryId,
+  );
+  const name = nameInput.trim();
+  if (own)
+    return own.name === name
+      ? ok(own)
+      : prepareBankExpenseCategory(categories, name, undefined, own.id);
+  const key = name.toLocaleLowerCase('it');
+  const same = categories.find(
+    (category) =>
+      !category.parentId &&
+      !category.systemRole &&
+      category.name.trim().toLocaleLowerCase('it') === key,
+  );
+  if (!same) return prepareBankExpenseCategory(categories, name);
+  const holder = document.vehicles.find(
+    (vehicle) => vehicle.categoryId === same.id,
+  );
+  return holder
+    ? err({
+        code: 'VALIDATION',
+        message: `La categoria «${same.name}» è già del veicolo ${holder.name}.`,
+        action: 'Dai al veicolo un nome diverso.',
+      })
+    : ok(same);
+}
+
+/** Puts the prepared category in the document and links it to the vehicle, already there. */
+export function linkVehicleCategory(
+  document: CashDocument,
+  vehicleId: string,
+  category: BankExpenseCategory,
+): void {
+  const categories = document.bankExpenseCategories;
+  const index = categories.findIndex((item) => item.id === category.id);
+  if (index === -1) categories.push(category);
+  else categories[index] = category;
+  document.vehicles.find((vehicle) => vehicle.id === vehicleId)!.categoryId =
+    category.id;
+}
+
 export function prepareBankExpense(
   document: CashDocument,
   draft: BankExpenseDraft,

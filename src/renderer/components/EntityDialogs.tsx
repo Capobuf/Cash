@@ -1,5 +1,9 @@
 import { SelectField } from '@/components/ui/selection-field';
 import { useState, type FormEvent } from 'react';
+import {
+  linkVehicleCategory,
+  prepareVehicleCategory,
+} from '../../domain/bank-expense-editing';
 import { parseDecimalInput } from '../../domain/decimal';
 import { coordinatesInput, parseCoordinates } from '../../domain/locations';
 import {
@@ -511,6 +515,12 @@ export function VehicleDialog({
       annualTax: amounts.annualTax!,
       annualMaintenance: amounts.annualMaintenance!,
     };
+    if (!appState.document) return;
+    const category = prepareVehicleCategory(appState.document, id, values.name);
+    if (!category.ok) {
+      appState.setError(category.error);
+      return;
+    }
     if (
       !appState.mutate((document) => {
         if (existing)
@@ -520,6 +530,7 @@ export function VehicleDialog({
             { updatedAt: new Date().toISOString() },
           );
         else document.vehicles.push({ ...meta(), id, ...values });
+        linkVehicleCategory(document, id, category.value);
       })
     )
       return;
@@ -539,8 +550,9 @@ export function VehicleDialog({
       <Header>
         <Title>{existing ? 'Modifica veicolo' : 'Nuovo veicolo'}</Title>
         <Description>
-          I costi annuali confluiscono nel costo chilometrico e non vanno
-          duplicati nei costi aziendali.
+          I costi annuali stimati confluiscono nel costo chilometrico e non
+          vanno duplicati nei costi aziendali. Il nome è anche la categoria
+          principale delle spese reali del veicolo.
         </Description>
       </Header>
       <FieldGroup className="grid grid-cols-2">

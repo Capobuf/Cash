@@ -214,6 +214,7 @@ it('sets, changes and removes MIMIT territory without a redundant mutation', asy
     const tree = VehiclesSettings({
       doc: state.document!,
       appState: state,
+      year: 2026,
       requestDelete() {},
     });
     find(tree, (e) => e.props.id === 'fuel-territory')!.props.onBlur({

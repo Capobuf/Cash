@@ -126,6 +126,7 @@ describe('verifica live del costo veicolo', () => {
         createElement(VehiclesSettings, {
           doc,
           appState,
+          year: 2026,
           requestDelete: vi.fn(),
         }),
       );

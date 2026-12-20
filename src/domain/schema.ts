@@ -865,6 +865,7 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         annualInsurance: moneyInput,
         annualTax: moneyInput,
         annualMaintenance: moneyInput,
+        categoryId: uuid.optional(),
       }),
     ),
     sites: z.array(
@@ -1059,6 +1060,24 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
           message:
             'Il padre deve essere una categoria principale utente esistente',
         });
+    });
+    const vehicleCategories = new Set<string>();
+    document.vehicles.forEach((vehicle, index) => {
+      if (!vehicle.categoryId) return;
+      const category = categories.get(vehicle.categoryId);
+      if (
+        !category ||
+        category.parentId ||
+        category.systemRole ||
+        vehicleCategories.has(vehicle.categoryId)
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['vehicles', index, 'categoryId'],
+          message:
+            'La categoria del veicolo deve essere una categoria principale utente esistente, di un solo veicolo',
+        });
+      vehicleCategories.add(vehicle.categoryId);
     });
     const accounts = new Set<string>();
     const accountNames = new Set<string>();

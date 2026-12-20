@@ -80,6 +80,7 @@ import {
 } from '@/components/ui/input-group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SelectField } from '@/components/ui/selection-field';
+import { useHistoryState } from '@/hooks/use-history-state';
 import { dateIt, eur } from '@/lib/format';
 import { bankBrands } from '@/lib/bank-brands';
 
@@ -102,8 +103,14 @@ type Direction = 'debit' | 'credit' | 'all';
 
 function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
   const [query, setQuery] = useState('');
+  // Set by Veicoli e trasferte; an id of another archive is ignored.
+  const [openedOn] = useHistoryState<unknown>('movementsCategory', undefined);
   /** 'all', 'none' (Senza categoria) or a category id. */
-  const [category, setCategory] = useState('all');
+  const [category, setCategory] = useState(() =>
+    doc.bankExpenseCategories.some((item) => item.id === openedOn)
+      ? (openedOn as string)
+      : 'all',
+  );
   const [account, setAccount] = useState('all');
   const [direction, setDirection] = useState<Direction>('debit');
   const [editing, setEditing] = useState<BankExpense>();
