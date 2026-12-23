@@ -2,17 +2,24 @@ import { describe, expect, it } from 'vitest';
 import {
   meta,
   type ChoiceStep,
+  type ConditionStep,
+  type ExpenseStep,
   type LeafStep,
   type Template,
+  type TemplateParameter,
+  type TemplateReference,
+  type TravelStep,
 } from '../../src/domain/model';
+import { templateSchema } from '../../src/domain/schema';
 import {
   findTemplatePackConflicts,
   materializeTemplatePack,
+  packTemplatesWithMissingResources,
   parseTemplatePack,
   type TemplatePack,
 } from '../../src/domain/template-pack';
 import { flattenSteps } from '../../src/domain/template-steps';
-import { time, voce } from '../fixtures/template-steps';
+import { choice, option, time, voce } from '../fixtures/template-steps';
 
 const minimalPack = (): unknown => ({
   format: 'cash-template-pack',
@@ -38,6 +45,12 @@ const parseValid = (input: unknown): TemplatePack => {
   if (!parsed.ok)
     throw new Error(parsed.error.details?.join('\n') ?? parsed.error.message);
   return parsed.value;
+};
+
+const parseV1 = (input: unknown) => {
+  const pack = parseValid(input);
+  if (pack.formatVersion !== 1) throw new Error('pack v1 atteso');
+  return pack;
 };
 
 const variantPack = (): unknown => ({
@@ -90,7 +103,7 @@ describe('cash-template-pack v1', () => {
   });
 
   it('accetta le varianti Base, Media e Avanzata', () => {
-    const pack = parseValid(variantPack());
+    const pack = parseV1(variantPack());
     expect(
       pack.templates[0]?.items[0]?.variantGroups[0]?.options.map(
         (option) => option.name,
@@ -99,7 +112,7 @@ describe('cash-template-pack v1', () => {
   });
 
   it('rappresenta Nessuna come opzione con subItems vuoto', () => {
-    const pack = parseValid(variantPack());
+    const pack = parseV1(variantPack());
     expect(pack.templates[0]?.items[0]?.variantGroups[0]?.options[3]).toEqual({
       name: 'Nessuna',
       subItems: [],
@@ -249,5 +262,149 @@ describe('cash-template-pack v1', () => {
       'Assistenza',
     ]);
     expect(new Set(templates.map((template) => template.id)).size).toBe(2);
+  });
+});
+
+describe('cash-template-pack v2', () => {
+  // A template as Cash stores it: parameters, shared references, a choice and
+  // a condition on it, a trip to a site this archive may not have.
+  const storedTemplate = () => {
+    const amount: TemplateParameter = {
+      ...meta(),
+      label: 'Prezzo PC',
+      required: true,
+      type: 'amount',
+    };
+    const supplier: TemplateReference = {
+      ...meta(),
+      label: 'Fornitore',
+      kind: 'site',
+    };
+    const purchase: ExpenseStep = {
+      ...meta(),
+      kind: 'expense',
+      description: 'Acquisto PC',
+      amount: { parameterId: amount.id },
+    };
+    const pickup: TravelStep = {
+      ...meta(),
+      kind: 'travel',
+      description: 'Ritiro computer',
+      roundTrip: true,
+      occurrences: 1,
+      departure: { kind: 'site', siteId: crypto.randomUUID() },
+      destination: { kind: 'reference', referenceId: supplier.id },
+    };
+    const yes = option('Sì', [time('Trasferimento', 30)]);
+    const transfer = choice('Trasferimento dati?', [yes, option('No')], {
+      defaultOptionIds: [yes.id],
+    });
+    const check: ConditionStep = {
+      ...meta(),
+      kind: 'condition',
+      name: 'Verifica',
+      match: 'all',
+      rules: [
+        {
+          kind: 'choice',
+          choiceId: transfer.id,
+          optionId: yes.id,
+          selected: true,
+        },
+      ],
+      then: [time('Verifica dati', 10)],
+      otherwise: [],
+    };
+    const template: Template = {
+      ...meta(),
+      name: 'Fornitura PC',
+      parameters: [amount],
+      references: [supplier],
+      items: [voce([purchase, pickup, transfer, check])],
+    };
+    return template;
+  };
+  const v2Pack = (template: Template) =>
+    JSON.parse(
+      JSON.stringify({
+        format: 'cash-template-pack',
+        formatVersion: 2,
+        templates: [template],
+      }),
+    ) as unknown;
+
+  it('importa passaggi, scelte, condizioni, parametri e riferimenti con nuovi ID', () => {
+    const stored = storedTemplate();
+    const [imported] = materializeTemplatePack(parseValid(v2Pack(stored)));
+    expect(templateSchema.safeParse(imported).success).toBe(true);
+    const [purchase, pickup, transfer, check] = imported!.items[0]!.steps as [
+      ExpenseStep,
+      TravelStep,
+      ChoiceStep,
+      ConditionStep,
+    ];
+    const oldIds = new Set(
+      JSON.stringify(stored).match(/[0-9a-f]{8}-[0-9a-f-]{27}/g),
+    );
+    const newIds = [
+      imported!.id,
+      imported!.parameters[0]!.id,
+      imported!.references[0]!.id,
+      ...flattenSteps(imported!.items[0]!.steps).map((step) => step.id),
+      ...transfer.options.map((entry) => entry.id),
+    ];
+    expect(newIds.some((id) => oldIds.has(id))).toBe(false);
+    expect(purchase.amount).toEqual({
+      parameterId: imported!.parameters[0]!.id,
+    });
+    expect(pickup.destination).toEqual({
+      kind: 'reference',
+      referenceId: imported!.references[0]!.id,
+    });
+    expect(transfer.defaultOptionIds).toEqual([transfer.options[0]!.id]);
+    expect(check.rules).toEqual([
+      {
+        kind: 'choice',
+        choiceId: transfer.id,
+        optionId: transfer.options[0]!.id,
+        selected: true,
+      },
+    ]);
+  });
+
+  it('rifiuta un pack v2 con una condizione verso una scelta inesistente', () => {
+    const stored = storedTemplate();
+    const check = stored.items[0]!.steps[3] as ConditionStep;
+    check.rules = [
+      {
+        kind: 'choice',
+        choiceId: crypto.randomUUID(),
+        optionId: crypto.randomUUID(),
+        selected: true,
+      },
+    ];
+    expect(parseTemplatePack(v2Pack(stored)).ok).toBe(false);
+  });
+
+  it('lascia da scegliere le sedi assenti nell’archivio, senza sostituirle', () => {
+    const stored = storedTemplate();
+    const pack = parseValid(v2Pack(stored));
+    const siteId = (
+      (stored.items[0]!.steps[1] as TravelStep).departure as { siteId: string }
+    ).siteId;
+    expect(
+      packTemplatesWithMissingResources(pack, { sites: [], vehicles: [] }),
+    ).toEqual(new Set([0]));
+    expect(
+      packTemplatesWithMissingResources(pack, {
+        sites: [{ id: siteId }],
+        vehicles: [],
+      }),
+    ).toEqual(new Set());
+    const [imported] = materializeTemplatePack(pack);
+    expect((imported!.items[0]!.steps[1] as TravelStep).departure).toEqual({
+      kind: 'site',
+      siteId,
+    });
   });
 });

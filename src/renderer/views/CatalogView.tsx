@@ -2,6 +2,7 @@ import { normalizeSearch, templateSearchText } from '@/lib/template-search';
 import { SelectField } from '@/components/ui/selection-field';
 import { BookOpen, Layers3, Pencil, Plus, Search, Upload } from 'lucide-react';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { cloneTemplate } from '../../domain/catalog';
 import { type CashDocument, type Template } from '../../domain/model';
 import { choiceCount, flattenSteps } from '../../domain/template-steps';
 import {
@@ -11,6 +12,7 @@ import {
 import {
   findTemplatePackConflicts,
   materializeTemplatePack,
+  packTemplatesWithMissingResources,
   parseTemplatePack,
 } from '../../domain/template-pack';
 import { WorkItemRow } from '@/components/WorkItemRow';
@@ -147,6 +149,7 @@ export function CatalogView({
       fileName: file.name,
       pack: parsed.value,
       conflicts,
+      missingResources: packTemplatesWithMissingResources(parsed.value, doc),
       importAnyway: {},
     });
   };
@@ -382,6 +385,13 @@ export function CatalogView({
                           <RowMenu
                             label={entry.name}
                             onEdit={() => setEditingTemplateId(entry.id)}
+                            onDuplicate={() =>
+                              appState.mutate((document) => {
+                                document.catalog.templates.push(
+                                  cloneTemplate(entry, `${entry.name} (copia)`),
+                                );
+                              })
+                            }
                             onDelete={() =>
                               requestDelete({
                                 kind: 'template',

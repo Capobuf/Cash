@@ -578,7 +578,7 @@ const exportAttemptSchema = z.object({
   remoteDocumentId: z.string().optional(),
   diagnostic: z.string().optional(),
 });
-const templateSchema = z
+export const templateSchema = z
   .object({
     ...entity,
     name: nonBlank,
