@@ -3,18 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createEmptyDocument } from '../../src/domain/model';
 import { AppState } from '../../src/renderer/state';
-import { SettingsView } from '../../src/renderer/views/SettingsView';
+import { IntegrationsSettings } from '../../src/renderer/components/integrations/IntegrationsSettings';
 
 const actions = vi.hoisted(() => new Map<string, (() => void) | undefined>());
-vi.mock('@/components/ui/tabs', () => {
-  const content = ({ children }: { children: ReactNode }) => children;
-  return {
-    Tabs: content,
-    TabsContent: content,
-    TabsList: content,
-    TabsTrigger: content,
-  };
-});
 vi.mock('@/components/ui/button', () => ({
   Button: ({
     children,
@@ -64,11 +55,18 @@ it.each([true, false])(
       const document = state.document;
       if (!document) throw new Error('Archivio mancante');
       return renderToStaticMarkup(
-        createElement(SettingsView, {
+        createElement(IntegrationsSettings, {
           doc: document,
           appState: state,
-          tab: 'profiles',
-          onTabChange: vi.fn(),
+          integration: 'fic',
+          onNavigate: vi.fn(),
+          ors: {
+            hasKey: false,
+            readError: false,
+            busy: false,
+            outcome: undefined,
+            verify: vi.fn(),
+          },
           ficUi: {
             hasToken,
             connectionError: false,
@@ -77,9 +75,6 @@ it.each([true, false])(
             setHasToken: vi.fn(),
             setConnectionError: vi.fn(),
           },
-          onEditProfile: vi.fn(),
-          onCopyProfile: vi.fn(),
-          requestDelete: vi.fn(),
         }),
       );
     };

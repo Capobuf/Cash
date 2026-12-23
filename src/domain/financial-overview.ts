@@ -5,11 +5,15 @@ import {
 } from './bank-expenses';
 import {
   aggregateCollectionsByClient,
-  annualPlannedBusinessCosts,
   calculateFinancialAnalysis,
 } from './financial-analysis';
 import { d, money, percentOut, sumMoney } from './decimal';
 import type { CashDocument } from './model';
+import {
+  accountBalances,
+  calculateRealNeed,
+  fixedWorkCosts,
+} from './real-need';
 
 export function calculateFiscalReserve(
   total: string | undefined,
@@ -36,7 +40,7 @@ export function calculateFinancialOverview(
         doc.financialSnapshot,
         year,
         doc.profiles.find((profile) => profile.year === year),
-        doc.businessCosts,
+        fixedWorkCosts(doc, today),
         today,
         doc.profiles.find((profile) => profile.year === year + 1),
         doc.settings.fic.company?.id === doc.financialSnapshot.company.id
@@ -104,6 +108,10 @@ export function calculateFinancialOverview(
     marginAfterOutflows === undefined || fiscalSituation.remaining === undefined
       ? undefined
       : money(d(marginAfterOutflows).minus(fiscalSituation.remaining));
+  const balances = accountBalances(doc);
+  const liquidity = balances.length
+    ? sumMoney(balances.map((row) => row.amount))
+    : undefined;
   const share = (amount: string | undefined) =>
     amount !== undefined &&
     collectedRevenue !== undefined &&
@@ -137,6 +145,18 @@ export function calculateFinancialOverview(
         ? 'Nessuno snapshot Fatture in Cloud disponibile.'
         : undefined),
     estimatedAvailability,
+    /** Today's figures, whatever the overview year. */
+    balances,
+    accountsWithoutBalance: doc.bankAccounts
+      .filter((account) => !account.balance)
+      .map((account) => account.bank),
+    liquidity,
+    // What the accounts hold beyond the taxes still to pay this year.
+    freeCash:
+      liquidity === undefined || fiscalSituation.remaining === undefined
+        ? undefined
+        : money(d(liquidity).minus(fiscalSituation.remaining)),
+    need: calculateRealNeed(doc, today),
     bankExpenseShareOfCollections: share(bankSummary.total),
     monthly: bankSummary.monthly.map((bankMonth, index) => {
       const collected = analysis?.monthly[index]?.collectedRevenue;
@@ -161,9 +181,6 @@ export function calculateFinancialOverview(
     collectionsByClient: doc.financialSnapshot
       ? aggregateCollectionsByClient(doc.financialSnapshot, year)
       : [],
-    plannedBusinessCosts:
-      analysis?.plannedBusinessCosts ??
-      annualPlannedBusinessCosts(doc.businessCosts),
     documentedCosts: analysis?.documentedCosts,
     ficPaidCosts: analysis?.paidCosts,
   };

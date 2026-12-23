@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
+import { runElectron } from './electron-runner';
 import type { runUiChecks } from '../fixtures/ui-interactions';
 
 // Exercise real React reconciliation using the project's installed Electron DOM.
@@ -97,16 +97,9 @@ app.whenReady().then(async () => {
 });
 `,
       );
-      const electron = createRequire(import.meta.url)('electron') as string;
-      const { stdout } = await promisify(execFile)(
-        electron,
+      const { stdout } = await runElectron(
         [runner, '--no-sandbox', '--disable-gpu'],
-        {
-          timeout: 60000,
-          windowsHide: true,
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
-          maxBuffer: 1024 * 1024,
-        },
+        60000,
       );
       const result = stdout
         .split('\n')

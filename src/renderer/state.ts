@@ -3,6 +3,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   createEmptyDocument,
   touch,
+  type BankAccount,
   type BankExpenseImportSummary,
   type BankStatement,
   type CashDocument,
@@ -213,7 +214,7 @@ export class AppState {
           message:
             'Per aprire questo archivio serve una versione più recente di Cash',
           action:
-            'Questa versione di Cash non può leggere l’archivio. I tuoi dati non sono stati modificati. Verifica gli aggiornamenti e, se disponibili, installali. Dopo il riavvio, riapri l’archivio.',
+            'I tuoi dati non sono stati modificati. Aggiorna Cash, poi riapri l’archivio.',
           details: [
             session.path,
             `Schema archivio: ${session.schemaVersion ?? 'non disponibile'} · Schema supportato: ${CURRENT_SCHEMA_VERSION}.`,
@@ -318,7 +319,10 @@ export class AppState {
   }
 
   /** Applies the confirmed summary in one mutation; succeeds only once it is saved. */
-  async confirmBankImport(covered?: DateRange): Promise<boolean> {
+  async confirmBankImport(
+    covered?: DateRange,
+    balance?: BankAccount['balance'],
+  ): Promise<boolean> {
     const preview = this.bankImportPreview;
     if (!preview || !this.document) return false;
     this.bankImportPreview = null;
@@ -364,7 +368,14 @@ export class AppState {
     try {
       if (
         !this.mutate((document) => {
-          result = applyBankImport(document, accountId, plan, pending, covered);
+          result = applyBankImport(
+            document,
+            accountId,
+            plan,
+            pending,
+            covered,
+            balance,
+          );
         })
       )
         return false;

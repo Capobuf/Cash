@@ -1,6 +1,7 @@
 import { Children, useId, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from 'cn';
+import { Amount } from '@/components/Amount';
 import { Card } from '@/components/ui/card';
 import {
   Tooltip,
@@ -47,8 +48,9 @@ export function StatGroup({
       ) : null}
       <div
         className={cn(
-          'grid min-w-0',
-          stacked ? 'flex-1 auto-rows-fr' : columns[count],
+          // Fills a group stretched by its row, so no cell ends above the border.
+          'grid min-w-0 flex-1',
+          stacked ? 'auto-rows-fr' : columns[count],
         )}
       >
         {children}
@@ -86,6 +88,8 @@ export function StatCard({
   const helpId = useId();
   const missing = value === undefined || value === null;
   const footer = Children.toArray(children);
+  // Text values are figures: they follow the header's «Nascondi importi».
+  const shown = typeof value === 'string' ? <Amount>{value}</Amount> : value;
   return (
     // The offset shadow draws the left/top hairline; the panel clips it on outer edges.
     <div
@@ -134,12 +138,12 @@ export function StatCard({
             onClick={onOpen}
             className="text-left outline-none after:absolute after:inset-0 after:z-[1] after:cursor-pointer"
           >
-            {missing ? emptyValue : value}
+            {missing ? emptyValue : shown}
           </button>
         ) : missing ? (
           emptyValue
         ) : (
-          value
+          shown
         )}
       </p>
       {footer.length || action ? (

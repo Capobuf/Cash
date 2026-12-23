@@ -1,4 +1,4 @@
-import { calculateItem } from '../../domain/calculations';
+import { calculateItem, type Rates } from '../../domain/calculations';
 import type { QuoteItem } from '../../domain/model';
 
 export type PartialMetric = 'chosen' | 'theoretical' | 'minutes' | 'expenses';
@@ -10,7 +10,7 @@ export interface MissingAnalysisTarget {
 
 export function missingAnalysisTargets(
   items: QuoteItem[],
-  hourly: string | undefined,
+  rates: Rates | undefined,
   metric: PartialMetric,
 ): MissingAnalysisTarget[] {
   const targets: MissingAnalysisTarget[] = [];
@@ -24,7 +24,7 @@ export function missingAnalysisTargets(
         });
       continue;
     }
-    const analysis = calculateItem(item, hourly);
+    const analysis = calculateItem(item, rates);
     if (
       metric === 'theoretical' &&
       analysis.minutes !== undefined &&
@@ -45,7 +45,7 @@ export function missingAnalysisTargets(
             ? 'Nessun tempo disponibile in questa voce.'
             : metric === 'expenses'
               ? 'Nessuna stima delle spese disponibile in questa voce.'
-              : 'Aggiungi attività o costi per calcolare il valore teorico di questa voce.',
+              : 'Aggiungi attività o costi per calcolare il prezzo consigliato di questa voce.',
       });
       continue;
     }

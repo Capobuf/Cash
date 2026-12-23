@@ -1,3 +1,4 @@
+import { Amounts } from '@/components/Amount';
 import type { ReactNode } from 'react';
 import {
   Card,
@@ -35,10 +36,12 @@ export function BreakdownBar({
       <CardHeader>
         <CardDescription>{title}</CardDescription>
         <CardTitle className="text-2xl font-semibold tracking-tight tabular-nums">
-          {total}
+          <Amounts>{total}</Amounts>
         </CardTitle>
         {description ? (
-          <CardDescription className="text-xs">{description}</CardDescription>
+          <CardDescription className="text-xs">
+            <Amounts>{description}</Amounts>
+          </CardDescription>
         ) : null}
       </CardHeader>
       <CardContent className="space-y-4">
@@ -80,7 +83,7 @@ export function BreakdownBar({
                   {formatNumber(percent(segment.value), 1)}%
                   <span className="font-normal text-muted-foreground">
                     {' '}
-                    · {segment.display}
+                    · <Amounts>{segment.display}</Amounts>
                   </span>
                 </p>
               </div>

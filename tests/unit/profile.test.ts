@@ -4,7 +4,7 @@ import {
   calculateProfile,
   previewProfile,
 } from '../../src/domain/calculations';
-import { createFiscalPreset2026, meta } from '../../src/domain/model';
+import { createFiscalPreset2026 } from '../../src/domain/model';
 import {
   confirmProfile,
   copyProfileToYear,
@@ -12,69 +12,68 @@ import {
 } from '../../src/domain/profiles';
 
 describe('profilo economico e fiscale', () => {
-  it('applica la formula forfettaria e arrotonda i componenti visibili', () => {
+  it('ricava dal netto desiderato e dai costi fissi il fatturato e la tariffa', () => {
     const profile = createFiscalPreset2026();
-    Object.assign(profile, {
-      confirmed: true,
-      revenueTarget: '50000.00',
-      specificAnnualExpenses: '1000.00',
-    });
-    const result = calculateProfile(profile, [
-      {
-        ...meta(),
-        category: 'Software',
-        description: 'Suite',
-        monthlyAmount: '100.00',
-      },
-    ]);
+    Object.assign(profile, { confirmed: true, desiredMonthlyNet: '3000.00' });
+    const result = calculateProfile(profile, '1200.00');
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.forfaitIncome).toBe('33500.00');
-    expect(result.value.contributions).toBe('8733.45');
-    expect(result.value.substituteTax).toBe('3714.98');
-    expect(result.value.fiscalNet).toBe('37551.57');
-    expect(result.value.availableIncome).toBe('35351.57');
+    // After contributions and tax the revenue leaves the net and the fixed costs.
+    expect(result.value).toMatchObject({
+      annualNet: '36000.00',
+      annualFixedCosts: '1200.00',
+      revenueTarget: '49531.88',
+      forfaitIncome: '33186.36',
+      contributions: '8651.68',
+      substituteTax: '3680.20',
+      fiscalNet: '37200.00',
+      availableClientMinutes: 65952,
+      hourlyTarget: '45.06',
+      netHourly: '32.75',
+      fixedCostsHourly: '1.09',
+    });
   });
 
   it('blocca la proiezione non confermata e non inventa valori', () => {
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '50000.00';
-    const result = calculateProfile(profile, []);
+    profile.desiredMonthlyNet = '3000.00';
+    const result = calculateProfile(profile, '0.00');
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe('MISSING_DATA');
   });
 
   it('lascia la pianificazione ma omette il fisco oltre 100 mila', () => {
     const profile = createFiscalPreset2026();
-    Object.assign(profile, { confirmed: true, revenueTarget: '100000.01' });
-    const result = calculateProfile(profile, []);
+    // About 104.000 € of revenue.
+    Object.assign(profile, { confirmed: true, desiredMonthlyNet: '6500.00' });
+    const result = calculateProfile(profile, '0.00');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.fiscalNet).toBeUndefined();
   });
 
   it('mostra anteprima 5%/15% e richiede conferma separata per il 5%', () => {
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '50000.00';
+    profile.desiredMonthlyNet = '3000.00';
     profile.fiscal.activityPhase = 'reduced_eligible';
-    const ordinaryPreview = previewProfile(profile, []);
+    const ordinaryPreview = previewProfile(profile, '0.00');
     expect(ordinaryPreview.ok && ordinaryPreview.value.effectiveTaxRate).toBe(
       '15',
     );
     profile.fiscal.reducedEligibilityConfirmed = true;
-    const reducedPreview = previewProfile(profile, []);
+    const reducedPreview = previewProfile(profile, '0.00');
     expect(reducedPreview.ok && reducedPreview.value.effectiveTaxRate).toBe(
       '5',
     );
     profile.fiscal.reducedEligibilityConfirmed = false;
-    expect(confirmProfile(profile, []).ok).toBe(false);
+    expect(confirmProfile(profile, '0.00').ok).toBe(false);
   });
 
   it('ogni modifica crea revisione Da verificare e la copia annuale non è confermata', () => {
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '50000.00';
+    profile.desiredMonthlyNet = '3000.00';
     profile.confirmed = true;
     const draft = structuredClone(profile);
-    draft.revenueTarget = '51000.00';
+    draft.desiredMonthlyNet = '3100.00';
     const saved = saveProfileRevision(profile, draft);
     expect(saved.revision).toBe(2);
     expect(saved.confirmed).toBe(false);
@@ -85,27 +84,28 @@ describe('profilo economico e fiscale', () => {
 
   it('richiede conferma specifica oltre la soglia ordinaria', () => {
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '90000.00';
-    expect(confirmProfile(profile, []).ok).toBe(false);
+    // About 88.000 € of revenue.
+    profile.desiredMonthlyNet = '5500.00';
+    expect(confirmProfile(profile, '0.00').ok).toBe(false);
     profile.fiscal.ordinaryApplicabilityConfirmed = true;
-    expect(confirmProfile(profile, []).ok).toBe(true);
+    expect(confirmProfile(profile, '0.00').ok).toBe(true);
   });
 
   it('richiede di configurare INPS nel nuovo anno senza modificare il profilo originale', () => {
     const source = createFiscalPreset2026();
-    source.revenueTarget = '50000.00';
+    source.desiredMonthlyNet = '3000.00';
     source.confirmed = true;
     const copied = copyProfileToYear(source, 2027);
     expect(copied.ok).toBe(true);
     if (!copied.ok) return;
     expect(copied.value.fiscal.contributionRate).toBe('0');
     expect(source.fiscal.contributionRate).toBe('26.07');
-    expect(confirmProfile(copied.value, [])).toMatchObject({
+    expect(confirmProfile(copied.value, '0.00')).toMatchObject({
       ok: false,
       error: { field: 'contributionRate' },
     });
     copied.value.fiscal.contributionRate = '24';
-    expect(confirmProfile(copied.value, [])).toMatchObject({
+    expect(confirmProfile(copied.value, '0.00')).toMatchObject({
       ok: true,
       value: { confirmed: true },
     });

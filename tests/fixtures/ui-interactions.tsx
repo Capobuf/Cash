@@ -666,16 +666,11 @@ export async function runUiChecks() {
     results.push('controls');
 
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '50000.00';
+    profile.desiredMonthlyNet = '3000.00';
     profile.fiscal.reducedEligibilityConfirmed = true;
     doc.profiles.push(profile);
     await render(
-      <ProfileEditor
-        profile={profile}
-        doc={doc}
-        appState={appState}
-        onCopy={() => {}}
-      />,
+      <ProfileEditor profile={profile} doc={doc} appState={appState} />,
     );
     check(
       new FormData(document.querySelector('form')!).get('activityPhase') ===

@@ -5,6 +5,7 @@ import {
   createEmptyDocument,
   meta,
   type BankExpenseCategory,
+  type Vehicle,
 } from '../../src/domain/model';
 import { BankCategoriesView } from '../../src/renderer/views/BankCategoriesView';
 import { BankMovementsView } from '../../src/renderer/views/BankMovementsView';
@@ -117,4 +118,28 @@ it('indica l’esclusione ereditata nell’editor sottocategoria senza attivarne
   expect(html).toContain('Esclusione ereditata dalla categoria principale');
   expect(html).toContain('aria-checked="false"');
   expect(html).not.toContain('aria-checked="true"');
+});
+
+it('mostra l’auto sulla categoria del veicolo al posto del tag e l’icona scelta sulle altre', () => {
+  const doc = createEmptyDocument();
+  const panda = { ...meta(), name: 'Panda' };
+  const home = { ...meta(), name: 'Casa', icon: 'House' };
+  doc.bankExpenseCategories.push(panda, home);
+  doc.vehicles.push({
+    ...meta(),
+    name: 'Panda',
+    categoryId: panda.id,
+  } as Vehicle);
+  editor.value = panda;
+  editor.inject = true;
+  const html = renderToStaticMarkup(
+    createElement(BankCategoriesView, { doc, appState: new AppState() }),
+  );
+  expect(html).not.toContain('>Veicolo<');
+  expect(html).toMatch(/lucide-car[^>]*>(<[^>]*>)*Panda</);
+  expect(html).toMatch(/lucide-house[^>]*>(<[^>]*>)*Casa</);
+  const picker = html.match(/<input[^>]*id="bank-category-icon"[^>]*>/)?.[0];
+  expect(picker).toContain('disabled=""');
+  expect(picker).toContain('value="Car"');
+  expect(html).not.toContain('aria-label="Togli icona"');
 });

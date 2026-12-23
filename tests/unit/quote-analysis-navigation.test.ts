@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { meta, type QuoteItem } from '../../src/domain/model';
 import { missingAnalysisTargets } from '../../src/renderer/lib/quote-analysis-navigation';
+import type { Rates } from '../../src/domain/calculations';
+
+// Expenses at face value: these tests are about time and partial data.
+const rate = (hourly: string): Rates => ({ hourly, expenseFactor: '1' });
 
 const item = (chosenPrice?: string): QuoteItem => ({
   ...meta(),
@@ -16,19 +20,21 @@ describe('destinazioni dei totali parziali', () => {
     const expense = { ...meta(), kind: 'expense' as const, description: '' };
     incomplete.subItems = [time, expense];
     expect(
-      missingAnalysisTargets([incomplete], '50', 'minutes').map(
+      missingAnalysisTargets([incomplete], rate('50'), 'minutes').map(
         (target) => target.id,
       ),
     ).toEqual([`quote-sub-${time.id}`]);
     expect(
-      missingAnalysisTargets([incomplete], '50', 'expenses').map(
+      missingAnalysisTargets([incomplete], rate('50'), 'expenses').map(
         (target) => target.id,
       ),
     ).toEqual([`quote-sub-${expense.id}`]);
     expect(
-      missingAnalysisTargets([incomplete], '50', 'theoretical'),
+      missingAnalysisTargets([incomplete], rate('50'), 'theoretical'),
     ).toHaveLength(2);
-    expect(missingAnalysisTargets([incomplete], '50', 'chosen')).toEqual([]);
+    expect(missingAnalysisTargets([incomplete], rate('50'), 'chosen')).toEqual(
+      [],
+    );
   });
 
   it('indica tutti i prezzi assenti e considera lo zero valorizzato', () => {
@@ -45,7 +51,9 @@ describe('destinazioni dei totali parziali', () => {
   it('indirizza alle attività e costi delle voci prive di dati tecnici', () => {
     const empty = item('400.00');
     for (const metric of ['theoretical', 'minutes', 'expenses'] as const)
-      expect(missingAnalysisTargets([empty], '100', metric)).toMatchObject([
+      expect(
+        missingAnalysisTargets([empty], rate('100'), metric),
+      ).toMatchObject([
         { id: `quote-technical-${empty.id}`, itemId: empty.id },
       ]);
   });
@@ -62,7 +70,9 @@ describe('destinazioni dei totali parziali', () => {
         'theoretical',
       ),
     ).toMatchObject([{ id: 'quote-profile' }]);
-    expect(missingAnalysisTargets([timed], '100', 'theoretical')).toEqual([]);
+    expect(missingAnalysisTargets([timed], rate('100'), 'theoretical')).toEqual(
+      [],
+    );
     expect(missingAnalysisTargets([timed], undefined, 'minutes')).toEqual([]);
     timed.subItems = [
       { ...meta(), kind: 'expense', description: 'Spesa', amount: '25.00' },
@@ -82,7 +92,9 @@ describe('destinazioni dei totali parziali', () => {
       occurrences: 1,
     };
     traveled.subItems = [sub];
-    expect(missingAnalysisTargets([traveled], '100', 'theoretical')).toEqual([
+    expect(
+      missingAnalysisTargets([traveled], rate('100'), 'theoretical'),
+    ).toEqual([
       {
         id: `quote-sub-${sub.id}`,
         itemId: traveled.id,
@@ -91,10 +103,10 @@ describe('destinazioni dei totali parziali', () => {
       },
     ]);
     expect(
-      missingAnalysisTargets([traveled], '100', 'minutes')[0]!.message,
+      missingAnalysisTargets([traveled], rate('100'), 'minutes')[0]!.message,
     ).toBe('Dati trasferta mancanti: tempo.');
     expect(
-      missingAnalysisTargets([traveled], '100', 'expenses')[0]!.message,
+      missingAnalysisTargets([traveled], rate('100'), 'expenses')[0]!.message,
     ).toBe('Dati trasferta mancanti: costo.');
     traveled.subItems = [
       {
@@ -107,6 +119,8 @@ describe('destinazioni dei totali parziali', () => {
       },
     ];
     for (const metric of ['theoretical', 'minutes', 'expenses'] as const)
-      expect(missingAnalysisTargets([traveled], '100', metric)).toEqual([]);
+      expect(missingAnalysisTargets([traveled], rate('100'), metric)).toEqual(
+        [],
+      );
   });
 });

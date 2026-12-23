@@ -61,7 +61,7 @@ describe('archivio finanziario corrente', () => {
       ok: true,
       value: {
         document: {
-          schemaVersion: 14,
+          schemaVersion: 18,
           financialSnapshot: document.financialSnapshot,
         },
       },

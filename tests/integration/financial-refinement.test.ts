@@ -235,7 +235,7 @@ describe('pending nella sincronizzazione finanziaria', () => {
         result.value,
         2026,
         undefined,
-        [],
+        '0.00',
         '2026-09-30',
       ),
     ).toEqual(
@@ -243,7 +243,7 @@ describe('pending nella sincronizzazione finanziaria', () => {
         { ...result.value, pendingReceivedDocuments: [] },
         2026,
         undefined,
-        [],
+        '0.00',
         '2026-09-30',
       ),
     );
@@ -252,7 +252,7 @@ describe('pending nella sincronizzazione finanziaria', () => {
         result.value,
         2026,
         undefined,
-        [],
+        '0.00',
         '2026-09-30',
       ),
     ).toMatchObject({ documentedCosts: '0.00', paidCosts: '0.00' });
@@ -418,7 +418,7 @@ describe('pending nella sincronizzazione finanziaria', () => {
       },
     };
     expect(parseDocument(document)).toEqual(document);
-    expect(parseDocument(document).schemaVersion).toBe(14);
+    expect(parseDocument(document).schemaVersion).toBe(18);
   });
 });
 

@@ -28,7 +28,6 @@ describe('editor del profilo', () => {
           profile,
           doc,
           appState: {} as AppState,
-          onCopy: () => undefined,
         }),
       );
       for (const name of [
@@ -54,7 +53,7 @@ describe('editor del profilo', () => {
   );
   it('mantiene nel form i campi di tutte le schede', () => {
     const profile = createFiscalPreset2026();
-    profile.revenueTarget = '50000.00';
+    profile.desiredMonthlyNet = '3000.00';
     const doc = createEmptyDocument();
     doc.profiles.push(profile);
 
@@ -63,11 +62,10 @@ describe('editor del profilo', () => {
         profile,
         doc,
         appState: {} as AppState,
-        onCopy: () => undefined,
       }),
     );
 
-    expect(markup).toContain('name="revenueTarget"');
+    expect(markup).toContain('name="desiredMonthlyNet"');
     expect(markup).toContain('name="hoursPerDay"');
     expect(markup).toContain('name="atecoCode"');
   });
@@ -87,7 +85,6 @@ describe('editor del profilo', () => {
         profile,
         doc,
         appState: {} as AppState,
-        onCopy: () => undefined,
       }),
     );
     const input = markup.match(
@@ -110,7 +107,6 @@ describe('editor del profilo', () => {
         profile: copied.value,
         doc,
         appState: {} as AppState,
-        onCopy: () => undefined,
       }),
     );
     expect(markup).toContain('Verifica l’aliquota INPS per il 2027');

@@ -17,9 +17,19 @@ import {
   UserRound,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { cn } from 'cn';
-import { calculateQuote } from '../../domain/calculations';
+import {
+  calculateQuote,
+  expenseLines,
+  snapshotRates,
+} from '../../domain/calculations';
+import { localDate } from '../../domain/calendar';
+import {
+  calculateBreakEven,
+  calculateRealNeed,
+  priceBreakdown,
+} from '../../domain/real-need';
 import { quoteTitle } from '../../domain/quotes';
 import { defaultTravelName } from '../../domain/locations';
 import {
@@ -156,6 +166,7 @@ export function QuotesView({
     requestDelete,
   });
   const { quote } = controller;
+  const need = useMemo(() => calculateRealNeed(doc, localDate()), [doc]);
   const [overlay, setOverlay] = useState<Overlay>();
   const [rowKinds, setRowKinds] = useState<Record<string, QuickKind>>({});
   const [expandedItems, setExpandedItems] = useState<Set<string>>(
@@ -188,7 +199,8 @@ export function QuotesView({
       />
     );
 
-  const hourly = quote.profileSnapshot?.hourlyTarget;
+  const snapshot = quote.profileSnapshot;
+  const rates = snapshotRates(snapshot);
   const automaticTitle = quoteTitle({ ...quote, customTitle: undefined });
   const siteContext = `${appState.archiveContext}:${quote.id}:${quote.client?.companyId}:${quote.client?.clientId}`;
   const canAddSite = Boolean(
@@ -202,7 +214,30 @@ export function QuotesView({
       ? { ...item, chosenPrice: pricePreview[item.id] }
       : item,
   );
-  const total = calculateQuote(previewItems, hourly);
+  const total = calculateQuote(previewItems, rates);
+  // The rate that only covers the real need: the floor under every price.
+  const floorRates = snapshotRates(
+    snapshot,
+    need && snapshot
+      ? calculateBreakEven(
+          need.annual,
+          snapshot.fiscal,
+          snapshot.availableClientMinutes,
+        )?.hourly
+      : undefined,
+  );
+  const floor = floorRates
+    ? calculateQuote(previewItems, floorRates).theoreticalValue
+    : undefined;
+  const breakdown =
+    snapshot && total.chosenTotal !== undefined
+      ? priceBreakdown(
+          total.chosenTotal,
+          total.expenses,
+          total.minutes,
+          snapshot,
+        )
+      : undefined;
   const missingTargets =
     analysisNavigation?.quoteId === quote.id
       ? missingAnalysisTargets(
@@ -211,14 +246,14 @@ export function QuotesView({
                 (item) => item.id === analysisNavigation.itemId,
               )
             : previewItems,
-          hourly,
+          rates,
           analysisNavigation.metric,
         )
       : [];
   const showMissing = (metric: PartialMetric, itemId?: string) => {
     const targets = missingAnalysisTargets(
       itemId ? previewItems.filter((item) => item.id === itemId) : previewItems,
-      hourly,
+      rates,
       metric,
     );
     setAnalysisNavigation({ quoteId: quote.id, metric, itemId });
@@ -272,6 +307,10 @@ export function QuotesView({
       .document!.quotes.find((entry) => entry.id === quote.id)!
       .items.at(-1)!;
     setRowKinds((current) => ({ ...current, [item.id]: kind }));
+    if (kind === 'travel') {
+      setOverlay({ kind: 'sub', itemId: item.id, initialKind: 'travel' });
+      return;
+    }
     setOverlay(undefined);
     requestAnimationFrame(() =>
       document.getElementById(`quote-name-${item.id}`)?.focus(),
@@ -853,7 +892,8 @@ export function QuotesView({
                 key={item.id}
                 item={item}
                 emptyKind={rowKinds[id]}
-                hourly={hourly}
+                rates={rates}
+                floorRates={floorRates}
                 doc={doc}
                 actions={itemActions}
                 expanded={expandedItems.has(id)}
@@ -1000,8 +1040,14 @@ export function QuotesView({
             onSave={controller.saveTemplate}
           />
         ) : null}
-        <Analysis totals value={total} onShowMissing={showMissing} />
-        {!hourly ? (
+        <Analysis
+          value={total}
+          floor={floor}
+          breakdown={breakdown}
+          expenseLines={expenseLines(previewItems)}
+          onShowMissing={showMissing}
+        />
+        {!rates ? (
           <p className="px-4 text-xs text-muted-foreground">
             Obiettivo orario non disponibile. Associa un profilo confermato e
             calcolabile.

@@ -40,9 +40,9 @@ function setup(hasToken = true, configure?: (document: CashDocument) => void) {
   const document = createEmptyDocument();
   const profile = createFiscalPreset2026();
   profile.confirmed = true;
-  profile.revenueTarget = '50000.00';
+  profile.desiredMonthlyNet = '3000.00';
   document.profiles.push(profile);
-  const snapshot = snapshotProfile(profile, []);
+  const snapshot = snapshotProfile(profile, '0.00');
   if (!snapshot.ok) throw new Error(snapshot.error.message);
   const vehicle = {
     ...meta(),
@@ -562,7 +562,7 @@ describe('contesto delle operazioni asincrone sui preventivi', () => {
     Object.assign(profile, {
       year: 2025,
       confirmed: true,
-      revenueTarget: '50000.00',
+      desiredMonthlyNet: '3000.00',
     });
     document.profiles.push(profile);
     expect(controller.updateQuote({ profileId: profile.id })).toBe(

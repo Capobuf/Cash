@@ -4,16 +4,23 @@ import {
   CalendarPlus,
   CheckCircle2,
   Cloud,
-  Copy,
   MoreHorizontal,
 } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   previewProfile,
   type ProfileAnalysis,
 } from '../../domain/calculations';
-import { italianNationalHolidayEntries } from '../../domain/calendar';
-import { parseDecimalInput } from '../../domain/decimal';
+import {
+  italianNationalHolidayEntries,
+  localDate,
+} from '../../domain/calendar';
+import {
+  calculateBreakEven,
+  calculateRealNeed,
+  type RealNeed,
+} from '../../domain/real-need';
+import { d, money, parseDecimalInput } from '../../domain/decimal';
 import { ok, type Result } from '../../domain/model';
 import { confirmProfile, saveProfileRevision } from '../../domain/profiles';
 import type {
@@ -24,14 +31,6 @@ import type {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
@@ -47,7 +46,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   InputGroup,
@@ -68,11 +72,9 @@ function draftFromForm(
   const { data, get, money } = formReader(form);
   const draft = structuredClone(source);
   draft.year = Number(get('year'));
-  for (const name of ['revenueTarget', 'specificAnnualExpenses'] as const) {
-    const parsed = parseDecimalInput(money(name), 2);
-    if (!parsed.ok) return parsed;
-    draft[name] = parsed.value;
-  }
+  const net = parseDecimalInput(money('desiredMonthlyNet'), 2);
+  if (!net.ok) return net;
+  draft.desiredMonthlyNet = net.value;
   for (const name of [
     'contributionCeiling',
     'ordinaryThreshold',
@@ -110,12 +112,10 @@ export function ProfileEditor({
   profile,
   doc,
   appState,
-  onCopy,
 }: {
   profile: EconomicProfile;
   doc: CashDocument;
   appState: AppState;
-  onCopy: (id: string) => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [tab, setTab] = useState('goals');
@@ -129,15 +129,24 @@ export function ProfileEditor({
   );
   const [calendarYear, setCalendarYear] = useState(profile.year);
   const [holidayIndex, setHolidayIndex] = useState<number | null>();
-  const [preview, setPreview] = useState<{
-    value?: ProfileAnalysis;
-    error?: string;
-  }>(() => {
-    const result = previewProfile(profile, doc.businessCosts);
+  const need = useMemo(() => calculateRealNeed(doc, localDate()), [doc]);
+  const fixedCosts = need?.businessAnnual ?? '0.00';
+  const analyse = (candidate: EconomicProfile): PreviewState => {
+    const result = previewProfile(candidate, fixedCosts);
     return result.ok
-      ? { value: result.value }
+      ? {
+          value: result.value,
+          breakEven: need
+            ? calculateBreakEven(
+                need.annual,
+                candidate.fiscal,
+                result.value.availableClientMinutes,
+              )
+            : undefined,
+        }
       : { error: result.error.message };
-  });
+  };
+  const [preview, setPreview] = useState(() => analyse(profile));
   const editingHoliday =
     typeof holidayIndex === 'number' ? holidays[holidayIndex] : undefined;
   const nationalHolidays = italianNationalHolidayEntries(calendarYear);
@@ -166,10 +175,7 @@ export function ProfileEditor({
     }
     // Base UI commits the hidden form input after onValueChange returns.
     if (phase !== undefined) draft.value.fiscal.activityPhase = phase;
-    const result = previewProfile(draft.value, doc.businessCosts);
-    setPreview(
-      result.ok ? { value: result.value } : { error: result.error.message },
-    );
+    setPreview(analyse(draft.value));
   };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -197,7 +203,7 @@ export function ProfileEditor({
     const action = (event.nativeEvent as SubmitEvent)
       .submitter as HTMLButtonElement | null;
     if (action?.value === 'confirm') {
-      const confirmed = confirmProfile(saved, doc.businessCosts);
+      const confirmed = confirmProfile(saved, fixedCosts);
       if (!confirmed.ok) {
         appState.setError(confirmed.error);
         return;
@@ -212,520 +218,485 @@ export function ProfileEditor({
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <div>
-          <CardTitle className="flex items-center gap-2">
-            Profilo {profile.year}
-            <Badge variant={profile.confirmed ? 'default' : 'secondary'}>
-              {profile.confirmed
-                ? 'Confermato'
-                : importedFromFic
-                  ? 'Da completare'
-                  : 'Da verificare'}
-            </Badge>
-            {importedFromFic ? (
-              <Badge variant="outline">Fatture in Cloud</Badge>
-            ) : null}
-          </CardTitle>
-          <CardDescription>
-            {importedFromFic
-              ? 'Regime e redditività sono collegati a Fatture in Cloud. Configura qui aliquota e massimale INPS per ogni anno.'
-              : 'Le modifiche creano una nuova revisione e richiedono una nuova conferma.'}
-          </CardDescription>
-        </div>
-        <CardAction>
-          <Button variant="outline" onClick={() => onCopy(profile.id)}>
-            <Copy />
-            Copia per nuovo anno
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        <form
-          ref={formRef}
-          onSubmit={submit}
-          onInput={(event) => updatePreview(event.currentTarget)}
-          className="space-y-5"
-          noValidate
-        >
-          {needsInpsConfiguration ? (
-            <Alert>
-              <AlertTriangle />
-              <AlertTitle>
-                Verifica l’aliquota INPS per il {calendarYear}
-              </AlertTitle>
-              <AlertDescription>
-                <p>
-                  Aliquota e massimale possono cambiare ogni anno. Inserisci i
-                  valori dell’anno nella scheda Fiscalità e conferma il profilo.
-                </p>
+    <div>
+      <form
+        ref={formRef}
+        onSubmit={submit}
+        onInput={(event) => updatePreview(event.currentTarget)}
+        className="space-y-5"
+        noValidate
+      >
+        {needsInpsConfiguration ? (
+          <Alert>
+            <AlertTriangle />
+            <AlertTitle>
+              Verifica l’aliquota INPS per il {calendarYear}
+            </AlertTitle>
+            <AlertDescription>
+              <p>
+                Aliquota e massimale possono cambiare ogni anno. Inserisci i
+                valori dell’anno nella scheda Fiscalità e conferma il profilo.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setTab('fiscal')}
+              >
+                Configura INPS
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        <Tabs value={tab} onValueChange={setTab} className="space-y-5">
+          <TabsList>
+            <TabsTrigger value="goals">Obiettivi</TabsTrigger>
+            <TabsTrigger value="capacity">Capacità lavorativa</TabsTrigger>
+            <TabsTrigger value="fiscal">Fiscalità</TabsTrigger>
+            <TabsTrigger value="preview">Anteprima</TabsTrigger>
+          </TabsList>
+          <TabsContent value="goals" keepMounted>
+            <Section
+              title="Obiettivi annuali"
+              description="Quanto vuoi in tasca ogni mese, dopo costi di lavoro, contributi e imposta: Cash ne ricava il fatturato e la tariffa oraria."
+            >
+              <FieldGroup className="grid grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="profile-year">
+                    Anno fiscale
+                    {importedFromFic ? (
+                      <Badge variant="outline">FIC</Badge>
+                    ) : null}
+                  </FieldLabel>
+                  <Input
+                    id="profile-year"
+                    name="year"
+                    type="number"
+                    defaultValue={profile.year}
+                    min={2000}
+                    max={2200}
+                    onChange={(event) => {
+                      setCalendarYear(Number(event.target.value));
+                      setContributionRate('');
+                    }}
+                    readOnly={importedFromFic}
+                    required
+                  />
+                </Field>
+                <MoneyField
+                  id="desiredMonthlyNet"
+                  label="Netto mensile desiderato"
+                  value={profile.desiredMonthlyNet}
+                  description={
+                    need
+                      ? `Le tue spese reali di vita: ${eur(personalMonthly(need))}/mese.`
+                      : undefined
+                  }
+                />
+              </FieldGroup>
+            </Section>
+          </TabsContent>
+          <TabsContent value="capacity" keepMounted className="space-y-4">
+            <Section
+              title="Capacità lavorativa"
+              description="Disponibilità reale dedicabile ai lavori dei clienti."
+            >
+              <FieldGroup className="grid grid-cols-3">
+                <NumberField
+                  id="hoursPerDay"
+                  label="Ore al giorno"
+                  value={profile.capacity.hoursPerDay}
+                  suffix="ore"
+                  step={0.01}
+                  max={24}
+                />
+                <NumberField
+                  id="clientTimePercentage"
+                  label="Tempo dedicabile ai clienti"
+                  value={profile.capacity.clientTimePercentage}
+                  suffix="%"
+                  step={0.0001}
+                  max={100}
+                />
+                <NumberField
+                  id="vacationDays"
+                  label="Ferie"
+                  value={profile.capacity.vacationDays}
+                  suffix="giorni"
+                  step={1}
+                />
+                <NumberField
+                  id="unplannedDays"
+                  label="Malattia e imprevisti"
+                  value={profile.capacity.unplannedDays}
+                  suffix="giorni"
+                  step={1}
+                />
+              </FieldGroup>
+            </Section>
+            <div className="rounded-lg border">
+              <div className="flex items-center justify-between border-b p-4">
+                <div>
+                  <p className="font-medium">Festività italiane e locali</p>
+                  <p className="text-sm text-muted-foreground">
+                    Le festività nazionali sono incluse automaticamente; puoi
+                    aggiungere ricorrenze locali o date specifiche.
+                  </p>
+                </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setTab('fiscal')}
+                  onClick={() => setHolidayIndex(null)}
                 >
-                  Configura INPS
+                  <CalendarPlus />
+                  Aggiungi festività locale
                 </Button>
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          <Tabs value={tab} onValueChange={setTab} className="space-y-5">
-            <TabsList>
-              <TabsTrigger value="goals">Obiettivi</TabsTrigger>
-              <TabsTrigger value="capacity">Capacità lavorativa</TabsTrigger>
-              <TabsTrigger value="fiscal">Fiscalità</TabsTrigger>
-              <TabsTrigger value="preview">Anteprima</TabsTrigger>
-            </TabsList>
-            <TabsContent value="goals" keepMounted>
-              <Section
-                title="Obiettivi annuali"
-                description="Il fatturato da generare con il tempo esclude le spese specifiche previste."
-              >
-                <FieldGroup className="grid grid-cols-3">
-                  <Field>
-                    <FieldLabel htmlFor="profile-year">
-                      Anno fiscale
-                      {importedFromFic ? (
-                        <Badge variant="outline">FIC</Badge>
-                      ) : null}
-                    </FieldLabel>
-                    <Input
-                      id="profile-year"
-                      name="year"
-                      type="number"
-                      defaultValue={profile.year}
-                      min={2000}
-                      max={2200}
-                      onChange={(event) => {
-                        setCalendarYear(Number(event.target.value));
-                        setContributionRate('');
-                      }}
-                      readOnly={importedFromFic}
-                      required
-                    />
-                  </Field>
-                  <MoneyField
-                    id="revenueTarget"
-                    label="Fatturato obiettivo"
-                    value={profile.revenueTarget}
-                  />
-                  <MoneyField
-                    id="specificAnnualExpenses"
-                    label="Spese specifiche annue"
-                    value={profile.specificAnnualExpenses}
-                  />
-                </FieldGroup>
-              </Section>
-            </TabsContent>
-            <TabsContent value="capacity" keepMounted className="space-y-4">
-              <Section
-                title="Capacità lavorativa"
-                description="Disponibilità reale dedicabile ai lavori dei clienti."
-              >
-                <FieldGroup className="grid grid-cols-3">
-                  <NumberField
-                    id="hoursPerDay"
-                    label="Ore al giorno"
-                    value={profile.capacity.hoursPerDay}
-                    suffix="ore"
-                    step={0.01}
-                    max={24}
-                  />
-                  <NumberField
-                    id="clientTimePercentage"
-                    label="Tempo dedicabile ai clienti"
-                    value={profile.capacity.clientTimePercentage}
-                    suffix="%"
-                    step={0.0001}
-                    max={100}
-                  />
-                  <NumberField
-                    id="vacationDays"
-                    label="Ferie"
-                    value={profile.capacity.vacationDays}
-                    suffix="giorni"
-                    step={1}
-                  />
-                  <NumberField
-                    id="unplannedDays"
-                    label="Malattia e imprevisti"
-                    value={profile.capacity.unplannedDays}
-                    suffix="giorni"
-                    step={1}
-                  />
-                </FieldGroup>
-              </Section>
-              <div className="rounded-lg border">
-                <div className="flex items-center justify-between border-b p-4">
-                  <div>
-                    <p className="font-medium">Festività italiane e locali</p>
-                    <p className="text-sm text-muted-foreground">
-                      Le festività nazionali sono incluse automaticamente; puoi
-                      aggiungere ricorrenze locali o date specifiche.
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setHolidayIndex(null)}
-                  >
-                    <CalendarPlus />
-                    Aggiungi festività locale
-                  </Button>
-                </div>
-                <DataTable
-                  preferencesKey="profile-holidays"
-                  data={[
-                    ...nationalHolidays.map((holiday) => ({
-                      id: `national-${holiday.date}`,
-                      name: holiday.name,
-                      type: 'Nazionale',
-                      date: holiday.date,
-                      displayDate: holiday.date.split('-').reverse().join('/'),
-                      index: undefined as number | undefined,
-                    })),
-                    ...holidays.map((holiday, index) => ({
-                      id: `local-${index}`,
-                      name: holiday.name,
-                      type:
-                        holiday.kind === 'recurring'
-                          ? 'Locale ricorrente'
-                          : 'Locale specifica',
-                      date:
-                        holiday.kind === 'recurring'
-                          ? `${calendarYear}-${String(holiday.month).padStart(2, '0')}-${String(holiday.day).padStart(2, '0')}`
-                          : holiday.date,
-                      displayDate:
-                        holiday.kind === 'recurring'
-                          ? `${String(holiday.day).padStart(2, '0')}/${String(holiday.month).padStart(2, '0')}`
-                          : holiday.date.split('-').reverse().join('/'),
-                      index,
-                    })),
-                  ]}
-                  getRowKey={(row) => row.id}
-                  emptyMessage="Nessuna festività."
-                  columns={[
-                    {
-                      id: 'name',
-                      header: 'Nome',
-                      value: (row) => row.name,
-                      className: 'font-medium',
-                    },
-                    {
-                      id: 'type',
-                      header: 'Tipo',
-                      value: (row) => row.type,
-                      cell: (row) =>
-                        row.index === undefined ? (
-                          <Badge variant="outline">Nazionale</Badge>
-                        ) : (
-                          row.type
-                        ),
-                    },
-                    {
-                      id: 'date',
-                      header: 'Data',
-                      value: (row) => row.date,
-                      cell: (row) => row.displayDate,
-                    },
-                    {
-                      id: 'actions',
-                      header: 'Azioni',
-                      value: () => undefined,
-                      sortable: false,
-                      configurable: false,
-                      cell: ({ index, name }) =>
-                        index === undefined ? null : (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={`Azioni per ${name}`}
-                                />
+              </div>
+              <DataTable
+                preferencesKey="profile-holidays"
+                data={[
+                  ...nationalHolidays.map((holiday) => ({
+                    id: `national-${holiday.date}`,
+                    name: holiday.name,
+                    type: 'Nazionale',
+                    date: holiday.date,
+                    displayDate: holiday.date.split('-').reverse().join('/'),
+                    index: undefined as number | undefined,
+                  })),
+                  ...holidays.map((holiday, index) => ({
+                    id: `local-${index}`,
+                    name: holiday.name,
+                    type:
+                      holiday.kind === 'recurring'
+                        ? 'Locale ricorrente'
+                        : 'Locale specifica',
+                    date:
+                      holiday.kind === 'recurring'
+                        ? `${calendarYear}-${String(holiday.month).padStart(2, '0')}-${String(holiday.day).padStart(2, '0')}`
+                        : holiday.date,
+                    displayDate:
+                      holiday.kind === 'recurring'
+                        ? `${String(holiday.day).padStart(2, '0')}/${String(holiday.month).padStart(2, '0')}`
+                        : holiday.date.split('-').reverse().join('/'),
+                    index,
+                  })),
+                ]}
+                getRowKey={(row) => row.id}
+                emptyMessage="Nessuna festività."
+                columns={[
+                  {
+                    id: 'name',
+                    header: 'Nome',
+                    value: (row) => row.name,
+                    className: 'font-medium',
+                  },
+                  {
+                    id: 'type',
+                    header: 'Tipo',
+                    value: (row) => row.type,
+                    cell: (row) =>
+                      row.index === undefined ? (
+                        <Badge variant="outline">Nazionale</Badge>
+                      ) : (
+                        row.type
+                      ),
+                  },
+                  {
+                    id: 'date',
+                    header: 'Data',
+                    value: (row) => row.date,
+                    cell: (row) => row.displayDate,
+                  },
+                  {
+                    id: 'actions',
+                    header: 'Azioni',
+                    value: () => undefined,
+                    sortable: false,
+                    configurable: false,
+                    cell: ({ index, name }) =>
+                      index === undefined ? null : (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Azioni per ${name}`}
+                              />
+                            }
+                          >
+                            <MoreHorizontal />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem
+                              onClick={() => setHolidayIndex(index)}
+                            >
+                              Modifica
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() =>
+                                setHolidays((current) =>
+                                  current.filter(
+                                    (_, candidate) => candidate !== index,
+                                  ),
+                                )
                               }
                             >
-                              <MoreHorizontal />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onClick={() => setHolidayIndex(index)}
-                              >
-                                Modifica
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() =>
-                                  setHolidays((current) =>
-                                    current.filter(
-                                      (_, candidate) => candidate !== index,
-                                    ),
-                                  )
-                                }
-                              >
-                                Elimina
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        ),
-                    },
-                  ]}
+                              Elimina
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ),
+                  },
+                ]}
+              />
+            </div>
+          </TabsContent>
+          <TabsContent value="fiscal" keepMounted className="space-y-4">
+            {importedFromFic ? (
+              <Alert>
+                <Cloud />
+                <AlertTitle>Fiscalità collegata</AlertTitle>
+                <AlertDescription>
+                  Regime{' '}
+                  {ficTaxProfile?.regime === 'forfettario_5'
+                    ? 'forfettario 5%'
+                    : (ficTaxProfile?.regime ?? 'non indicato')}
+                  {ficTaxProfile?.profitCoefficient
+                    ? ` · coefficiente ${ficTaxProfile.profitCoefficient}%`
+                    : ''}
+                  . Regime e redditività seguono Fatture in Cloud; aliquota e
+                  massimale INPS si configurano manualmente.
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            <Section
+              title="Parametri fiscali"
+              description={
+                importedFromFic
+                  ? 'Configura INPS e completa gli altri parametri annuali.'
+                  : 'Verifica questi dati con il tuo consulente prima di confermare.'
+              }
+            >
+              <FieldGroup className="grid grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="atecoCode">Codice ATECO 2025</FieldLabel>
+                  <Input
+                    id="atecoCode"
+                    name="atecoCode"
+                    defaultValue={profile.fiscal.atecoCode}
+                    required
+                  />
+                </Field>
+                <NumberField
+                  id="profitabilityCoefficient"
+                  label="Coefficiente di redditività"
+                  value={profile.fiscal.profitabilityCoefficient}
+                  suffix="%"
+                  step={0.0001}
+                  max={100}
+                  readOnly={ficProvidesProfitability}
                 />
-              </div>
-            </TabsContent>
-            <TabsContent value="fiscal" keepMounted className="space-y-4">
-              {importedFromFic ? (
-                <Alert>
-                  <Cloud />
-                  <AlertTitle>Fiscalità collegata</AlertTitle>
-                  <AlertDescription>
-                    Regime{' '}
-                    {ficTaxProfile?.regime === 'forfettario_5'
-                      ? 'forfettario 5%'
-                      : (ficTaxProfile?.regime ?? 'non indicato')}
-                    {ficTaxProfile?.profitCoefficient
-                      ? ` · coefficiente ${ficTaxProfile.profitCoefficient}%`
-                      : ''}
-                    . Regime e redditività seguono Fatture in Cloud; aliquota e
-                    massimale INPS si configurano manualmente.
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              <Section
-                title="Parametri fiscali"
-                description={
-                  importedFromFic
-                    ? 'Configura INPS e completa gli altri parametri annuali.'
-                    : 'Verifica questi dati con il tuo consulente prima di confermare.'
-                }
-              >
-                <FieldGroup className="grid grid-cols-3">
-                  <Field>
-                    <FieldLabel htmlFor="atecoCode">
-                      Codice ATECO 2025
-                    </FieldLabel>
-                    <Input
-                      id="atecoCode"
-                      name="atecoCode"
-                      defaultValue={profile.fiscal.atecoCode}
+                <Field>
+                  <FieldLabel htmlFor="contributionRate">
+                    Aliquota INPS · Gestione Separata
+                  </FieldLabel>
+                  <InputGroup>
+                    <InputGroupInput
+                      id="contributionRate"
+                      name="contributionRate"
+                      type="number"
+                      value={contributionRate}
+                      onChange={(event) =>
+                        setContributionRate(event.target.value)
+                      }
+                      min={0.0001}
+                      max={100}
+                      step={0.0001}
+                      placeholder="Da configurare"
+                      aria-describedby="inps-instructions"
                       required
                     />
-                  </Field>
-                  <NumberField
-                    id="profitabilityCoefficient"
-                    label="Coefficiente di redditività"
-                    value={profile.fiscal.profitabilityCoefficient}
-                    suffix="%"
-                    step={0.0001}
-                    max={100}
-                    readOnly={ficProvidesProfitability}
-                  />
-                  <Field>
-                    <FieldLabel htmlFor="contributionRate">
-                      Aliquota INPS · Gestione Separata
-                    </FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        id="contributionRate"
-                        name="contributionRate"
-                        type="number"
-                        value={contributionRate}
-                        onChange={(event) =>
-                          setContributionRate(event.target.value)
-                        }
-                        min={0.0001}
-                        max={100}
-                        step={0.0001}
-                        placeholder="Da configurare"
-                        aria-describedby="inps-instructions"
-                        required
-                      />
-                      <InputGroupAddon align="inline-end">
-                        <InputGroupText>%</InputGroupText>
-                      </InputGroupAddon>
-                    </InputGroup>
-                  </Field>
-                  <MoneyField
-                    id="contributionCeiling"
-                    label="Massimale contributivo"
-                    value={profile.fiscal.contributionCeiling}
-                  />
-                  <Field>
-                    <FieldLabel htmlFor="activityPhase">
-                      Fase attività
-                      {ficProvidesRegime ? (
-                        <Badge variant="outline">FIC</Badge>
-                      ) : null}
-                    </FieldLabel>
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupText>%</InputGroupText>
+                    </InputGroupAddon>
+                  </InputGroup>
+                </Field>
+                <MoneyField
+                  id="contributionCeiling"
+                  label="Massimale contributivo"
+                  value={profile.fiscal.contributionCeiling}
+                />
+                <Field>
+                  <FieldLabel htmlFor="activityPhase">
+                    Fase attività
                     {ficProvidesRegime ? (
-                      <input
-                        type="hidden"
-                        name="activityPhase"
-                        value={profile.fiscal.activityPhase}
-                      />
+                      <Badge variant="outline">FIC</Badge>
                     ) : null}
-                    <SelectField
-                      id="activityPhase"
+                  </FieldLabel>
+                  {ficProvidesRegime ? (
+                    <input
+                      type="hidden"
                       name="activityPhase"
-                      defaultValue={profile.fiscal.activityPhase}
-                      disabled={ficProvidesRegime}
-                      onValueChange={(value) => {
-                        if (formRef.current)
-                          updatePreview(
-                            formRef.current,
-                            value as EconomicProfile['fiscal']['activityPhase'],
-                          );
-                      }}
-                      options={[
-                        {
-                          value: 'ordinary',
-                          label: 'Oltre i primi 5 periodi / non spettante',
-                        },
-                        {
-                          value: 'reduced_eligible',
-                          label: 'Primi 5 periodi · agevolazione spettante',
-                        },
-                      ]}
+                      value={profile.fiscal.activityPhase}
                     />
-                  </Field>
-                  <NumberField
-                    id="reducedSubstituteTaxRate"
-                    label="Aliquota agevolata"
-                    value={profile.fiscal.reducedSubstituteTaxRate}
-                    suffix="%"
-                    step={0.0001}
-                    max={100}
-                    readOnly={ficProvidesRegime}
+                  ) : null}
+                  <SelectField
+                    id="activityPhase"
+                    name="activityPhase"
+                    defaultValue={profile.fiscal.activityPhase}
+                    disabled={ficProvidesRegime}
+                    onValueChange={(value) => {
+                      if (formRef.current)
+                        updatePreview(
+                          formRef.current,
+                          value as EconomicProfile['fiscal']['activityPhase'],
+                        );
+                    }}
+                    options={[
+                      {
+                        value: 'ordinary',
+                        label: 'Oltre i primi 5 periodi / non spettante',
+                      },
+                      {
+                        value: 'reduced_eligible',
+                        label: 'Primi 5 periodi · agevolazione spettante',
+                      },
+                    ]}
                   />
-                  <NumberField
-                    id="ordinarySubstituteTaxRate"
-                    label="Aliquota ordinaria"
-                    value={profile.fiscal.ordinarySubstituteTaxRate}
-                    suffix="%"
-                    step={0.0001}
-                    max={100}
-                    readOnly={ficProvidesRegime}
+                </Field>
+                <NumberField
+                  id="reducedSubstituteTaxRate"
+                  label="Aliquota agevolata"
+                  value={profile.fiscal.reducedSubstituteTaxRate}
+                  suffix="%"
+                  step={0.0001}
+                  max={100}
+                  readOnly={ficProvidesRegime}
+                />
+                <NumberField
+                  id="ordinarySubstituteTaxRate"
+                  label="Aliquota ordinaria"
+                  value={profile.fiscal.ordinarySubstituteTaxRate}
+                  suffix="%"
+                  step={0.0001}
+                  max={100}
+                  readOnly={ficProvidesRegime}
+                />
+                <MoneyField
+                  id="ordinaryThreshold"
+                  label="Soglia ordinaria"
+                  value={profile.fiscal.ordinaryThreshold}
+                />
+                <MoneyField
+                  id="cessationThreshold"
+                  label="Soglia di cessazione"
+                  value={profile.fiscal.cessationThreshold}
+                />
+                <Field orientation="horizontal" className="col-span-3">
+                  <Checkbox
+                    id="reducedEligibilityConfirmed"
+                    name="reducedEligibilityConfirmed"
+                    defaultChecked={profile.fiscal.reducedEligibilityConfirmed}
                   />
-                  <MoneyField
-                    id="ordinaryThreshold"
-                    label="Soglia ordinaria"
-                    value={profile.fiscal.ordinaryThreshold}
+                  <FieldLabel htmlFor="reducedEligibilityConfirmed">
+                    Confermo di possedere i requisiti per l’aliquota agevolata
+                  </FieldLabel>
+                </Field>
+                <Field orientation="horizontal" className="col-span-3">
+                  <Checkbox
+                    id="ordinaryApplicabilityConfirmed"
+                    name="ordinaryApplicabilityConfirmed"
+                    defaultChecked={
+                      profile.fiscal.ordinaryApplicabilityConfirmed
+                    }
                   />
-                  <MoneyField
-                    id="cessationThreshold"
-                    label="Soglia di cessazione"
-                    value={profile.fiscal.cessationThreshold}
-                  />
-                  <Field orientation="horizontal" className="col-span-3">
-                    <Checkbox
-                      id="reducedEligibilityConfirmed"
-                      name="reducedEligibilityConfirmed"
-                      defaultChecked={
-                        profile.fiscal.reducedEligibilityConfirmed
-                      }
-                    />
-                    <FieldLabel htmlFor="reducedEligibilityConfirmed">
-                      Confermo di possedere i requisiti per l’aliquota agevolata
-                    </FieldLabel>
-                  </Field>
-                  <Field orientation="horizontal" className="col-span-3">
-                    <Checkbox
-                      id="ordinaryApplicabilityConfirmed"
-                      name="ordinaryApplicabilityConfirmed"
-                      defaultChecked={
-                        profile.fiscal.ordinaryApplicabilityConfirmed
-                      }
-                    />
-                    <FieldLabel htmlFor="ordinaryApplicabilityConfirmed">
-                      Confermo l’applicabilità oltre la soglia ordinaria
-                    </FieldLabel>
-                  </Field>
-                </FieldGroup>
-                <div
-                  id="inps-instructions"
-                  className="space-y-2 text-sm text-muted-foreground"
-                >
-                  <p className="font-medium text-foreground">
-                    Dove trovare aliquota e massimale INPS
-                  </p>
-                  <ol className="list-decimal space-y-1 pl-5">
-                    <li>
-                      Su inps.it cerca «Gestione Separata aliquote contributive{' '}
-                      {calendarYear}» e apri la circolare ufficiale riferita a
-                      quell’anno.
-                    </li>
-                    <li>
-                      Consulta la sezione «Professionisti»: scegli la voce in
-                      base alla presenza di pensione o di altra previdenza
-                      obbligatoria. Il solo codice ATECO non determina
-                      l’aliquota.
-                    </li>
-                    <li>
-                      Inserisci l’aliquota complessiva e il massimale di reddito
-                      annuo. Non usare la rivalsa esposta in fattura né il
-                      minimale per l’accredito pensionistico.
-                    </li>
-                  </ol>
-                  <p>
-                    Questi due parametri sono manuali e non vengono sovrascritti
-                    da Fatture in Cloud. Se la circolare dell’anno non è ancora
-                    pubblicata, i valori dell’anno precedente sono soltanto
-                    un’ipotesi per la stima.
-                  </p>
-                </div>
-              </Section>
-            </TabsContent>
-            <TabsContent value="preview">
-              <Preview value={preview.value} error={preview.error} />
-            </TabsContent>
-          </Tabs>
-          <div className="flex items-center justify-between border-t pt-5">
-            <p className="max-w-2xl text-xs text-muted-foreground">
-              Cash fornisce una stima interna per la preventivazione e non
-              sostituisce il commercialista.
-            </p>
-            <div className="flex gap-2">
-              <Button
-                type="submit"
-                name="profileAction"
-                value="save"
-                variant="secondary"
+                  <FieldLabel htmlFor="ordinaryApplicabilityConfirmed">
+                    Confermo l’applicabilità oltre la soglia ordinaria
+                  </FieldLabel>
+                </Field>
+              </FieldGroup>
+              <div
+                id="inps-instructions"
+                className="space-y-2 text-sm text-muted-foreground"
               >
-                Salva come Da verificare
-              </Button>
-              <Button type="submit" name="profileAction" value="confirm">
-                <CheckCircle2 />
-                Conferma profilo
-              </Button>
-            </div>
+                <p className="font-medium text-foreground">
+                  Dove trovare aliquota e massimale INPS
+                </p>
+                <ol className="list-decimal space-y-1 pl-5">
+                  <li>
+                    Su inps.it cerca «Gestione Separata aliquote contributive{' '}
+                    {calendarYear}» e apri la circolare ufficiale riferita a
+                    quell’anno.
+                  </li>
+                  <li>
+                    Consulta la sezione «Professionisti»: scegli la voce in base
+                    alla presenza di pensione o di altra previdenza
+                    obbligatoria. Il solo codice ATECO non determina l’aliquota.
+                  </li>
+                  <li>
+                    Inserisci l’aliquota complessiva e il massimale di reddito
+                    annuo. Non usare la rivalsa esposta in fattura né il
+                    minimale per l’accredito pensionistico.
+                  </li>
+                </ol>
+                <p>
+                  Questi due parametri sono manuali e non vengono sovrascritti
+                  da Fatture in Cloud. Se la circolare dell’anno non è ancora
+                  pubblicata, i valori dell’anno precedente sono soltanto
+                  un’ipotesi per la stima.
+                </p>
+              </div>
+            </Section>
+          </TabsContent>
+          <TabsContent value="preview">
+            <Preview {...preview} need={need} />
+          </TabsContent>
+        </Tabs>
+        <div className="flex items-center justify-between border-t pt-5">
+          <p className="max-w-2xl text-xs text-muted-foreground">
+            Cash fornisce una stima interna per la preventivazione e non
+            sostituisce il commercialista.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              type="submit"
+              name="profileAction"
+              value="save"
+              variant="secondary"
+            >
+              Salva come Da verificare
+            </Button>
+            <Button type="submit" name="profileAction" value="confirm">
+              <CheckCircle2 />
+              Conferma profilo
+            </Button>
           </div>
-        </form>
-        {holidayIndex !== undefined ? (
-          <HolidayDialog
-            open
-            value={editingHoliday}
-            onOpenChange={(open) => {
-              if (!open) setHolidayIndex(undefined);
-            }}
-            onSave={(holiday) => {
-              setHolidays((current) =>
-                holidayIndex === null
-                  ? [...current, holiday]
-                  : current.map((entry, index) =>
-                      index === holidayIndex ? holiday : entry,
-                    ),
-              );
-              setHolidayIndex(undefined);
-            }}
-          />
-        ) : null}
-      </CardContent>
-    </Card>
+        </div>
+      </form>
+      {holidayIndex !== undefined ? (
+        <HolidayDialog
+          open
+          value={editingHoliday}
+          onOpenChange={(open) => {
+            if (!open) setHolidayIndex(undefined);
+          }}
+          onSave={(holiday) => {
+            setHolidays((current) =>
+              holidayIndex === null
+                ? [...current, holiday]
+                : current.map((entry, index) =>
+                    index === holidayIndex ? holiday : entry,
+                  ),
+            );
+            setHolidayIndex(undefined);
+          }}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -752,10 +723,12 @@ function MoneyField({
   id,
   label,
   value,
+  description,
 }: {
   id: string;
   label: string;
   value: string;
+  description?: string;
 }) {
   return (
     <Field>
@@ -772,6 +745,7 @@ function MoneyField({
           required
         />
       </InputGroup>
+      {description ? <FieldDescription>{description}</FieldDescription> : null}
     </Field>
   );
 }
@@ -820,13 +794,23 @@ function NumberField({
   );
 }
 
+interface PreviewState {
+  value?: ProfileAnalysis;
+  error?: string;
+  /** Revenue and hourly rate that only cover the real need. */
+  breakEven?: ReturnType<typeof calculateBreakEven>;
+}
+
+/** What the accounts spend outside work: life, the vehicles included. */
+const personalMonthly = (need: RealNeed) =>
+  money(d(need.monthly).minus(need.businessMonthly));
+
 function Preview({
   value,
   error,
-}: {
-  value?: ProfileAnalysis;
-  error?: string;
-}) {
+  breakEven,
+  need,
+}: PreviewState & { need?: RealNeed }) {
   if (error)
     return (
       <Alert variant="destructive">
@@ -834,29 +818,86 @@ function Preview({
         <AlertDescription>{error}</AlertDescription>
       </Alert>
     );
+  const tiles = (rows: string[][]) =>
+    rows.map(([label, result]) => (
+      <div key={label} className="rounded-lg border bg-muted/20 p-4">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="mt-1 text-lg font-semibold tabular-nums">{result}</p>
+      </div>
+    ));
+  const taxesHourly = value
+    ? money(
+        d(value.hourlyTarget)
+          .minus(value.netHourly)
+          .minus(value.fixedCostsHourly),
+      )
+    : undefined;
   return (
-    <div className="grid grid-cols-4 gap-3">
-      {[
-        [
-          'Aliquota effettiva',
-          value?.effectiveTaxRate ? `${value.effectiveTaxRate}%` : '—',
-        ],
-        ['Reddito forfettario', eur(value?.forfaitIncome)],
-        ['Contributi', eur(value?.contributions)],
-        ['Imposta', eur(value?.substituteTax)],
-        ['Netto fiscale', eur(value?.fiscalNet)],
-        ['Disponibile', eur(value?.availableIncome)],
-        [
-          'Ore cliente',
-          value ? `${(value.availableClientMinutes / 60).toFixed(1)} h` : '—',
-        ],
-        ['Valore medio', value ? `${eur(value.hourlyTarget)}/h` : '—'],
-      ].map(([label, result]) => (
-        <div key={label} className="rounded-lg border bg-muted/20 p-4">
-          <p className="text-xs text-muted-foreground">{label}</p>
-          <p className="mt-1 text-lg font-semibold tabular-nums">{result}</p>
-        </div>
-      ))}
+    <div className="space-y-4">
+      <div className="grid grid-cols-4 gap-3">
+        {tiles([
+          ['Fatturato obiettivo', eur(value?.revenueTarget)],
+          ['Contributi', eur(value?.contributions)],
+          ['Imposta', eur(value?.substituteTax)],
+          [
+            'Aliquota effettiva',
+            value?.effectiveTaxRate ? `${value.effectiveTaxRate}%` : '—',
+          ],
+          ['Netto desiderato', `${eur(value?.annualNet)}/anno`],
+          ['Costi fissi di lavoro', `${eur(value?.annualFixedCosts)}/anno`],
+          [
+            'Ore cliente',
+            value ? `${(value.availableClientMinutes / 60).toFixed(1)} h` : '—',
+          ],
+          ['Tariffa obiettivo', value ? `${eur(value.hourlyTarget)}/h` : '—'],
+        ])}
+      </div>
+      {value ? (
+        <p className="text-sm text-muted-foreground tabular-nums">
+          Ogni ora a {eur(value.hourlyTarget)}: {eur(value.netHourly)} a te,{' '}
+          {eur(value.fixedCostsHourly)} ai costi fissi, {eur(taxesHourly)} a
+          contributi e imposta. Le spese di ogni lavoro si aggiungono nel
+          preventivo, maggiorate di contributi e imposta.
+        </p>
+      ) : null}
+      {value?.warnings.length ? (
+        <Alert>
+          <AlertTriangle />
+          <AlertDescription>{value.warnings.join(' ')}</AlertDescription>
+        </Alert>
+      ) : null}
+      <div className="space-y-2">
+        <h3 className="text-sm font-medium">Dai conti bancari</h3>
+        {need ? (
+          <>
+            <div className="grid grid-cols-4 gap-3">
+              {tiles([
+                ['Spese reali di vita', `${eur(personalMonthly(need))}/mese`],
+                ['Costi fissi di lavoro', `${eur(need.businessMonthly)}/mese`],
+                ['Incasso di pareggio', eur(breakEven?.revenue)],
+                [
+                  'Tariffa minima',
+                  breakEven ? `${eur(breakEven.hourly)}/h` : '—',
+                ],
+              ])}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Media delle uscite degli ultimi {need.months}{' '}
+              {need.months === 1 ? 'mese completo' : 'mesi completi'}, imposte
+              escluse. I costi fissi sono le categorie segnate «Costo di
+              lavoro», veicoli esclusi: i preventivi li addebitano a km. La
+              tariffa minima copre tutte le spese reali dopo contributi e
+              imposta: sotto quella soglia il lavoro non paga le spese.
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Serve almeno un mese completo di movimenti importati per calcolare
+            costi fissi, spese reali e tariffa minima: fino ad allora i costi
+            fissi valgono zero.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

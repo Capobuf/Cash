@@ -1,7 +1,16 @@
-import { INTRO_END_EVENT } from '@/components/AsciiHero';
-import { AppHeader } from '@/components/AppHeader';
+import { AsciiHero, INTRO_END_EVENT } from '@/components/AsciiHero';
+import { AppHeader, type SettingsTrail } from '@/components/AppHeader';
 import { AppSidebar, BrandLogo } from '@/components/AppSidebar';
-import { X } from 'lucide-react';
+import { SettingsSidebar } from '@/components/settings/SettingsSidebar';
+import { settingsLocationKey } from '../settings-navigation';
+import {
+  ChevronDown,
+  ClipboardCopy,
+  FolderOpen,
+  History,
+  Plus,
+  X,
+} from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -30,8 +39,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import {
   Card,
   CardContent,
@@ -92,10 +105,18 @@ export function GlobalError({ appState }: { appState: AppState }) {
           <div className="mt-4 space-y-4">
             <UpdatesPanel appState={appState} compact archiveBlocked />
             {details ? (
-              <details>
-                <summary className="cursor-pointer">Dettagli tecnici</summary>
-                {details}
-              </details>
+              <Collapsible>
+                <CollapsibleTrigger className="group flex items-center gap-1 rounded-sm text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                  Dettagli tecnici
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="size-3.5 transition-transform group-data-panel-open:rotate-180"
+                  />
+                </CollapsibleTrigger>
+                <CollapsibleContent className="text-xs">
+                  {details}
+                </CollapsibleContent>
+              </Collapsible>
             ) : null}
           </div>
         ) : (
@@ -150,74 +171,79 @@ export function ArchiveLoading({ appState }: { appState: AppState }) {
 }
 
 export function Onboarding({ appState }: { appState: AppState }) {
+  const blocked = Boolean(appState.session?.headerOnly);
+  const busy = appState.archiveOperationPending;
   return (
-    <main className="grid min-h-screen place-items-center bg-background p-8">
-      <Card className="w-full max-w-2xl">
-        <CardHeader>
-          <BrandLogo className="mb-2 size-16" />
-          <Badge className="mb-3">Client desktop locale</Badge>
-          <CardTitle className="text-3xl">
-            Preventivi con una base verificabile.
-          </CardTitle>
-          <CardDescription className="text-base">
-            Cash mette insieme obiettivo economico, tempo, trasferte e spese. Il
-            prezzo finale resta sempre una tua decisione.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+    <main className="grid min-h-svh overflow-x-clip bg-background p-6">
+      {/* Same frame as the dashboard: the launch intro lands on the hero logo. */}
+      <div className="dashboard-glass relative isolate flex min-w-0 flex-col justify-center pb-16">
+        <AsciiHero />
+        <div className="dashboard-enter mx-auto flex w-full max-w-md flex-col gap-4">
           <GlobalError appState={appState} />
-        </CardContent>
-        <CardFooter className="flex-col items-start gap-4">
-          <p className="text-sm text-muted-foreground">
-            Crea un archivio SQLite su disco locale, fuori da cartelle
-            sincronizzate. Apri archivio permette anche di importare un JSON
-            storico.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              disabled={appState.archiveOperationPending}
-              onClick={() => void appState.open()}
-            >
-              {appState.session?.headerOnly
-                ? 'Apri un altro archivio'
-                : 'Apri archivio'}
-            </Button>
-            <Button
-              disabled={appState.archiveOperationPending}
-              onClick={() => void appState.create()}
-            >
-              Crea archivio
-            </Button>
-            <Button
-              variant="outline"
-              disabled={appState.archiveOperationPending}
-              onClick={() => void appState.restoreFromBackup()}
-            >
-              Ripristina dati
-            </Button>
-            {appState.error ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                {blocked ? 'Usa un altro archivio' : 'Inizia da un archivio'}
+              </CardTitle>
+              <CardDescription>
+                I tuoi dati restano in un file su questo computer.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2">
+              <Button
+                size="lg"
+                variant={blocked ? 'outline' : 'default'}
+                disabled={busy}
+                onClick={() => void appState.create()}
+              >
+                <Plus />
+                Crea archivio
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void appState.open()}
+              >
+                <FolderOpen />
+                {blocked ? 'Apri un altro archivio' : 'Apri archivio'}
+              </Button>
+            </CardContent>
+            <CardFooter className="justify-between gap-2">
               <Button
                 variant="ghost"
-                onClick={() =>
-                  void window.cash.database.copyDiagnostics().then((result) =>
-                    toast.add(
-                      result.ok
-                        ? {
-                            type: 'success',
-                            title: 'Informazioni diagnostiche copiate',
-                          }
-                        : { type: 'error', title: result.error.message },
-                    ),
-                  )
-                }
+                size="sm"
+                disabled={busy}
+                onClick={() => void appState.restoreFromBackup()}
               >
-                Copia informazioni diagnostiche
+                <History />
+                Ripristina dati
               </Button>
-            ) : null}
-          </div>
-        </CardFooter>
-      </Card>
+              {appState.error ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    void window.cash.database.copyDiagnostics().then((result) =>
+                      toast.add(
+                        result.ok
+                          ? {
+                              type: 'success',
+                              title: 'Informazioni diagnostiche copiate',
+                            }
+                          : { type: 'error', title: result.error.message },
+                      ),
+                    )
+                  }
+                >
+                  <ClipboardCopy />
+                  Copia diagnostica
+                </Button>
+              ) : null}
+            </CardFooter>
+          </Card>
+        </div>
+      </div>
     </main>
   );
 }
@@ -237,6 +263,7 @@ export function AppShell({
   appState,
   view,
   onView,
+  settings,
   onOpenUpdates,
   onOpenBackup,
   years,
@@ -247,6 +274,8 @@ export function AppShell({
   appState: AppState;
   view: View;
   onView: (view: View) => void;
+  /** While Impostazioni is open: its place, and the way back to Cash. */
+  settings?: SettingsTrail & { onExit: () => void };
   onOpenUpdates: () => void;
   onOpenBackup: () => void;
   years: number[];
@@ -257,15 +286,19 @@ export function AppShell({
   const contentRef = useRef<HTMLDivElement>(null);
   // Read before the first paint: no flash of the wrong sidebar width.
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
+  const inSettings = view === 'settings' && settings ? settings : undefined;
+  const section = inSettings
+    ? `settings:${settingsLocationKey(inSettings.location)}`
+    : view;
   useEffect(() => {
     const element = contentRef.current;
     if (!element) return;
     // Restart only on section changes, without remounting the workspace.
     element.classList.remove('section-enter');
-    if (view === 'dashboard') return;
+    if (section === 'dashboard') return;
     void element.offsetWidth;
     element.classList.add('section-enter');
-  }, [view]);
+  }, [section]);
   return (
     <SidebarProvider
       open={sidebarOpen}
@@ -284,11 +317,25 @@ export function AppShell({
         } as CSSProperties
       }
     >
-      <AppSidebar view={view} onView={onView} />
+      {inSettings ? (
+        <SettingsSidebar
+          location={inSettings.location}
+          onNavigate={inSettings.onNavigate}
+          onExit={inSettings.onExit}
+        />
+      ) : (
+        <AppSidebar view={view} onView={onView} />
+      )}
       <SidebarInset className="min-w-0 ring-sidebar-border md:peer-data-[variant=inset]:shadow-none md:peer-data-[variant=inset]:ring-1">
         <AppHeader
           appState={appState}
           view={view}
+          settings={inSettings}
+          onOpenSettings={() =>
+            inSettings
+              ? inSettings.onNavigate({ page: 'overview' })
+              : onView('settings')
+          }
           onOpenBackup={onOpenBackup}
           years={years}
           selectedYear={selectedYear}
@@ -328,7 +375,7 @@ export function DeleteDialog({
             {target?.kind === 'item'
               ? `La voce “${target.label ?? 'senza nome'}” verrà eliminata definitivamente dal preventivo.`
               : target?.label
-                ? `“${target.label}” verrà eliminato dall’archivio.`
+                ? `“${target.label}” verrà eliminato dall’archivio.${target.kind === 'vehicle' ? ' La sua categoria di spesa e i movimenti restano.' : ''}`
                 : 'L’operazione aggiornerà l’archivio corrente.'}
           </AlertDialogDescription>
         </AlertDialogHeader>

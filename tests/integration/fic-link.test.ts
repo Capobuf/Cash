@@ -94,7 +94,7 @@ describe('collegamento Fatture in Cloud atomico', () => {
     async (regime) => {
       const document = createEmptyDocument();
       const profile = createFiscalPreset2026();
-      profile.revenueTarget = '90000.00';
+      profile.desiredMonthlyNet = '5700.00';
       document.profiles.push(profile);
       const api = services();
       const verified = await api.verify('token', '1', '2');
@@ -116,18 +116,18 @@ describe('collegamento Fatture in Cloud atomico', () => {
         ordinaryApplicabilityConfirmed: false,
       });
       if (regime === 'forfettario_5') {
-        expect(confirmProfile(imported, [])).toMatchObject({
+        expect(confirmProfile(imported, '0.00')).toMatchObject({
           ok: false,
           error: { field: 'reducedEligibilityConfirmed' },
         });
         imported.fiscal.reducedEligibilityConfirmed = true;
       }
-      expect(confirmProfile(imported, [])).toMatchObject({
+      expect(confirmProfile(imported, '0.00')).toMatchObject({
         ok: false,
         error: { field: 'ordinaryApplicabilityConfirmed' },
       });
       imported.fiscal.ordinaryApplicabilityConfirmed = true;
-      expect(confirmProfile(imported, []).ok).toBe(true);
+      expect(confirmProfile(imported, '0.00').ok).toBe(true);
     },
   );
   it('rimuove solo il collegamento FIC conservando territorio e default globali', async () => {

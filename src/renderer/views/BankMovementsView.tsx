@@ -1,3 +1,4 @@
+import { Amount } from '@/components/Amount';
 import { DataTable } from '@/components/ui/data-table';
 import { useId, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -79,6 +80,7 @@ import {
 } from '@/components/ui/input-group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SelectField } from '@/components/ui/selection-field';
+import { useHistoryState } from '@/hooks/use-history-state';
 import { dateIt, eur } from '@/lib/format';
 import { bankBrands } from '@/lib/bank-brands';
 
@@ -101,8 +103,14 @@ type Direction = 'debit' | 'credit' | 'all';
 
 function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
   const [query, setQuery] = useState('');
+  // Set by Veicoli e trasferte; an id of another archive is ignored.
+  const [openedOn] = useHistoryState<unknown>('movementsCategory', undefined);
   /** 'all', 'none' (Senza categoria) or a category id. */
-  const [category, setCategory] = useState('all');
+  const [category, setCategory] = useState(() =>
+    doc.bankExpenseCategories.some((item) => item.id === openedOn)
+      ? (openedOn as string)
+      : 'all',
+  );
   const [account, setAccount] = useState('all');
   const [direction, setDirection] = useState<Direction>('debit');
   const [editing, setEditing] = useState<BankExpense>();
@@ -364,7 +372,8 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                 {selectedRows.length === 1
                   ? 'movimento selezionato'
                   : 'movimenti selezionati'}{' '}
-                su {rows.length} filtrati · {eur(selectedTotal)}
+                su {rows.length} filtrati ·{' '}
+                <Amount>{eur(selectedTotal)}</Amount>
               </span>
               <Button
                 variant="outline"
@@ -532,7 +541,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
                     eur(expense.amount)
                   ) : (
                     <span className="text-accent dark:text-primary">
-                      {eur(expense.amount)}
+                      <Amount>{eur(expense.amount)}</Amount>
                     </span>
                   ),
               },
@@ -760,7 +769,7 @@ function BankMovementsContent({ doc, appState, year }: BankMovementsProps) {
             {deleting?.map((expense) => (
               <p key={expense.id}>
                 {dateIt(expense.date)} · {expense.description} ·{' '}
-                {eur(expense.amount)}
+                <Amount>{eur(expense.amount)}</Amount>
               </p>
             ))}
           </div>

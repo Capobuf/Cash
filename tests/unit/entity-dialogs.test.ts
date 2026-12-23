@@ -203,6 +203,13 @@ describe('salvataggio dal dialogo veicolo', () => {
         expect(onSaved).toHaveBeenCalledWith(state.document?.vehicles[0]?.id);
         expect(onOpenChange).toHaveBeenCalledWith(false);
         expect(state.document?.vehicles[0]?.name).toBe('Auto');
+        // Saving the vehicle also makes its principal expense category.
+        expect(
+          state.document?.bankExpenseCategories.find(
+            (category) =>
+              category.id === state.document?.vehicles[0]?.categoryId,
+          ),
+        ).toMatchObject({ name: 'Auto' });
       }
     },
   );

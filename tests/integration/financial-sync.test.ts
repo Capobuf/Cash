@@ -105,7 +105,7 @@ describe('snapshot finanziario FIC completo', () => {
         },
         2026,
         profile,
-        [],
+        '0.00',
         '2026-10-01',
         undefined,
         result.value,
@@ -168,7 +168,7 @@ describe('snapshot finanziario FIC completo', () => {
         result.value,
         2026,
         profile,
-        [],
+        '0.00',
         '2026-10-01',
       );
       expect(analysis.collectedRevenue).toBe(

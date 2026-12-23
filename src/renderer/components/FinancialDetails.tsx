@@ -1,3 +1,4 @@
+import { Amount, Amounts } from '@/components/Amount';
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { cn } from 'cn';
@@ -176,7 +177,7 @@ export function OutflowsTable({
             id: 'amount',
             header: 'Importo',
             value: (row) => Number(row.amount),
-            cell: (row) => eur(row.amount),
+            cell: (row) => <Amount still>{eur(row.amount)}</Amount>,
             className: 'text-right tabular-nums',
             headClassName: 'text-right',
           },
@@ -238,12 +239,12 @@ function CompositionTable({
                 {row.label}
                 {row.note ? (
                   <p className="text-xs font-normal text-muted-foreground">
-                    {row.note}
+                    <Amounts>{row.note}</Amounts>
                   </p>
                 ) : null}
               </TableCell>
               <TableCell className="text-right tabular-nums">
-                {amount(row.value)}
+                <Amounts>{amount(row.value)}</Amounts>
               </TableCell>
               <TableCell className="w-8 text-muted-foreground">
                 {open ? (
@@ -375,7 +376,7 @@ function FiscalProjection({ overview: o }: { overview: FinancialOverview }) {
               row.value === undefined ? undefined : Number(row.value),
             cell: (row) => (
               <span className={row.total ? 'font-semibold' : undefined}>
-                {amount(row.value)}
+                <Amounts>{amount(row.value)}</Amounts>
               </span>
             ),
             className: 'text-right tabular-nums',

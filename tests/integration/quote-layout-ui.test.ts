@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
+import { runElectron } from './electron-runner';
 
 it.skipIf(process.platform === 'linux' && !process.env.DISPLAY)(
   'organizza le righe con mouse e tastiera, annulla il drag e conserva controlli, template ed export',
@@ -118,6 +118,7 @@ app.whenReady().then(async () => {
     await js(readFileSync(join(__dirname, 'fixture.js'), 'utf8'));
     const ids = await js('Checks.setup()');
     assert.deepEqual((await info()).domOrder, ids);
+    assert.equal(await js('Checks.runBreakdownChecks()'), 'BREAKDOWN_UI_OK');
     const rename = (value) => js('Checks.fill("#quote-title", ' + JSON.stringify(value) + '); document.querySelector("#quote-title").dispatchEvent(new FocusEvent("focusout", { bubbles: true })); Checks.settle()');
     const title = () => js('document.querySelector("#quote-title").value');
     assert.equal(await js('!!document.querySelector("[aria-label=\\"Rinomina preventivo\\"]")'), false, 'no rename pencil');
@@ -333,16 +334,9 @@ app.whenReady().then(async () => {
 });
 `,
       );
-      const electron = createRequire(import.meta.url)('electron') as string;
-      const { stdout } = await promisify(execFile)(
-        electron,
+      const { stdout } = await runElectron(
         [join(directory, 'runner.cjs'), '--no-sandbox', '--disable-gpu'],
-        {
-          timeout: 60000,
-          windowsHide: true,
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
-          maxBuffer: 1024 * 1024,
-        },
+        60000,
       );
       expect(stdout).toContain('LAYOUT_UI_OK');
     } finally {

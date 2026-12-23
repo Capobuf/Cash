@@ -26,10 +26,12 @@ import {
   removeQuoteItem,
 } from '../../src/domain/quote-layout';
 import { cashDocumentSchema } from '../../src/domain/schema';
-import { calculateQuote } from '../../src/domain/calculations';
+import { calculateQuote, type Rates } from '../../src/domain/calculations';
 import { buildExportLines } from '../../src/domain/export';
 import { AppState } from '../../src/renderer/state';
 import { useQuoteController } from '../../src/renderer/hooks/use-quote-controller';
+
+const rate: Rates = { hourly: '50.00', expenseFactor: '1' };
 
 function setup() {
   const doc = createEmptyDocument();
@@ -503,7 +505,7 @@ describe('disposizione dei preventivi', () => {
 
   it('crea e completa righe tecniche vuote conservando identità, ordine e prezzo indipendente', async () => {
     const { controller, current, state } = setup();
-    const baseline = calculateQuote(current().items, '50.00');
+    const baseline = calculateQuote(current().items, rate);
     expect(
       controller().addItem('', undefined, undefined, {
         kind: 'time',
@@ -525,7 +527,7 @@ describe('disposizione dei preventivi', () => {
       'amount',
     );
     expect(cashDocumentSchema.safeParse(state.document).success).toBe(true);
-    expect(calculateQuote(current().items, '50.00')).toMatchObject({
+    expect(calculateQuote(current().items, rate)).toMatchObject({
       minutes: baseline.minutes,
       chosenTotal: baseline.chosenTotal,
       minutesPartial: true,
@@ -610,7 +612,7 @@ describe('disposizione dei preventivi', () => {
     expect(current().items.at(-2)!.subItems).toEqual([]);
     expect(current().items.at(-2)!.chosenPrice).toBeUndefined();
     expect(current().items.at(-1)!.subItems).toHaveLength(1);
-    expect(calculateQuote(current().items, '50.00').minutes).toBe(270);
+    expect(calculateQuote(current().items, rate).minutes).toBe(270);
     const before = structuredClone(current());
     expect(
       controller().addItem('Invalida', undefined, first, {
@@ -721,7 +723,7 @@ describe('disposizione dei preventivi', () => {
   it('crea, rinomina e riordina contenitori misti senza alterare voci, prezzi o totali', async () => {
     const { controller, current, container, quote, state } = setup();
     const original = structuredClone(quote.items);
-    const total = calculateQuote(quote.items, '50.00');
+    const total = calculateQuote(quote.items, rate);
     expect(controller().addContainer()).toBe(true);
     const first = container();
     expect(controller().renameContainer(first.id, 'Sede Nord')).toBe(true);
@@ -740,7 +742,7 @@ describe('disposizione dei preventivi', () => {
       a!.id,
     ]);
     expect(current().items).toEqual(original);
-    expect(calculateQuote(current().items, '50.00')).toEqual(total);
+    expect(calculateQuote(current().items, rate)).toEqual(total);
     expect(buildExportLines(current())).toMatchObject({
       ok: true,
       value: [

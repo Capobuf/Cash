@@ -17,9 +17,9 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { useState, type ReactNode, type ComponentProps } from 'react';
-import { calculateItem } from '../../../domain/calculations';
+import { calculateItem, type Rates } from '../../../domain/calculations';
 import { canReuseQuoteSubItem } from '../../../domain/catalog';
-import { parseDecimalInput } from '../../../domain/decimal';
+import { d, parseDecimalInput } from '../../../domain/decimal';
 import { parseDuration } from '../../../domain/duration';
 import type {
   CashDocument,
@@ -81,7 +81,7 @@ export function QuoteTableHeader() {
         'Descrizione',
         'Tempo',
         'Spese (€)',
-        'Valore teorico',
+        'Consigliato (€)',
         'Prezzo scelto (€)',
         'Azioni',
       ].map((label, index) => (
@@ -213,7 +213,8 @@ export type QuoteRowDragProps = ComponentProps<'div'> & {
 export function QuoteItemRow({
   item,
   emptyKind,
-  hourly,
+  rates,
+  floorRates,
   doc,
   actions,
   missingTargets = [],
@@ -227,7 +228,9 @@ export function QuoteItemRow({
 }: {
   item: QuoteItem;
   emptyKind?: QuickKind;
-  hourly?: string;
+  rates?: Rates;
+  /** The rates that only cover the real need. */
+  floorRates?: Rates;
   doc: CashDocument;
   actions: QuoteItemActions;
   missingTargets?: MissingAnalysisTarget[];
@@ -240,7 +243,10 @@ export function QuoteItemRow({
   onExpandedChange?: (open: boolean) => void;
 }) {
   const [pendingKind, setPendingKind] = useState<QuickKind | 'catalog'>();
-  const analysis = calculateItem(item, hourly);
+  const analysis = calculateItem(item, rates);
+  const floor = floorRates
+    ? calculateItem(item, floorRates).theoreticalValue
+    : undefined;
   const displayName = item.name.trim() || 'Voce senza nome';
   const [localExpanded, setLocalExpanded] = useState(false);
   const expanded = controlledExpanded ?? localExpanded;
@@ -481,7 +487,7 @@ export function QuoteItemRow({
         </div>
         <div
           role="cell"
-          aria-label="Valore teorico"
+          aria-label="Prezzo consigliato"
           className="flex flex-wrap items-center justify-end gap-x-1 pr-3 text-right text-sm tabular-nums"
         >
           {analysis.theoreticalValue === undefined
@@ -489,9 +495,17 @@ export function QuoteItemRow({
             : eur(analysis.theoreticalValue)}
           {analysis.theoreticalPartial ? (
             <PartialBadge
-              label={`Valore teorico di ${displayName}`}
+              label={`Prezzo consigliato di ${displayName}`}
               onClick={() => actions.showMissing?.('theoretical', item.id)}
             />
+          ) : null}
+          {floor !== undefined ? (
+            <span
+              title="Prezzo minimo: sotto questo prezzo la voce non copre le spese reali"
+              className={`basis-full text-xs ${item.chosenPrice !== undefined && d(item.chosenPrice).lt(floor) ? 'text-destructive' : 'text-muted-foreground'}`}
+            >
+              min {eur(floor)}
+            </span>
           ) : null}
         </div>
         <div
@@ -708,7 +722,7 @@ export function QuoteItemRow({
               key={sub.id}
               item={item}
               sub={sub}
-              hourly={hourly}
+              rates={rates}
               disabled={disabled}
               missing={missing?.message}
               note={variantNote(item, sub)}
@@ -839,7 +853,7 @@ export function QuoteItemRow({
 function QuoteSubRow({
   item,
   sub,
-  hourly,
+  rates,
   note,
   missing,
   disabled,
@@ -851,7 +865,7 @@ function QuoteSubRow({
 }: {
   item: QuoteItem;
   sub: QuoteSubItem;
-  hourly?: string;
+  rates?: Rates;
   note?: string;
   missing?: string;
   disabled: boolean;
@@ -866,7 +880,7 @@ function QuoteSubRow({
 }) {
   const analysis = calculateItem(
     { ...item, subItems: [sub], chosenPrice: undefined },
-    hourly,
+    rates,
   );
   const owner = subChoices(item)(sub)?.choice.id;
   const Icon =

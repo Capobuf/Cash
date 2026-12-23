@@ -4,7 +4,7 @@ import type { CashDocument } from '../domain/model';
 import type { ConcurrencyToken } from '../shared/archive';
 import { tagged } from './diagnostics';
 
-export const STORAGE_VERSION = 8;
+export const STORAGE_VERSION = 12;
 export const APPLICATION_ID = 0x43415348;
 
 type Row = Record<string, SQLInputValue>;
@@ -40,19 +40,16 @@ const tables: Table[] = [
   },
   {
     name: 'profiles',
-    fields: `${meta}, year INTEGER NOT NULL UNIQUE, revision INTEGER NOT NULL, confirmed INTEGER NOT NULL, revenueTarget TEXT NOT NULL, specificAnnualExpenses TEXT NOT NULL, fiscal TEXT NOT NULL, capacity TEXT NOT NULL`,
+    // Storage v12 added desiredMonthlyNet with ALTER TABLE.
+    fields: `${meta}, year INTEGER NOT NULL UNIQUE, revision INTEGER NOT NULL, confirmed INTEGER NOT NULL, fiscal TEXT NOT NULL, capacity TEXT NOT NULL, desiredMonthlyNet TEXT NOT NULL`,
     keys: ['id'],
     json: ['fiscal', 'capacity'],
     booleans: ['confirmed'],
   },
   {
-    name: 'business_costs',
-    fields: `${meta}, category TEXT NOT NULL, description TEXT NOT NULL, monthlyAmount TEXT NOT NULL`,
-    keys: ['id'],
-  },
-  {
     name: 'vehicles',
-    fields: `${meta}, name TEXT NOT NULL, fuel TEXT NOT NULL, consumption TEXT NOT NULL, consumptionUnit TEXT NOT NULL, annualKm TEXT NOT NULL, annualInsurance TEXT NOT NULL, annualTax TEXT NOT NULL, annualMaintenance TEXT NOT NULL`,
+    // Storage v10 added categoryId with ALTER TABLE.
+    fields: `${meta}, name TEXT NOT NULL, fuel TEXT NOT NULL, consumption TEXT NOT NULL, consumptionUnit TEXT NOT NULL, annualKm TEXT NOT NULL, annualInsurance TEXT NOT NULL, annualTax TEXT NOT NULL, annualMaintenance TEXT NOT NULL, categoryId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED`,
     keys: ['id'],
   },
   {
@@ -86,16 +83,17 @@ const tables: Table[] = [
   },
   {
     name: 'bank_expense_categories',
-    fields: `${meta}, name TEXT NOT NULL, parentId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED, systemRole TEXT, excludedFromCalculations INTEGER`,
+    // Storage v9 added business, v11 icon with ALTER TABLE.
+    fields: `${meta}, name TEXT NOT NULL, parentId TEXT REFERENCES bank_expense_categories(id) DEFERRABLE INITIALLY DEFERRED, systemRole TEXT, excludedFromCalculations INTEGER, business INTEGER, icon TEXT`,
     keys: ['id'],
-    booleans: ['excludedFromCalculations'],
+    booleans: ['excludedFromCalculations', 'business'],
   },
   {
     name: 'bank_accounts',
-    // In the order ALTER TABLE left them: storage v6 added bank, v7 coverage and lastImport.
-    fields: `${meta}, name TEXT NOT NULL, bank TEXT, coverage TEXT, lastImport TEXT`,
+    // In the order ALTER TABLE left them: storage v6 added bank, v7 coverage and lastImport, v9 balance.
+    fields: `${meta}, name TEXT NOT NULL, bank TEXT, coverage TEXT, lastImport TEXT, balance TEXT`,
     keys: ['id'],
-    json: ['coverage', 'lastImport'],
+    json: ['coverage', 'lastImport', 'balance'],
   },
   {
     name: 'bank_expenses',
@@ -204,7 +202,6 @@ export function documentRows(document: CashDocument): DocumentRows {
     ],
     shared_settings: [{ singleton: 1, settings: document.settings }],
     profiles: document.profiles,
-    business_costs: document.businessCosts,
     vehicles: document.vehicles,
     sites: document.sites,
     catalog_subitems: document.catalog.subItems,
@@ -422,7 +419,6 @@ export function readDocument(db: DatabaseSync): CashDocument {
     ...header,
     settings: data.shared_settings![0]!.settings,
     profiles: data.profiles,
-    businessCosts: data.business_costs,
     vehicles: data.vehicles,
     sites: data.sites,
     catalog: {

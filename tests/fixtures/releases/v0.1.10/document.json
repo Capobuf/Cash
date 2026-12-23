@@ -1,0 +1,583 @@
+{
+  "bankAccounts": [],
+  "bankExpenses": [
+    {
+      "date": "2026-10-01",
+      "description": "Licenza Software",
+      "amount": "-12345678901234567890.01",
+      "id": "ac128eae-645d-4e55-b0cc-5e2339085c67",
+      "createdAt": "2026-12-20T13:27:09.860Z",
+      "updatedAt": "2026-12-20T13:27:09.860Z",
+      "categoryIds": [
+        "ea32f6ae-ab0a-40ba-b0c7-314cbd0f41f1",
+        "9e53cdcc-d057-41c4-a364-4c6114b3bb32"
+      ],
+      "excludedFromCalculations": false
+    }
+  ],
+  "bankExpenseCategories": [
+    {
+      "id": "353a55a7-8946-4f2e-a2e1-cc6a9635f540",
+      "createdAt": "2026-12-20T13:27:09.859Z",
+      "updatedAt": "2026-12-20T13:27:09.859Z",
+      "name": "Imposte P.IVA",
+      "systemRole": "vat_taxes"
+    },
+    {
+      "id": "9e53cdcc-d057-41c4-a364-4c6114b3bb32",
+      "createdAt": "2026-12-20T13:27:09.860Z",
+      "updatedAt": "2026-12-20T13:27:09.860Z",
+      "name": "Servizi",
+      "excludedFromCalculations": false
+    },
+    {
+      "id": "ea32f6ae-ab0a-40ba-b0c7-314cbd0f41f1",
+      "createdAt": "2026-12-20T13:27:09.860Z",
+      "updatedAt": "2026-12-20T13:27:09.860Z",
+      "name": "Software",
+      "parentId": "9e53cdcc-d057-41c4-a364-4c6114b3bb32",
+      "excludedFromCalculations": true
+    }
+  ],
+  "bankExpenseRules": [
+    {
+      "id": "57cdfa6f-ca9b-4d00-a83e-fd41bc313dfb",
+      "createdAt": "2026-12-20T13:27:09.860Z",
+      "updatedAt": "2026-12-20T13:27:09.860Z",
+      "matchText": "Licenza",
+      "categoryId": "ea32f6ae-ab0a-40ba-b0c7-314cbd0f41f1"
+    }
+  ],
+  "financialSnapshot": {
+    "pendingReceivedDocuments": [
+      {
+        "id": "1",
+        "source": "agyo",
+        "documentType": "",
+        "date": "2026-01-01",
+        "subject": "",
+        "supplierName": "Fornitore",
+        "amountGross": "0.00",
+        "category": ""
+      },
+      {
+        "id": "1",
+        "source": "mail"
+      },
+      {
+        "id": "1",
+        "source": "browser"
+      }
+    ],
+    "source": "fatture_in_cloud",
+    "company": {
+      "id": "1",
+      "name": "Studio"
+    },
+    "acquiredAt": "2026-10-01T12:00:00.000Z",
+    "issuedDocuments": [
+      {
+        "id": "1",
+        "date": "2026-01-01",
+        "entityId": "10",
+        "entityName": "Cliente",
+        "amountGross": "1000.00",
+        "payments": [
+          {
+            "id": "same",
+            "amount": "500.00",
+            "dueDate": "2026-01-15",
+            "paidDate": "2026-01-16",
+            "status": "paid"
+          },
+          {
+            "amount": "400.00",
+            "dueDate": "2026-02-15",
+            "status": "not_paid"
+          },
+          {
+            "id": "same",
+            "amount": "100.00",
+            "status": "reversed"
+          }
+        ],
+        "stampDuty": "0.00",
+        "type": "invoice",
+        "number": "",
+        "numeration": "A",
+        "description": ""
+      }
+    ],
+    "receivedDocuments": [
+      {
+        "id": "1",
+        "date": "2026-01-02",
+        "entityId": "10",
+        "entityName": "",
+        "amountGross": "10.00",
+        "payments": [
+          {
+            "amount": "10.00",
+            "paidDate": "2026-01-03",
+            "status": "paid"
+          }
+        ],
+        "type": "passive_credit_note",
+        "invoiceNumber": "",
+        "description": "Credito",
+        "category": "Software"
+      }
+    ]
+  },
+  "fiscalPaymentOverrides": [
+    {
+      "year": 2027,
+      "total": "0.00"
+    },
+    {
+      "year": 2026,
+      "total": "12345678901234567890.01"
+    }
+  ],
+  "schemaVersion": 15,
+  "documentId": "4bdb037e-a624-469f-8863-d042b1d19b01",
+  "revision": 2,
+  "createdAt": "2026-10-01T12:00:00.000Z",
+  "updatedAt": "2026-12-20T13:27:09.924Z",
+  "settings": {
+    "fuelTerritory": "Lazio",
+    "defaultDepartureSiteId": "2c2c8127-10b0-4556-b3b4-4746c841ffa7",
+    "defaultVehicleId": "d9aaeb3b-3863-4a4e-8495-9b90b6c3950b",
+    "fic": {
+      "enabled": true,
+      "company": {
+        "id": "1",
+        "name": "Studio"
+      },
+      "product": {
+        "id": "2",
+        "name": "Consulenza"
+      },
+      "taxProfile": {
+        "acquiredAt": "2026-10-01T12:00:00.000Z",
+        "hasProfessionalFund": false,
+        "companyType": "",
+        "companySubtype": "professionista",
+        "profession": "Consulenza",
+        "regime": "forfettario",
+        "profitCoefficient": "67.0000",
+        "contributionsPercentage": "26.0700",
+        "defaultVat": {
+          "id": "0",
+          "value": 0,
+          "description": ""
+        }
+      },
+      "lastVerification": {
+        "at": "2026-10-01T12:00:00.000Z",
+        "result": "error",
+        "diagnostic": "Offline"
+      }
+    }
+  },
+  "profiles": [
+    {
+      "id": "ba2c3c10-b929-434c-84d3-57a60849882c",
+      "createdAt": "2026-12-20T13:27:09.859Z",
+      "updatedAt": "2026-12-20T13:27:09.859Z",
+      "year": 2026,
+      "revision": 3,
+      "confirmed": false,
+      "revenueTarget": "0.00",
+      "specificAnnualExpenses": "0.00",
+      "fiscal": {
+        "atecoCode": "62.20.10",
+        "profitabilityCoefficient": "67",
+        "contributionRate": "26.07",
+        "contributionCeiling": "122295.00",
+        "activityPhase": "ordinary",
+        "reducedEligibilityConfirmed": false,
+        "ordinaryApplicabilityConfirmed": false,
+        "reducedSubstituteTaxRate": "5",
+        "ordinarySubstituteTaxRate": "15",
+        "ordinaryThreshold": "85000.00",
+        "cessationThreshold": "100000.00"
+      },
+      "capacity": {
+        "hoursPerDay": "8",
+        "vacationDays": 20,
+        "unplannedDays": 5,
+        "clientTimePercentage": "60",
+        "localHolidays": [
+          {
+            "kind": "recurring",
+            "name": "Patrono",
+            "month": 6,
+            "day": 29
+          },
+          {
+            "kind": "specific",
+            "name": "Chiusura",
+            "date": "2026-12-24"
+          }
+        ]
+      }
+    }
+  ],
+  "businessCosts": [
+    {
+      "id": "0ff90f92-6595-4907-a6bc-d0e1cbcd7408",
+      "createdAt": "2026-12-20T13:27:09.859Z",
+      "updatedAt": "2026-12-20T13:27:09.859Z",
+      "category": "Software",
+      "description": "Suite",
+      "monthlyAmount": "99.00"
+    }
+  ],
+  "vehicles": [
+    {
+      "id": "d9aaeb3b-3863-4a4e-8495-9b90b6c3950b",
+      "createdAt": "2026-12-20T13:27:09.859Z",
+      "updatedAt": "2026-12-20T13:27:09.859Z",
+      "name": "Auto",
+      "fuel": "Benzina",
+      "consumption": "20.00",
+      "consumptionUnit": "km/l",
+      "annualKm": "10000.0",
+      "annualInsurance": "12345678901234567890.01",
+      "annualTax": "0.00",
+      "annualMaintenance": "200.10"
+    }
+  ],
+  "sites": [
+    {
+      "id": "2c2c8127-10b0-4556-b3b4-4746c841ffa7",
+      "createdAt": "2026-12-20T13:27:09.859Z",
+      "updatedAt": "2026-12-20T13:27:09.859Z",
+      "name": "Cliente",
+      "address": "Roma",
+      "client": {
+        "source": "fatture_in_cloud",
+        "companyId": "1",
+        "clientId": "10",
+        "displayName": "Cliente"
+      },
+      "location": {
+        "coordinates": {
+          "longitude": "12.4963660",
+          "latitude": "41.9027820"
+        },
+        "inputKind": "address",
+        "inputValue": "Roma"
+      }
+    },
+    {
+      "id": "9c2bec83-6fcd-4279-a6bc-a820f0b5e3d8",
+      "createdAt": "2026-12-20T13:27:09.859Z",
+      "updatedAt": "2026-12-20T13:27:09.859Z",
+      "name": "Studio"
+    }
+  ],
+  "catalog": {
+    "subItems": [
+      {
+        "id": "920bf66a-026d-4dd5-8c43-c2144c83bc83",
+        "createdAt": "2026-12-20T13:27:09.859Z",
+        "updatedAt": "2026-12-20T13:27:09.859Z",
+        "kind": "time",
+        "description": "Lavoro",
+        "minutes": 90
+      },
+      {
+        "id": "c58602e9-6db7-4c09-9033-c5bca09198a0",
+        "createdAt": "2026-12-20T13:27:09.859Z",
+        "updatedAt": "2026-12-20T13:27:09.859Z",
+        "kind": "expense",
+        "description": "Materiale",
+        "amount": "0.00"
+      },
+      {
+        "id": "dddfb25e-cc77-4491-8098-4c305353b162",
+        "createdAt": "2026-12-20T13:27:09.859Z",
+        "updatedAt": "2026-12-20T13:27:09.859Z",
+        "kind": "travel",
+        "description": "",
+        "roundTrip": false,
+        "occurrences": 2,
+        "distanceKmPerOccurrence": "12.0",
+        "travelMinutesPerOccurrence": 30
+      }
+    ],
+    "templates": [
+      {
+        "id": "97053d90-b19f-470a-8c53-3368b80b78f7",
+        "createdAt": "2026-12-20T13:27:09.859Z",
+        "updatedAt": "2026-12-20T13:27:09.859Z",
+        "name": "Template",
+        "parameters": [],
+        "references": [],
+        "items": [
+          {
+            "id": "5c69e66a-e740-41b1-a6cb-c018ed46982d",
+            "createdAt": "2026-12-20T13:27:09.859Z",
+            "updatedAt": "2026-12-20T13:27:09.859Z",
+            "name": "Attività",
+            "steps": [
+              {
+                "id": "1526c020-d1b4-4013-b097-53a1e97bca57",
+                "createdAt": "2026-12-20T13:27:09.859Z",
+                "updatedAt": "2026-12-20T13:27:09.859Z",
+                "kind": "time",
+                "description": "Lavoro",
+                "minutes": {
+                  "value": 60
+                }
+              },
+              {
+                "id": "86e307f2-89bc-42e2-99de-cc9a2041a544",
+                "createdAt": "2026-12-20T13:27:09.859Z",
+                "updatedAt": "2026-12-20T13:27:09.859Z",
+                "kind": "choice",
+                "name": "Servizio",
+                "mode": "single",
+                "required": true,
+                "defaultOptionIds": [
+                  "c5d4f756-a2b6-4c71-a994-b3e3d6792aa3"
+                ],
+                "options": [
+                  {
+                    "id": "c5d4f756-a2b6-4c71-a994-b3e3d6792aa3",
+                    "createdAt": "2026-12-20T13:27:09.859Z",
+                    "updatedAt": "2026-12-20T13:27:09.859Z",
+                    "name": "Completa",
+                    "steps": [
+                      {
+                        "id": "6294e20e-af88-416f-bc2d-6f76a88e9dae",
+                        "createdAt": "2026-12-20T13:27:09.859Z",
+                        "updatedAt": "2026-12-20T13:27:09.859Z",
+                        "kind": "expense",
+                        "description": "Materiale",
+                        "amount": {
+                          "value": "123.40"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "quotes": [
+    {
+      "id": "468daf1e-5599-4a8f-843b-91f6a901506c",
+      "createdAt": "2026-12-20T13:27:09.860Z",
+      "updatedAt": "2026-12-20T13:27:09.860Z",
+      "number": 1,
+      "date": "2026-10-01",
+      "profileId": "10bc1fa4-869c-4c52-b6a1-b71cee2259ea",
+      "profileSnapshot": {
+        "sourceId": "ba2c3c10-b929-434c-84d3-57a60849882c",
+        "year": 2026,
+        "revision": 3,
+        "revenueTarget": "85000.00",
+        "specificAnnualExpenses": "0.00",
+        "revenueFromTime": "85000.00",
+        "availableClientMinutes": 60000,
+        "hourlyTarget": "85.000000",
+        "fiscal": {
+          "atecoCode": "62.20.10",
+          "profitabilityCoefficient": "67",
+          "contributionRate": "26.07",
+          "contributionCeiling": "122295.00",
+          "activityPhase": "ordinary",
+          "reducedEligibilityConfirmed": false,
+          "ordinaryApplicabilityConfirmed": false,
+          "reducedSubstituteTaxRate": "5",
+          "ordinarySubstituteTaxRate": "15",
+          "ordinaryThreshold": "85000.00",
+          "cessationThreshold": "100000.00"
+        }
+      },
+      "client": {
+        "source": "fatture_in_cloud",
+        "companyId": "1",
+        "clientId": "10",
+        "displayName": "Cliente",
+        "vatNumber": ""
+      },
+      "mainSite": {
+        "sourceId": "2c2c8127-10b0-4556-b3b4-4746c841ffa7",
+        "name": "Cliente",
+        "address": "Roma",
+        "coordinates": {
+          "longitude": "12.4963660",
+          "latitude": "41.9027820"
+        }
+      },
+      "items": [
+        {
+          "id": "828b9fe7-5e44-40e5-9917-8fc92947ffbb",
+          "createdAt": "2026-12-20T13:27:09.859Z",
+          "updatedAt": "2026-12-20T13:27:09.859Z",
+          "name": "Intervento",
+          "subItems": [
+            {
+              "id": "29942973-48cb-49b8-b9c9-93e7ca444744",
+              "createdAt": "2026-12-20T13:27:09.859Z",
+              "updatedAt": "2026-12-20T13:27:09.859Z",
+              "description": "Lavoro",
+              "manuallyModified": false,
+              "kind": "time",
+              "minutes": 60
+            },
+            {
+              "id": "3c468abc-dfa4-463e-90a2-8ed4295f134d",
+              "createdAt": "2026-12-20T13:27:09.859Z",
+              "updatedAt": "2026-12-20T13:27:09.859Z",
+              "description": "Materiale",
+              "origin": {
+                "stepId": "c338c6bf-004b-4a03-824b-3fe15c809e92"
+              },
+              "kind": "expense",
+              "amount": "123.40"
+            },
+            {
+              "id": "74c187a2-0a7b-4061-a850-47265136ef9b",
+              "createdAt": "2026-12-20T13:27:09.859Z",
+              "updatedAt": "2026-12-20T13:27:09.859Z",
+              "description": "",
+              "kind": "travel",
+              "departure": {
+                "sourceId": "dc8c0999-44b1-4b4c-b4b1-b31c9dc47cd1",
+                "name": "Sede storica eliminata",
+                "address": "Milano",
+                "coordinates": {
+                  "longitude": "9.1900000",
+                  "latitude": "45.4642000"
+                }
+              },
+              "destination": {
+                "sourceId": "2c2c8127-10b0-4556-b3b4-4746c841ffa7",
+                "name": "Cliente"
+              },
+              "vehicleId": "385d5f57-6b1b-4978-adbf-36aa5d819bb6",
+              "vehicleName": "Veicolo storico",
+              "roundTrip": true,
+              "occurrences": 2,
+              "distanceKmPerOccurrence": "10.0",
+              "travelMinutesPerOccurrence": 15,
+              "distanceSource": "manual",
+              "durationSource": "route",
+              "totalMinutes": 60,
+              "totalDistanceKm": "40.0",
+              "vehicleCostPerKm": "0.200000",
+              "totalCost": "8.00",
+              "fuelEvidence": {
+                "fuel": "Benzina",
+                "mode": "SELF",
+                "territory": "Lazio",
+                "network": "NON_AUTOSTRADALE",
+                "price": "1.750",
+                "priceUnit": "EUR/l",
+                "referenceDate": "2026-09-30",
+                "acquiredAt": "2026-10-01T12:00:00.000Z"
+              }
+            }
+          ],
+          "instance": {
+            "id": "c7a5d070-aeeb-4b58-a2ee-75af1d92828e",
+            "parameters": [],
+            "references": [],
+            "items": [
+              {
+                "id": "20d02d71-358b-4c42-8fd7-b62e39045622",
+                "createdAt": "2026-12-20T13:27:09.859Z",
+                "updatedAt": "2026-12-20T13:27:09.859Z",
+                "name": "Intervento",
+                "steps": [
+                  {
+                    "id": "baa84f9c-6619-4320-9aa7-e1f8b08dc5a1",
+                    "createdAt": "2026-12-20T13:27:09.859Z",
+                    "updatedAt": "2026-12-20T13:27:09.859Z",
+                    "kind": "choice",
+                    "name": "Servizio",
+                    "mode": "single",
+                    "required": true,
+                    "defaultOptionIds": [
+                      "48228544-b184-4331-87cc-79ca8ce34ee4"
+                    ],
+                    "options": [
+                      {
+                        "id": "48228544-b184-4331-87cc-79ca8ce34ee4",
+                        "createdAt": "2026-12-20T13:27:09.859Z",
+                        "updatedAt": "2026-12-20T13:27:09.859Z",
+                        "name": "Completa",
+                        "steps": [
+                          {
+                            "id": "c338c6bf-004b-4a03-824b-3fe15c809e92",
+                            "createdAt": "2026-12-20T13:27:09.859Z",
+                            "updatedAt": "2026-12-20T13:27:09.859Z",
+                            "kind": "expense",
+                            "description": "Materiale",
+                            "amount": {
+                              "value": "123.40"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "itemIds": [
+              "20d02d71-358b-4c42-8fd7-b62e39045622"
+            ],
+            "answers": {
+              "choices": {
+                "baa84f9c-6619-4320-9aa7-e1f8b08dc5a1": [
+                  "48228544-b184-4331-87cc-79ca8ce34ee4"
+                ]
+              },
+              "optionals": {},
+              "values": {},
+              "references": {},
+              "travel": {}
+            }
+          },
+          "chosenPrice": "1000.00"
+        }
+      ],
+      "commission": "0.00",
+      "snapshotRevision": 3,
+      "snapshotUpdatedAt": "2026-10-01T12:00:00.000Z",
+      "exportAttempts": [
+        {
+          "id": "2f113a7a-9a91-45f8-a429-f59325d06ad1",
+          "createdAt": "2026-12-20T13:27:09.860Z",
+          "updatedAt": "2026-12-20T13:27:09.860Z",
+          "companyId": "1",
+          "lines": [
+            {
+              "itemIds": [
+                "828b9fe7-5e44-40e5-9917-8fc92947ffbb"
+              ],
+              "description": "Intervento",
+              "amount": "1000.00",
+              "quantity": 1
+            }
+          ],
+          "payloadHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "outcome": "uncertain",
+          "remoteDocumentId": "42",
+          "diagnostic": "Verificare esito remoto"
+        }
+      ]
+    }
+  ],
+  "nextQuoteNumber": 2
+}

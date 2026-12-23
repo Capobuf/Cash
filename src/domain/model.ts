@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 14;
+export const CURRENT_SCHEMA_VERSION = 18;
 
 export interface EntityMeta {
   id: string;
@@ -96,16 +96,11 @@ export interface EconomicProfile extends EntityMeta {
   year: number;
   revision: number;
   confirmed: boolean;
-  revenueTarget: DecimalString;
-  specificAnnualExpenses: DecimalString;
+  /** What the professional wants to take home each month, after work costs,
+   * contributions and tax: the revenue target follows from it. */
+  desiredMonthlyNet: DecimalString;
   fiscal: FiscalParameters;
   capacity: CapacityParameters;
-}
-
-export interface BusinessCost extends EntityMeta {
-  category: string;
-  description: string;
-  monthlyAmount: DecimalString;
 }
 
 export type Fuel = 'Benzina' | 'Gasolio' | 'GPL' | 'Metano';
@@ -119,6 +114,9 @@ export interface Vehicle extends EntityMeta {
   annualInsurance: DecimalString;
   annualTax: DecimalString;
   annualMaintenance: DecimalString;
+  /** Its principal expense category, named after it: what it really costs,
+   * apart from the estimates above that make the cost per km. */
+  categoryId?: string;
 }
 
 export interface FicClientRef {
@@ -382,11 +380,13 @@ export interface ProfileSnapshot {
   sourceId: string;
   year: number;
   revision: number;
-  revenueTarget: DecimalString;
-  specificAnnualExpenses: DecimalString;
-  revenueFromTime: DecimalString;
   availableClientMinutes: number;
+  /** Net + fixed work costs per hour, contributions and tax added. */
   hourlyTarget: DecimalString;
+  /** The desired net per hour. */
+  netHourly: DecimalString;
+  /** The fixed work costs per hour. */
+  fixedCostsHourly: DecimalString;
   fiscal: FiscalParameters;
 }
 
@@ -548,6 +548,8 @@ export interface BankAccount extends EntityMeta {
   coverage?: DateRange[];
   /** The last successful import and how many of its rows were not yet booked. */
   lastImport?: { at: string; pending: number };
+  /** What the bank showed at the end of `date`; later movements are added to it. */
+  balance?: { date: string; amount: DecimalString };
 }
 
 /** Inclusive ISO dates. */
@@ -561,6 +563,11 @@ export interface BankExpenseCategory extends EntityMeta {
   parentId?: string;
   systemRole?: 'vat_taxes';
   excludedFromCalculations?: boolean;
+  /** A cost of the activity; subcategories inherit it. */
+  business?: boolean;
+  /** A Lucide icon, named as lucide-react exports it (ShoppingCart). A
+   * vehicle's category shows the car whatever this says. */
+  icon?: string;
 }
 
 export interface BankExpenseRule extends EntityMeta {
@@ -606,7 +613,6 @@ export interface CashDocument {
   updatedAt: string;
   settings: SharedSettings;
   profiles: EconomicProfile[];
-  businessCosts: BusinessCost[];
   vehicles: Vehicle[];
   sites: Site[];
   catalog: Catalog;
@@ -650,7 +656,6 @@ export const createEmptyDocument = (now = nowIso()): CashDocument => ({
   updatedAt: now,
   settings: { fic: { enabled: false } },
   profiles: [],
-  businessCosts: [],
   vehicles: [],
   sites: [],
   catalog: { subItems: [], templates: [] },
@@ -667,8 +672,7 @@ export const createFiscalPreset2026 = (): EconomicProfile => ({
   year: 2026,
   revision: 1,
   confirmed: false,
-  revenueTarget: '0.00',
-  specificAnnualExpenses: '0.00',
+  desiredMonthlyNet: '0.00',
   fiscal: {
     atecoCode: '62.20.10',
     profitabilityCoefficient: '67',
@@ -696,8 +700,7 @@ export const createBlankProfile = (year: number): EconomicProfile => ({
   year,
   revision: 1,
   confirmed: false,
-  revenueTarget: '0.00',
-  specificAnnualExpenses: '0.00',
+  desiredMonthlyNet: '0.00',
   fiscal: {
     atecoCode: '',
     profitabilityCoefficient: '0',

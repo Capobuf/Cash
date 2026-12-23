@@ -11,6 +11,10 @@ import { calculateQuote } from '../../src/domain/calculations';
 import { AppState } from '../../src/renderer/state';
 import { App } from '../../src/renderer/App';
 import type { DeleteTarget } from '../../src/renderer/types';
+import type { Rates } from '../../src/domain/calculations';
+
+// Expenses at face value: these tests are about time and partial data.
+const rate = (hourly: string): Rates => ({ hourly, expenseFactor: '1' });
 
 const harness = vi.hoisted(() => ({
   state: undefined as AppState | undefined,
@@ -52,9 +56,9 @@ it('elimina il profilo sorgente conservando calcoli storici e diagnosi di aggior
   try {
     const doc = createEmptyDocument();
     const profile = createFiscalPreset2026();
-    Object.assign(profile, { confirmed: true, revenueTarget: '50000.00' });
+    Object.assign(profile, { confirmed: true, desiredMonthlyNet: '3000.00' });
     doc.profiles.push(profile);
-    const snapshot = snapshotProfile(profile, []);
+    const snapshot = snapshotProfile(profile, '0.00');
     if (!snapshot.ok) throw new Error(snapshot.error.message);
     doc.nextQuoteNumber = 2;
     doc.quotes.push({
@@ -98,13 +102,13 @@ it('elimina il profilo sorgente conservando calcoli storici e diagnosi di aggior
     const quote = state.document?.quotes[0];
     if (!quote?.profileSnapshot) throw new Error('Snapshot mancante');
     expect(
-      calculateQuote(quote.items, quote.profileSnapshot.hourlyTarget),
+      calculateQuote(quote.items, rate(quote.profileSnapshot.hourlyTarget)),
     ).toMatchObject({ blockers: [], chosenTotal: '100.00', minutes: 60 });
     const unused = vi.fn();
     expect(
       await refreshQuote(quote, {
         profileById: () => undefined,
-        costs: [],
+        fixedAnnualCosts: '0.00',
         vehicleById: unused,
         fuel: unused,
       }),

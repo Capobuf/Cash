@@ -167,8 +167,8 @@ export function planBankImport(
 }
 
 /**
- * Adds the new movements and records coverage and the import, all in the one
- * mutation the caller persists.
+ * Adds the new movements and records coverage, the import and the balance the
+ * user read on the bank, all in the one mutation the caller persists.
  */
 export function applyBankImport(
   document: CashDocument,
@@ -176,6 +176,7 @@ export function applyBankImport(
   plan: BankImportPlan,
   pending: number,
   covered?: DateRange,
+  balance?: BankAccount['balance'],
 ) {
   const account = document.bankAccounts.find((entry) => entry.id === accountId);
   if (!account) throw new Error('Il conto non è più presente nell’archivio.');
@@ -190,6 +191,7 @@ export function applyBankImport(
   if (covered)
     account.coverage = mergeCoverage(account.coverage ?? [], covered);
   account.lastImport = { at: nowIso(), pending };
+  if (balance) account.balance = balance;
   touch(account);
   return {
     added: movements.length,

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { prepareBankExpenseCategory } from '../../src/domain/bank-expense-editing';
 import {
+  linkVehicleCategory,
+  prepareBankExpenseCategory,
+  prepareVehicleCategory,
+} from '../../src/domain/bank-expense-editing';
+import {
+  bankCategoryDeletionBlocker,
   bankCategoryLabel,
   bankCategoryTree,
   filterBankCategoryTree,
@@ -11,6 +16,7 @@ import {
   createEmptyDocument,
   meta,
   type BankExpenseCategory,
+  type Vehicle,
 } from '../../src/domain/model';
 import { cashDocumentSchema } from '../../src/domain/schema';
 
@@ -264,5 +270,108 @@ describe('riorganizzazione categorie bancarie', () => {
         meta().id,
       ).ok,
     ).toBe(false);
+  });
+
+  it('assegna l’icona, la conserva se non indicata e la toglie con null', () => {
+    const { doc, services } = fixture();
+    const save = (icon?: string | null) => {
+      const prepared = prepareBankExpenseCategory(
+        doc.bankExpenseCategories,
+        services.name,
+        undefined,
+        services.id,
+        undefined,
+        undefined,
+        icon,
+      );
+      if (!prepared.ok) throw new Error(prepared.error.message);
+      doc.bankExpenseCategories = doc.bankExpenseCategories.map((category) =>
+        category.id === services.id ? prepared.value : category,
+      );
+      return prepared.value;
+    };
+    expect(save('Laptop')).toMatchObject({ icon: 'Laptop' });
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+    expect(save()).toMatchObject({ icon: 'Laptop' });
+    expect(save(null)).not.toHaveProperty('icon');
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+    Object.assign(save(), { icon: 'shopping-cart' });
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(false);
+  });
+});
+
+describe('categoria principale del veicolo', () => {
+  const vehicle = (name: string): Vehicle => ({
+    ...meta(),
+    name,
+    fuel: 'Benzina',
+    consumption: '20.00',
+    consumptionUnit: 'km/l',
+    annualKm: '10000.0',
+    annualInsurance: '0.00',
+    annualTax: '0.00',
+    annualMaintenance: '0.00',
+  });
+  const value = <T>(result: { ok: true; value: T } | { ok: false }): T => {
+    if (!result.ok) throw new Error('atteso ok');
+    return result.value;
+  };
+
+  it('la crea col nome del veicolo, la riprende per nome e la rinomina con il veicolo', () => {
+    const { doc, software, hosting } = fixture();
+    const panda = vehicle('Panda');
+    doc.vehicles.push(panda);
+    const created = value(prepareVehicleCategory(doc, panda.id, ' Panda '));
+    expect(created).toMatchObject({ name: 'Panda' });
+    expect(created.parentId).toBeUndefined();
+    linkVehicleCategory(doc, panda.id, created);
+    expect(panda.categoryId).toBe(created.id);
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+    const other = vehicle('software');
+    expect(value(prepareVehicleCategory(doc, other.id, 'software'))).toBe(
+      software,
+    );
+    // A subcategory with that name is not the vehicle's: a new principal one is made.
+    expect(
+      value(prepareVehicleCategory(doc, other.id, hosting.name)).id,
+    ).not.toBe(hosting.id);
+    expect(prepareVehicleCategory(doc, other.id, 'PANDA')).toMatchObject({
+      ok: false,
+    });
+    expect(value(prepareVehicleCategory(doc, panda.id, 'Panda'))).toBe(created);
+    expect(
+      value(prepareVehicleCategory(doc, panda.id, 'Panda 4x4')),
+    ).toMatchObject({ id: created.id, name: 'Panda 4x4' });
+    expect(prepareVehicleCategory(doc, panda.id, 'Servizi')).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it('ne blocca l’eliminazione e rifiuta collegamenti non validi', () => {
+    const { doc, software, services, hosting } = fixture();
+    doc.bankExpenses = [];
+    doc.bankExpenseRules = [];
+    const panda = { ...vehicle('Panda'), categoryId: services.id };
+    doc.vehicles.push(panda);
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+    expect(
+      bankCategoryDeletionBlocker(
+        doc.bankExpenseCategories,
+        doc.bankExpenses,
+        services.id,
+        doc.bankExpenseRules,
+        doc.vehicles,
+      ),
+    ).toContain('veicolo Panda');
+    const system = doc.bankExpenseCategories.find(
+      (category) => category.systemRole,
+    )!;
+    for (const categoryId of [hosting.id, system.id, meta().id]) {
+      panda.categoryId = categoryId;
+      expect(cashDocumentSchema.safeParse(doc).success).toBe(false);
+    }
+    panda.categoryId = software.id;
+    doc.vehicles.push({ ...vehicle('Punto'), categoryId: software.id });
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(false);
   });
 });

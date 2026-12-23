@@ -1,6 +1,6 @@
 import { SearchableSelect } from '@/components/ui/selection-field';
 import { useState } from 'react';
-import { Plus, Pencil, Trash2 } from 'lucide-react';
+import { Car, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   bankCategoryDeletionBlocker,
   bankCategoryTree,
@@ -40,6 +40,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { IconPicker, lucideIcon } from '@/components/IconPicker';
+
 export function BankCategoriesView({
   doc,
   appState,
@@ -52,6 +54,8 @@ export function BankCategoriesView({
     parentId?: string;
     name: string;
     excludedFromCalculations?: boolean;
+    business?: boolean;
+    icon?: string;
   }>();
   const [deleting, setDeleting] = useState<BankExpenseCategory>();
   const [error, setError] = useState<string>();
@@ -71,11 +75,27 @@ export function BankCategoriesView({
     ),
   );
   const systemCategory = editingCategory?.systemRole === 'vat_taxes';
+  // Its name and level follow the vehicle: they change in Veicoli e trasferte.
+  const vehicleOf = (id?: string) =>
+    id ? doc.vehicles.find((vehicle) => vehicle.categoryId === id) : undefined;
+  const editingVehicle = vehicleOf(editing?.id);
+  const iconOf = (category: BankExpenseCategory) => {
+    const Icon = vehicleOf(category.id) ? Car : lucideIcon(category.icon);
+    return Icon ? (
+      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    ) : null;
+  };
   const excludedByParent = Boolean(
     editing?.parentId &&
     doc.bankExpenseCategories.find(
       (category) => category.id === editing.parentId,
     )?.excludedFromCalculations,
+  );
+  const businessByParent = Boolean(
+    editing?.parentId &&
+    doc.bankExpenseCategories.find(
+      (category) => category.id === editing.parentId,
+    )?.business,
   );
   const openEditor = (value: NonNullable<typeof editing>) => {
     setError(undefined);
@@ -89,6 +109,8 @@ export function BankCategoriesView({
       editing.parentId,
       editing.id,
       Boolean(editing.excludedFromCalculations),
+      Boolean(editing.business),
+      editing.icon ?? null,
     );
     if (!prepared.ok) {
       setError(prepared.error.message);
@@ -119,6 +141,7 @@ export function BankCategoriesView({
       doc.bankExpenses,
       category.id,
       doc.bankExpenseRules,
+      doc.vehicles,
     );
     return (
       <div className="flex shrink-0 items-center">
@@ -193,7 +216,10 @@ export function BankCategoriesView({
           <Card key={category.id} className="mb-4 gap-2 break-inside-avoid">
             <CardHeader className="flex items-start justify-between gap-2">
               <div className="min-w-0 space-y-1.5">
-                <CardTitle className="leading-8">{category.name}</CardTitle>
+                <CardTitle className="flex items-center gap-2 leading-8">
+                  {iconOf(category)}
+                  {category.name}
+                </CardTitle>
                 <div className="flex flex-wrap gap-1.5">
                   <Badge variant="outline">
                     {category.children.length}{' '}
@@ -206,6 +232,9 @@ export function BankCategoriesView({
                   ) : null}
                   {category.excludedFromCalculations ? (
                     <Badge variant="secondary">Esclusa dai conteggi</Badge>
+                  ) : null}
+                  {category.business ? (
+                    <Badge variant="secondary">Costo di lavoro</Badge>
                   ) : null}
                 </div>
               </div>
@@ -220,6 +249,7 @@ export function BankCategoriesView({
                       className="flex items-center justify-between gap-2 py-1 pr-1 pl-3"
                     >
                       <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                        {iconOf(child)}
                         <span className="truncate">{child.name}</span>
                         {child.excludedFromCalculations ? (
                           <Badge variant="secondary">
@@ -227,6 +257,9 @@ export function BankCategoriesView({
                           </Badge>
                         ) : category.excludedFromCalculations ? (
                           <Badge variant="outline">Esclusa dal padre</Badge>
+                        ) : null}
+                        {child.business && !category.business ? (
+                          <Badge variant="secondary">Costo di lavoro</Badge>
                         ) : null}
                       </div>
                       {actions(child)}
@@ -344,7 +377,7 @@ export function BankCategoriesView({
               id="bank-category-name"
               autoFocus
               required
-              disabled={readOnly}
+              disabled={readOnly || Boolean(editingVehicle)}
               value={editing?.name ?? ''}
               onChange={(event) => {
                 if (editing)
@@ -362,7 +395,12 @@ export function BankCategoriesView({
                 id="bank-category-parent"
                 className="w-full"
                 value={editing?.parentId ?? ''}
-                disabled={readOnly || hasChildren || systemCategory}
+                disabled={
+                  readOnly ||
+                  hasChildren ||
+                  systemCategory ||
+                  Boolean(editingVehicle)
+                }
                 aria-describedby="bank-category-parent-help"
                 onValueChange={(value) => {
                   if (editing)
@@ -392,10 +430,33 @@ export function BankCategoriesView({
               >
                 {systemCategory
                   ? 'La categoria di sistema deve restare una categoria principale.'
-                  : hasChildren
-                    ? 'La categoria contiene sottocategorie: spostale prima di cambiare il padre.'
-                    : 'Scegli una categoria principale per creare o spostare una sottocategoria.'}
+                  : editingVehicle
+                    ? `È la categoria del veicolo ${editingVehicle.name}: nome e livello si cambiano in Impostazioni → Veicoli e trasferte.`
+                    : hasChildren
+                      ? 'La categoria contiene sottocategorie: spostale prima di cambiare il padre.'
+                      : 'Scegli una categoria principale per creare o spostare una sottocategoria.'}
               </p>
+            </div>
+            <div className="space-y-2">
+              <label
+                htmlFor="bank-category-icon"
+                className="text-sm font-medium"
+              >
+                Icona
+              </label>
+              <IconPicker
+                id="bank-category-icon"
+                value={editingVehicle ? 'Car' : editing?.icon}
+                disabled={readOnly || Boolean(editingVehicle)}
+                onChange={(icon) => {
+                  if (editing) setEditing({ ...editing, icon });
+                }}
+              />
+              {editingVehicle ? (
+                <p className="text-xs text-muted-foreground">
+                  La categoria di un veicolo mostra sempre l’auto.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-sm font-medium">
@@ -429,6 +490,39 @@ export function BankCategoriesView({
                 </p>
               ) : null}
             </div>
+            {systemCategory ? null : (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <Checkbox
+                    aria-label="Costo di lavoro"
+                    aria-describedby="bank-category-business-help"
+                    checked={Boolean(editing?.business)}
+                    disabled={readOnly}
+                    onCheckedChange={(checked) => {
+                      if (editing)
+                        setEditing({ ...editing, business: checked === true });
+                    }}
+                  />
+                  Costo di lavoro
+                </label>
+                <p
+                  id="bank-category-business-help"
+                  className="text-xs text-muted-foreground"
+                >
+                  Le uscite di questa categoria
+                  {editing?.parentId ? '' : ' e delle sue sottocategorie'} sono
+                  costi fissi dell’attività: la loro media entra nella tariffa
+                  oraria dei profili annuali. Le categorie dei veicoli restano
+                  fuori, perché i preventivi le addebitano a km.
+                </p>
+                {businessByParent ? (
+                  <p className="text-sm text-muted-foreground">
+                    Già costo di lavoro per la categoria principale, anche se
+                    questa opzione è disattivata.
+                  </p>
+                ) : null}
+              </div>
+            )}
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -474,6 +568,7 @@ export function BankCategoriesView({
                   doc.bankExpenses,
                   deleting.id,
                   doc.bankExpenseRules,
+                  doc.vehicles,
                 );
                 if (blocker) {
                   appState.setError({ code: 'VALIDATION', message: blocker });

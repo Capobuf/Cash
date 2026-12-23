@@ -124,7 +124,7 @@ describe('creazione condivisa del preventivo', () => {
   it('crea uno snapshot indipendente del profilo confermato', () => {
     const document = createEmptyDocument();
     const profile = createFiscalPreset2026();
-    Object.assign(profile, { confirmed: true, revenueTarget: '50000.00' });
+    Object.assign(profile, { confirmed: true, desiredMonthlyNet: '3000.00' });
     document.profiles.push(profile);
     const before = structuredClone(document);
     const quote = createQuote(document);
@@ -154,7 +154,7 @@ describe('creazione condivisa del preventivo', () => {
       Object.assign(profile, {
         year,
         confirmed: true,
-        revenueTarget: '50000.00',
+        desiredMonthlyNet: '3000.00',
       });
       document.profiles.push(profile);
       expect(createQuote(document).profileId).toBeUndefined();
@@ -169,7 +169,7 @@ describe('creazione condivisa del preventivo', () => {
       Object.assign(profile, {
         year,
         confirmed: true,
-        revenueTarget: '50000.00',
+        desiredMonthlyNet: '3000.00',
       });
       document.profiles.push(profile);
     }
@@ -179,7 +179,7 @@ describe('creazione condivisa del preventivo', () => {
   it('lascia vuoto un profilo corrente non utilizzabile', () => {
     const document = createEmptyDocument();
     const profile = createFiscalPreset2026();
-    Object.assign(profile, { confirmed: true, revenueTarget: '50000.00' });
+    Object.assign(profile, { confirmed: true, desiredMonthlyNet: '3000.00' });
     profile.fiscal.contributionRate = '0';
     document.profiles.push(profile);
     expect(createQuote(document).profileId).toBeUndefined();

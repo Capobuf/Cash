@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
+import { runElectron } from './electron-runner';
 
 // Builder and Lista edit one draft: real React, React Flow and dnd-kit in Electron.
 it.skipIf(process.platform === 'linux' && !process.env.DISPLAY)(
@@ -69,12 +69,33 @@ app.whenReady().then(async () => {
   const center = (selector) => js('(() => { const e = document.querySelector(' + JSON.stringify(selector) + '); if (!e) throw new Error("Missing " + ' + JSON.stringify(selector) + '); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()');
   const handle = (id) => '[data-list-id="' + id + '"] [aria-label^="Trascina"]';
   const gap = (id) => '[data-list-gap="' + id + '"]';
+  // On a loaded runner the first move can arrive before the sensor listens, or
+  // the press can land while the list still moves: keep nudging the pointer and,
+  // if no drag starts, release and press again on the handle's new position.
+  const startDrag = async (source) => {
+    for (let attempt = 1; ; attempt++) {
+      // The list can be taller than the window: press only where the handle is visible.
+      await js('document.querySelector(' + JSON.stringify(source) + ').scrollIntoView({ block: "center" })');
+      await call('settle');
+      const at = await center(source);
+      win.webContents.sendInputEvent({ type: 'mouseMove', ...at });
+      win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...at });
+      const deadline = Date.now() + 1500;
+      for (let nudge = 0; Date.now() < deadline; nudge++) {
+        win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: at.x, y: at.y + 10 + (nudge % 2) });
+        await wait(40);
+        if (await js('!!document.querySelector("[data-dnd-dragging]")')) return at;
+      }
+      win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...at });
+      if (attempt === 3) {
+        const seen = await js('(() => { const e = document.querySelector(' + JSON.stringify(source) + '); const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(' + at.x + ', ' + at.y + '); return JSON.stringify({ at: ' + JSON.stringify(at) + ', rect: [r.x, r.y, r.width, r.height], viewport: [innerWidth, innerHeight], hit: hit ? hit.outerHTML.slice(0, 160) : null, handleHit: !!hit && e.contains(hit) }); })()');
+        throw new Error('Timed out waiting for drag start ' + seen);
+      }
+      await call('settle');
+    }
+  };
   const drag = async (source, target) => {
-    const start = await center(source);
-    win.webContents.sendInputEvent({ type: 'mouseMove', ...start });
-    win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...start });
-    win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: start.x, y: start.y + 10 });
-    await until('!!document.querySelector("[data-dnd-dragging]")', 'drag start');
+    const start = await startDrag(source);
     let end = await center(target);
     for (let i = 1; i <= 10; i++) {
       win.webContents.sendInputEvent({ type: 'mouseMove', button: 'left', x: Math.round(start.x + (end.x - start.x) * i / 10), y: Math.round(start.y + (end.y - start.y) * i / 10) });
@@ -325,16 +346,9 @@ app.whenReady().then(async () => {
 });
 `,
       );
-      const electron = createRequire(import.meta.url)('electron') as string;
-      const { stdout } = await promisify(execFile)(
-        electron,
+      const { stdout } = await runElectron(
         [join(directory, 'runner.cjs'), '--no-sandbox', '--disable-gpu'],
-        {
-          timeout: 60000,
-          windowsHide: true,
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
-          maxBuffer: 1024 * 1024,
-        },
+        60000,
       );
       expect(stdout).toContain('TEMPLATE_VIEWS_OK');
     } finally {

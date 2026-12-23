@@ -558,7 +558,7 @@ describe('uscite dal conto', () => {
       doc.financialSnapshot,
       2026,
       doc.profiles[0],
-      [],
+      '0.00',
       '2026-10-01',
     );
     expect(
@@ -579,7 +579,7 @@ describe('uscite dal conto', () => {
         doc.financialSnapshot,
         2026,
         doc.profiles[0],
-        [],
+        '0.00',
         '2026-10-01',
       ),
     ).toEqual(before);

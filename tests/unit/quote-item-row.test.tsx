@@ -210,7 +210,7 @@ describe('azioni della voce del preventivo', () => {
     const html = renderToStaticMarkup(
       <QuoteItemRow
         item={nasItem()}
-        hourly="100.00"
+        rates={{ hourly: '100.00', expenseFactor: '1' }}
         doc={createEmptyDocument()}
         actions={actions()}
       />,
@@ -221,7 +221,7 @@ describe('azioni della voce del preventivo', () => {
     expect(html).not.toContain('Attività e costi');
     expect(html).toContain('Installazione/configurazione NAS');
     expect(html).toContain('Prezzo scelto');
-    expect(html).toContain('Valore teorico');
+    expect(html).toContain('Prezzo consigliato');
     expect(html).toContain(
       'aria-label="Nome voce Installazione/configurazione NAS"',
     );
@@ -233,7 +233,7 @@ describe('azioni della voce del preventivo', () => {
     const html = renderToStaticMarkup(
       <QuoteItemRow
         item={item}
-        hourly="100.00"
+        rates={{ hourly: '100.00', expenseFactor: '1' }}
         doc={createEmptyDocument()}
         actions={actions()}
         missingTargets={[
@@ -309,7 +309,7 @@ describe('azioni della voce del preventivo', () => {
     const html = renderToStaticMarkup(
       <QuoteItemRow
         item={item}
-        hourly="50.00"
+        rates={{ hourly: '50.00', expenseFactor: '1' }}
         doc={createEmptyDocument()}
         actions={actions()}
         missingTargets={[

@@ -13,7 +13,7 @@ import { cashDocumentSchema, profileSchema } from '../../src/domain/schema';
 const validProfile = (): EconomicProfile => ({
   ...createFiscalPreset2026(),
   confirmed: true,
-  revenueTarget: '50000.00',
+  desiredMonthlyNet: '3000.00',
 });
 
 const invalidParameters: {
@@ -22,14 +22,9 @@ const invalidParameters: {
   path: string[];
 }[] = [
   {
-    name: 'fatturato obiettivo zero',
-    change: (profile) => (profile.revenueTarget = '0.00'),
-    path: ['revenueTarget'],
-  },
-  {
-    name: 'spese specifiche pari al fatturato',
-    change: (profile) => (profile.specificAnnualExpenses = '50000.00'),
-    path: ['specificAnnualExpenses'],
+    name: 'netto desiderato zero',
+    change: (profile) => (profile.desiredMonthlyNet = '0.00'),
+    path: ['desiredMonthlyNet'],
   },
   {
     name: 'redditività zero',
@@ -122,7 +117,8 @@ const invalidParameters: {
   {
     name: 'fase agevolata oltre soglia senza conferma applicabilità',
     change: (profile) => {
-      profile.revenueTarget = '90000.00';
+      // About 90.000 € of revenue at 5%.
+      profile.desiredMonthlyNet = '6000.00';
       profile.fiscal.activityPhase = 'reduced_eligible';
       profile.fiscal.reducedEligibilityConfirmed = true;
     },
@@ -136,7 +132,7 @@ describe('invarianti condivise dei profili confermati', () => {
     ({ change, path }) => {
       const profile = validProfile();
       change(profile);
-      const command = confirmProfile(profile, []);
+      const command = confirmProfile(profile, '0.00');
       expect(command.ok).toBe(false);
       const parsed = profileSchema.safeParse(profile);
       expect(parsed.success).toBe(false);
@@ -147,29 +143,28 @@ describe('invarianti condivise dei profili confermati', () => {
     },
   );
 
+  // Nets whose revenue falls under the ordinary threshold, between it and
+  // cessation, and over cessation.
   it.each([
-    ['ordinary', '85000.00', false],
-    ['ordinary', '85000.01', true],
-    ['ordinary', '100000.00', true],
-    ['ordinary', '100000.01', false],
-    ['reduced_eligible', '50000.00', false],
-    ['reduced_eligible', '85000.00', false],
-    ['reduced_eligible', '85000.01', true],
-    ['reduced_eligible', '100000.00', true],
-    ['reduced_eligible', '100000.01', false],
+    ['ordinary', '4000.00', false],
+    ['ordinary', '5500.00', true],
+    ['ordinary', '6500.00', false],
+    ['reduced_eligible', '5000.00', false],
+    ['reduced_eligible', '6000.00', true],
+    ['reduced_eligible', '7000.00', false],
   ] as const)(
-    'accetta fase %s, fatturato %s, applicabilità %s e resta calcolabile',
-    (phase, revenue, applicability) => {
+    'accetta fase %s, netto mensile %s, applicabilità %s e resta calcolabile',
+    (phase, net, applicability) => {
       const profile = validProfile();
-      profile.revenueTarget = revenue;
+      profile.desiredMonthlyNet = net;
       profile.fiscal.activityPhase = phase;
       profile.fiscal.reducedEligibilityConfirmed = phase === 'reduced_eligible';
       profile.fiscal.ordinaryApplicabilityConfirmed = applicability;
       const parsed = profileSchema.safeParse(profile);
       expect(parsed.success).toBe(true);
       if (!parsed.success) return;
-      expect(calculateProfile(parsed.data, []).ok).toBe(true);
-      expect(confirmProfile(parsed.data, []).ok).toBe(true);
+      expect(calculateProfile(parsed.data, '0.00').ok).toBe(true);
+      expect(confirmProfile(parsed.data, '0.00').ok).toBe(true);
     },
   );
 
@@ -193,7 +188,7 @@ describe('profili da verificare', () => {
   it('preserva il profilo vuoto e le soglie entrambe zero senza confermarlo', () => {
     const draft = createBlankProfile(2027);
     expect(profileSchema.parse(draft)).toEqual(draft);
-    expect(confirmProfile(draft, []).ok).toBe(false);
+    expect(confirmProfile(draft, '0.00').ok).toBe(false);
   });
 
   it.each(invalidParameters.filter(({ name }) => name !== 'soglie invertite'))(

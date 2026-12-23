@@ -1,22 +1,14 @@
 import Decimal from 'decimal.js';
 import { calculateWorkCalendar } from './calendar';
-import {
-  d,
-  decimalHours,
-  floorMinute,
-  money,
-  perKm,
-  percentOut,
-  sumMoney,
-} from './decimal';
+import { d, decimalHours, money, perKm, sumMoney } from './decimal';
 import {
   err,
   modeForFuel,
   ok,
-  type BusinessCost,
   type EconomicProfile,
   type FiscalParameters,
   type FuelEvidence,
+  type ProfileSnapshot,
   type QuoteItem,
   type Result,
   type RouteResult,
@@ -24,8 +16,10 @@ import {
 } from './model';
 
 export interface ProfileAnalysis {
+  /** What the desired net and the fixed work costs ask to invoice. */
   revenueTarget: string;
-  revenueFromTime: string;
+  annualNet: string;
+  annualFixedCosts: string;
   forfaitIncome?: string;
   contributionBase?: string;
   contributions?: string;
@@ -33,13 +27,13 @@ export interface ProfileAnalysis {
   effectiveTaxRate?: string;
   substituteTax?: string;
   fiscalNet?: string;
-  annualBusinessCosts: string;
-  availableIncome?: string;
   theoreticalWorkdays: number;
   availableDays: number;
   availableWorkMinutes: number;
   availableClientMinutes: number;
   hourlyTarget: string;
+  netHourly: string;
+  fixedCostsHourly: string;
   excludedHolidays: string[];
   warnings: string[];
 }
@@ -139,6 +133,21 @@ export function calculateFiscalProjection(
   }
 }
 
+/** The revenue that leaves `net` after contributions and tax. */
+export function revenueForNet(
+  net: string,
+  fiscal: FiscalParameters,
+): Result<string> {
+  let revenue = d(net);
+  // Taxes grow slower than revenue, so net + taxes(revenue) converges.
+  for (let step = 0; step < 40; step++) {
+    const projection = calculateFiscalProjection(money(revenue), fiscal);
+    if (!projection.ok) return projection;
+    revenue = d(net).plus(projection.value.totalToReserve);
+  }
+  return ok(money(revenue));
+}
+
 export function calculateFiscalAdvances(
   projection: FiscalProjection,
   contributionRate: string,
@@ -169,23 +178,22 @@ export function calculateFiscalAdvances(
 
 function calculateProfileCore(
   profile: EconomicProfile,
-  costs: BusinessCost[],
+  fixedAnnualCosts: string,
   requireConfirmed: boolean,
 ): Result<ProfileAnalysis> {
   try {
-    const revenue = d(profile.revenueTarget);
-    const specific = d(profile.specificAnnualExpenses);
-    if (revenue.lte(0))
+    if (d(profile.desiredMonthlyNet).lte(0))
       return fail(
-        'Il fatturato obiettivo deve essere maggiore di zero.',
-        'revenueTarget',
+        'Il netto mensile desiderato deve essere maggiore di zero.',
+        'desiredMonthlyNet',
       );
     if (!profile.fiscal.atecoCode.trim())
       return fail('Il codice ATECO è obbligatorio.', 'atecoCode');
-    if (specific.lt(0) || specific.gte(revenue))
+    const fixed = d(fixedAnnualCosts);
+    if (fixed.lt(0))
       return fail(
-        'Le spese specifiche devono essere non negative e inferiori al fatturato.',
-        'specificAnnualExpenses',
+        'I costi fissi di lavoro non possono essere negativi.',
+        'fixedAnnualCosts',
       );
     const hours = d(profile.capacity.hoursPerDay);
     const clientPercent = d(profile.capacity.clientTimePercentage);
@@ -231,22 +239,19 @@ function calculateProfileCore(
         'Le ore disponibili per i lavori devono essere maggiori di zero.',
         'clientTimePercentage',
       );
+    const annualNet = d(profile.desiredMonthlyNet).mul(12);
+    const revenueResult = revenueForNet(
+      money(annualNet.plus(fixed)),
+      profile.fiscal,
+    );
+    if (!revenueResult.ok) return revenueResult;
+    const revenue = d(revenueResult.value);
     const fiscalResult = calculateFiscalProjection(
-      profile.revenueTarget,
+      revenueResult.value,
       profile.fiscal,
     );
     if (!fiscalResult.ok) return fiscalResult;
-    const annualCosts = costs.reduce(
-      (sum, cost) => sum.plus(d(cost.monthlyAmount).mul(12)),
-      d(0),
-    );
-    if (annualCosts.lt(0))
-      return fail(
-        'I costi aziendali non possono essere negativi.',
-        'businessCosts',
-      );
-    const revenueFromTime = revenue.minus(specific);
-    const hourlyTarget = revenueFromTime.div(d(clientMinutes).div(60));
+    const clientHours = decimalHours(clientMinutes);
     const warnings = [...calendar.value.warnings];
     if (revenue.gt(profile.fiscal.ordinaryThreshold))
       warnings.push(
@@ -254,13 +259,15 @@ function calculateProfileCore(
       );
     const base: ProfileAnalysis = {
       revenueTarget: money(revenue),
-      revenueFromTime: money(revenueFromTime),
-      annualBusinessCosts: money(annualCosts),
+      annualNet: money(annualNet),
+      annualFixedCosts: money(fixed),
       theoreticalWorkdays: calendar.value.theoreticalWorkdays,
       availableDays,
       availableWorkMinutes: workMinutes,
       availableClientMinutes: clientMinutes,
-      hourlyTarget: money(hourlyTarget),
+      hourlyTarget: money(revenue.div(clientHours)),
+      netHourly: money(annualNet.div(clientHours)),
+      fixedCostsHourly: money(fixed.div(clientHours)),
       excludedHolidays: calendar.value.excludedWeekdayHolidays,
       warnings,
     };
@@ -300,14 +307,8 @@ function calculateProfileCore(
       );
       return ok(base);
     }
-    const { totalToReserve, ...projection } = fiscalResult.value;
-    return ok({
-      ...base,
-      ...projection,
-      availableIncome: money(
-        revenue.minus(totalToReserve).minus(annualCosts).minus(specific),
-      ),
-    });
+    const { totalToReserve: _reserve, ...projection } = fiscalResult.value;
+    return ok({ ...base, ...projection });
   } catch (cause) {
     return fail(
       cause instanceof Error ? cause.message : 'Valori del profilo non validi.',
@@ -315,17 +316,18 @@ function calculateProfileCore(
   }
 }
 
+/** `fixedAnnualCosts`: the work costs measured on the accounts (see fixedWorkCosts). */
 export function previewProfile(
   profile: EconomicProfile,
-  costs: BusinessCost[],
+  fixedAnnualCosts: string,
 ): Result<ProfileAnalysis> {
-  return calculateProfileCore(profile, costs, false);
+  return calculateProfileCore(profile, fixedAnnualCosts, false);
 }
 export function calculateProfile(
   profile: EconomicProfile,
-  costs: BusinessCost[],
+  fixedAnnualCosts: string,
 ): Result<ProfileAnalysis> {
-  return calculateProfileCore(profile, costs, true);
+  return calculateProfileCore(profile, fixedAnnualCosts, true);
 }
 
 export interface VehicleCost {
@@ -494,62 +496,49 @@ export function calculateTravel(input: {
   }
 }
 
+/** What a quote charges: time at `hourly`, expenses times `expenseFactor`
+ * so that contributions and tax on them stay covered. */
+export interface Rates {
+  hourly: string;
+  expenseFactor: string;
+}
+
+/** The markup that leaves an expense whole after contributions and tax. */
+export function expenseFactor(fiscal: FiscalParameters): string | undefined {
+  const sample = d(10000);
+  const projection = calculateFiscalProjection(money(sample), fiscal);
+  if (!projection.ok) return undefined;
+  return sample
+    .div(sample.minus(projection.value.totalToReserve))
+    .toDecimalPlaces(8, Decimal.ROUND_HALF_UP)
+    .toString();
+}
+
+/** The rates of a quote's profile snapshot; `hourly` replaces its rate, as the minimum does. */
+export function snapshotRates(
+  snapshot: Pick<ProfileSnapshot, 'hourlyTarget' | 'fiscal'> | undefined,
+  hourly = snapshot?.hourlyTarget,
+): Rates | undefined {
+  if (!snapshot || hourly === undefined) return undefined;
+  const factor = expenseFactor(snapshot.fiscal);
+  return factor === undefined ? undefined : { hourly, expenseFactor: factor };
+}
+
 export interface ItemAnalysis {
   minutes?: number;
   expenses?: string;
   timeValue?: string;
+  /** Time at the hourly rate plus the expenses, contributions and tax on them included. */
   theoreticalValue?: string;
   chosenPrice?: string;
   minutesPartial: boolean;
   expensesPartial: boolean;
   timeValuePartial: boolean;
   theoreticalPartial: boolean;
-  yieldPerHour?: string;
-  deviationPercent?: string;
-  coherentMinutes?: number;
-  deficit?: string;
   blockers: string[];
 }
 
-function economicIndicators(
-  minutes: number | undefined,
-  expenses: string | undefined,
-  chosenPrice: string | undefined,
-  hourlyTarget?: string,
-): Pick<
-  ItemAnalysis,
-  'yieldPerHour' | 'deviationPercent' | 'coherentMinutes' | 'deficit'
-> {
-  if (
-    chosenPrice === undefined ||
-    expenses === undefined ||
-    !minutes ||
-    minutes <= 0
-  )
-    return {};
-  const margin = d(chosenPrice).minus(expenses);
-  const yieldPerHour = money(margin.div(decimalHours(minutes)));
-  const rate = hourlyTarget === undefined ? undefined : d(hourlyTarget);
-  return {
-    yieldPerHour,
-    ...(margin.lt(0) ? { deficit: money(margin.abs()) } : {}),
-    ...(rate?.gt(0)
-      ? {
-          deviationPercent: percentOut(
-            d(yieldPerHour).div(rate).minus(1).mul(100),
-          ),
-          ...(margin.gte(0)
-            ? { coherentMinutes: floorMinute(margin.div(rate)) }
-            : {}),
-        }
-      : {}),
-  };
-}
-
-export function calculateItem(
-  item: QuoteItem,
-  hourlyTarget?: string,
-): ItemAnalysis {
+export function calculateItem(item: QuoteItem, rates?: Rates): ItemAnalysis {
   const blockers: string[] = [];
   let minutes: number | undefined;
   const expenses: string[] = [];
@@ -590,7 +579,7 @@ export function calculateItem(
       } else expenses.push(money(sub.totalCost));
     }
   }
-  const rate = hourlyTarget === undefined ? undefined : d(hourlyTarget);
+  const rate = rates === undefined ? undefined : d(rates.hourly);
   const expenseTotal =
     expenses.length || (item.subItems.length && !expensesPartial)
       ? sumMoney(expenses)
@@ -601,7 +590,9 @@ export function calculateItem(
       : undefined;
   const components = [
     timeValue,
-    expenses.length ? sumMoney(expenses) : undefined,
+    expenses.length
+      ? money(d(sumMoney(expenses)).mul(rates?.expenseFactor ?? 1))
+      : undefined,
   ].filter((value): value is string => value !== undefined);
   const theoreticalValue = components.length ? sumMoney(components) : undefined;
   const theoreticalPartial =
@@ -621,15 +612,40 @@ export function calculateItem(
     timeValuePartial: minutesPartial,
     theoreticalPartial,
     blockers,
-    ...(!blockers.length && !minutesPartial && !expensesPartial
-      ? economicIndicators(
-          minutes,
-          expenseTotal,
-          item.chosenPrice,
-          hourlyTarget,
-        )
-      : {}),
   };
+}
+
+export interface ExpenseLine {
+  id: string;
+  description: string;
+  amount: string;
+  /** Travels only. */
+  km?: string;
+  perKm?: string;
+  vehicle?: string;
+}
+
+/** Each known expense of the items; travels bring their km, cost per km and vehicle. */
+export function expenseLines(items: QuoteItem[]): ExpenseLine[] {
+  return items.flatMap((item) =>
+    item.subItems.flatMap((sub) => {
+      const description = sub.description.trim() || item.name;
+      if (sub.kind === 'expense' && sub.amount !== undefined)
+        return [{ id: sub.id, description, amount: money(sub.amount) }];
+      if (sub.kind === 'travel' && sub.totalCost !== undefined)
+        return [
+          {
+            id: sub.id,
+            description,
+            amount: money(sub.totalCost),
+            km: sub.totalDistanceKm,
+            perKm: sub.vehicleCostPerKm,
+            vehicle: sub.vehicleName,
+          },
+        ];
+      return [];
+    }),
+  );
 }
 
 export interface QuoteAnalysis extends Omit<ItemAnalysis, 'chosenPrice'> {
@@ -639,9 +655,9 @@ export interface QuoteAnalysis extends Omit<ItemAnalysis, 'chosenPrice'> {
 }
 export function calculateQuote(
   items: QuoteItem[],
-  hourlyTarget?: string,
+  rates?: Rates,
 ): QuoteAnalysis {
-  const analyses = items.map((item) => calculateItem(item, hourlyTarget));
+  const analyses = items.map((item) => calculateItem(item, rates));
   const blockingItems = analyses.flatMap((analysis, index) =>
     analysis.blockers.length
       ? [
@@ -698,17 +714,5 @@ export function calculateQuote(
     theoreticalPartial,
     blockers: blockingItems,
     blockingItems,
-    ...(!chosenPartial &&
-    !blockingItems.length &&
-    analyses.every(
-      (analysis) =>
-        analysis.expenses !== undefined &&
-        !analysis.expensesPartial &&
-        !analysis.minutesPartial &&
-        (analysis.minutes !== undefined ||
-          analysis.theoreticalValue !== undefined),
-    )
-      ? economicIndicators(minutes, expenses, chosenTotal, hourlyTarget)
-      : {}),
   };
 }

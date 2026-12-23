@@ -123,7 +123,7 @@ describe('round-trip SQLite del documento', () => {
       );
       expect(
         db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all(),
-      ).toHaveLength(21);
+      ).toHaveLength(20);
     } finally {
       db.close();
     }
@@ -209,7 +209,7 @@ describe('transazioni, revisioni, backup e recovery', () => {
     try {
       db.exec('CREATE TABLE audit(tableName TEXT);');
       for (const table of [
-        'business_costs',
+        'vehicles',
         'bank_expenses',
         'quotes',
         'profiles',

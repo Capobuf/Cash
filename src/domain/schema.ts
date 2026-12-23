@@ -35,7 +35,6 @@ const pathLabels: Record<string, string> = {
   categoryId: 'categoria',
   parentId: 'categoria principale',
   vehicles: 'Veicoli',
-  businessCosts: 'Costi aziendali',
   sites: 'Sedi',
   profiles: 'Profili',
   quotes: 'Preventivi',
@@ -53,9 +52,7 @@ const pathLabels: Record<string, string> = {
   annualInsurance: 'assicurazione annua',
   annualTax: 'bollo annuo',
   annualMaintenance: 'manutenzione annua',
-  monthlyAmount: 'importo mensile',
-  revenueTarget: 'fatturato obiettivo',
-  specificAnnualExpenses: 'spese specifiche annue',
+  desiredMonthlyNet: 'netto mensile desiderato',
   contributionCeiling: 'massimale contributivo',
   ordinaryThreshold: 'soglia ordinaria',
   cessationThreshold: 'soglia di cessazione',
@@ -446,8 +443,7 @@ export const profileSchema = z
     year: z.number().int().min(2000).max(2200),
     revision: z.number().int().positive(),
     confirmed: z.boolean(),
-    revenueTarget: moneyInput,
-    specificAnnualExpenses: moneyInput,
+    desiredMonthlyNet: moneyInput,
     fiscal: fiscalSchema,
     capacity: capacitySchema,
   })
@@ -466,9 +462,9 @@ export const profileSchema = z
         });
       return;
     }
-    // Share confirmProfile's validation. Empty costs isolate the profile's
-    // static parameters; archive business costs are validated separately.
-    const validation = calculateProfile(profile, []);
+    // Share confirmProfile's validation. No fixed costs isolate the profile's
+    // own parameters: the accounts' costs only raise the revenue.
+    const validation = calculateProfile(profile, '0.00');
     if (!validation.ok) {
       const field = validation.error.field;
       const path =
@@ -491,11 +487,10 @@ const profileSnapshotSchema = z.object({
   sourceId: uuid,
   year: z.number().int(),
   revision: z.number().int().positive(),
-  revenueTarget: decimal,
-  specificAnnualExpenses: decimal,
-  revenueFromTime: decimal,
   availableClientMinutes: z.number().int().positive(),
   hourlyTarget: decimal,
+  netHourly: decimal,
+  fixedCostsHourly: decimal,
   fiscal: fiscalSchema,
 });
 const templateItemSchema = z.object({
@@ -754,6 +749,14 @@ export const bankAccountSchema = z.object({
     .object({ at: iso, pending: z.number().int().nonnegative() })
     .strict()
     .optional(),
+  // Signed: an overdrawn account has a negative balance.
+  balance: z
+    .object({
+      date: z.string().date(),
+      amount: z.string().regex(/^-?(?:0|[1-9]\d*)\.\d{2}$/),
+    })
+    .strict()
+    .optional(),
 });
 
 export const cashDocumentSchema: z.ZodType<CashDocument> = z
@@ -767,6 +770,11 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         parentId: uuid.optional(),
         systemRole: z.literal('vat_taxes').optional(),
         excludedFromCalculations: z.boolean().optional(),
+        business: z.boolean().optional(),
+        icon: z
+          .string()
+          .regex(/^[A-Z][A-Za-z0-9]*$/)
+          .optional(),
       }),
     ),
     bankExpenseRules: z.array(bankExpenseRuleSchema),
@@ -837,14 +845,6 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
       }),
     }),
     profiles: z.array(profileSchema),
-    businessCosts: z.array(
-      z.object({
-        ...entity,
-        category: nonBlank,
-        description: nonBlank,
-        monthlyAmount: moneyInput,
-      }),
-    ),
     vehicles: z.array(
       z.object({
         ...entity,
@@ -856,6 +856,7 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
         annualInsurance: moneyInput,
         annualTax: moneyInput,
         annualMaintenance: moneyInput,
+        categoryId: uuid.optional(),
       }),
     ),
     sites: z.array(
@@ -918,7 +919,6 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
     };
     for (const key of [
       'profiles',
-      'businessCosts',
       'vehicles',
       'sites',
       'bankAccounts',
@@ -1050,6 +1050,24 @@ export const cashDocumentSchema: z.ZodType<CashDocument> = z
           message:
             'Il padre deve essere una categoria principale utente esistente',
         });
+    });
+    const vehicleCategories = new Set<string>();
+    document.vehicles.forEach((vehicle, index) => {
+      if (!vehicle.categoryId) return;
+      const category = categories.get(vehicle.categoryId);
+      if (
+        !category ||
+        category.parentId ||
+        category.systemRole ||
+        vehicleCategories.has(vehicle.categoryId)
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['vehicles', index, 'categoryId'],
+          message:
+            'La categoria del veicolo deve essere una categoria principale utente esistente, di un solo veicolo',
+        });
+      vehicleCategories.add(vehicle.categoryId);
     });
     const accounts = new Set<string>();
     const accountNames = new Set<string>();
