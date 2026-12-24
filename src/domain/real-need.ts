@@ -3,7 +3,12 @@ import {
   isBankDebit,
   isBankExpenseExcluded,
 } from './bank-expenses';
-import { calculateFiscalProjection, revenueForNet } from './calculations';
+import {
+  calculateFiscalProjection,
+  revenueForNet,
+  snapshotRates,
+  type Rates,
+} from './calculations';
 import { d, decimalHours, money } from './decimal';
 import type { CashDocument, FiscalParameters, ProfileSnapshot } from './model';
 
@@ -30,22 +35,27 @@ export function calculateRealNeed(
   >,
   today: string,
 ) {
-  const first = doc.bankExpenses
-    .reduce((min, expense) => (expense.date < min ? expense.date : min), '9')
-    .slice(0, 7);
-  // shortcut: only the month of the first movement is dropped as partial; a later
-  // partial month (a bank change) lowers the average until it leaves the window.
+  let first = '9';
+  let last = '';
+  for (const { date } of doc.bankExpenses) {
+    if (date < first) first = date;
+    if (date > last) last = date;
+  }
+  // Complete months lie between the first and the last movement: the months
+  // of both may be partial, and nothing was imported after the last one.
+  // shortcut: a partial month in between (a bank change) still lowers the
+  // average until it leaves the window.
   const months = new Set(
     Array.from({ length: 12 }, (_, index) =>
       monthsBack(today.slice(0, 7), index + 1),
-    ).filter((month) => month > first),
+    ).filter((month) => month > first.slice(0, 7) && month < last.slice(0, 7)),
   );
   if (!months.size) return undefined;
   const categories = new Map(
     doc.bankExpenseCategories.map((category) => [category.id, category]),
   );
   const vehicleCategories = new Set(
-    doc.vehicles.map((vehicle) => vehicle.categoryId),
+    doc.vehicles.flatMap((vehicle) => vehicle.categoryId ?? []),
   );
   const isBusiness = (id: string) => {
     const category = categories.get(id);
@@ -55,7 +65,7 @@ export function calculateRealNeed(
     return Boolean(
       (category?.business || parent?.business) &&
       !vehicleCategories.has(id) &&
-      !vehicleCategories.has(parent?.id),
+      !(parent && vehicleCategories.has(parent.id)),
     );
   };
   let total = d(0);
@@ -107,6 +117,28 @@ export function calculateBreakEven(
     revenue: revenue.value,
     hourly: money(d(revenue.value).div(clientMinutes).mul(60)),
   };
+}
+
+/** The rates that only cover the real need, the floor under every price; none
+ * while the accounts hold no complete month. */
+export function breakEvenRates(
+  snapshot:
+    | Pick<
+        ProfileSnapshot,
+        'hourlyTarget' | 'fiscal' | 'availableClientMinutes'
+      >
+    | undefined,
+  need: RealNeed | undefined,
+): Rates | undefined {
+  const breakEven =
+    snapshot &&
+    need &&
+    calculateBreakEven(
+      need.annual,
+      snapshot.fiscal,
+      snapshot.availableClientMinutes,
+    );
+  return breakEven ? snapshotRates(snapshot, breakEven.hourly) : undefined;
 }
 
 /** Where a price goes: contributions, tax, the job's own expenses, its hours'

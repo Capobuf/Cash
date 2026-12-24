@@ -23,16 +23,6 @@ import {
   templateIssues,
 } from './template-steps';
 
-export function cloneReusableSubItem(item: ReusableSubItem): ReusableSubItem {
-  const {
-    id: _id,
-    createdAt: _createdAt,
-    updatedAt: _updatedAt,
-    ...definition
-  } = item;
-  return { ...structuredClone(definition), ...meta() } as ReusableSubItem;
-}
-
 /** Every id renewed, internal references (rules, defaults, parameters) remapped. */
 export function cloneTemplate(source: Template, name = source.name): Template {
   return { ...renewIds(source), name };

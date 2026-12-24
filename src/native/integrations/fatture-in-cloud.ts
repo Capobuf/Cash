@@ -57,7 +57,7 @@ const exportEntitySchema = z.object({
   fax: z.string().nullish(),
   contact_person: z.string().nullish(),
 });
-export type FicExportEntity = z.output<typeof exportEntitySchema>;
+type FicExportEntity = z.output<typeof exportEntitySchema>;
 /** Drops empty optional fields so the payload carries only real client data. */
 const compactEntity = (entity: FicExportEntity): FicExportEntity =>
   Object.fromEntries(
@@ -68,11 +68,19 @@ const compactEntity = (entity: FicExportEntity): FicExportEntity =>
         (typeof value !== 'string' || value.trim() !== ''),
     ),
   ) as FicExportEntity;
-const clientPageSchema = z.object({
-  data: z.array(clientSchema),
-  current_page: z.number().int().positive(),
-  last_page: z.number().int().positive(),
-});
+/** One page of a FIC list: the page read must be the page asked. */
+function readPage<T extends z.ZodType>(item: T, body: unknown, page: number) {
+  const result = z
+    .object({
+      data: z.array(item),
+      current_page: z.number().int().positive(),
+      last_page: z.number().int().positive(),
+    })
+    .parse(body);
+  if (result.current_page !== page || result.last_page < page)
+    throw new Error('Paginazione incoerente.');
+  return result;
+}
 const productSummarySchema = z.object({
   id: z.union([z.string(), z.number()]),
   name: z.string().min(1),
@@ -608,7 +616,10 @@ async function ficFetch(
       ? undefined
       : await ficHttpError(http, path, token, init.method ?? 'GET');
     if (companyId) {
-      const previousCooldown = quotas.get(companyId)?.suspendedUntil;
+      // A cooldown that has passed is no news: it must not outlive itself.
+      const stored = quotas.get(companyId)?.suspendedUntil;
+      const previousCooldown =
+        stored && Date.parse(stored) > Date.now() ? stored : undefined;
       const waitUntil =
         error?.code === 'RATE_LIMIT' &&
         waitSeconds !== undefined &&
@@ -808,15 +819,11 @@ export async function searchProducts(
   );
   if (!response.ok) return response;
   try {
-    const result = z
-      .object({
-        data: z.array(productSummarySchema),
-        current_page: z.number().int().positive(),
-        last_page: z.number().int().positive(),
-      })
-      .parse(await response.value.json());
-    if (result.current_page !== page || result.last_page < page)
-      throw new Error('Paginazione prodotti incoerente.');
+    const result = readPage(
+      productSummarySchema,
+      await response.value.json(),
+      page,
+    );
     return ok({
       products: result.data.map((product) => ({
         id: String(product.id),
@@ -915,9 +922,7 @@ export async function searchClients(
   );
   if (!response.ok) return response;
   try {
-    const result = clientPageSchema.parse(await response.value.json());
-    if (result.current_page !== page || result.last_page < page)
-      throw new Error('Paginazione clienti incoerente.');
+    const result = readPage(clientSchema, await response.value.json(), page);
     const clients = new Map<string, FicClientSnapshot>();
     for (const client of result.data) {
       const clientId = String(client.id);
@@ -1134,11 +1139,6 @@ const remoteFinancialDocument = z.object({
   // Missing or malformed stamp data must not discard otherwise usable cash flows.
   stamp_duty: remoteMoney.optional().catch(undefined),
 });
-const financialPage = z.object({
-  data: z.array(remoteFinancialDocument),
-  current_page: z.number().int().positive(),
-  last_page: z.number().int().positive(),
-});
 
 // Pending dates are optional metadata: accept date-only and timestamp forms,
 // validating the entire value before retaining its calendar day (no UTC shift).
@@ -1168,11 +1168,39 @@ const remotePending = z.object({
   amount_gross: remoteMoney.nullish(),
   category: z.string().nullish(),
 });
-const pendingPage = z.object({
-  data: z.array(remotePending),
-  current_page: z.number().int().positive(),
-  last_page: z.number().int().positive(),
-});
+
+/** Reads every page of a list into `take`; nothing is kept from a read that fails. */
+async function readAllPages<T extends z.ZodType>(
+  url: (page: number) => string,
+  item: T,
+  label: string,
+  token: string,
+  fetcher: typeof fetch,
+  take: (rows: z.infer<T>[]) => void,
+) {
+  let lastPage = 1;
+  for (let page = 1; page <= lastPage; page++) {
+    const response = await ficFetch(url(page), token, {}, fetcher);
+    if (!response.ok) return response;
+    try {
+      const result = readPage(item, await response.value.json(), page);
+      if (page > 1 && result.last_page !== lastPage)
+        throw new Error(
+          'Paginazione cambiata durante la lettura. Ripetere l’aggiornamento.',
+        );
+      lastPage = result.last_page;
+      take(result.data);
+    } catch (cause) {
+      return err({
+        code: 'SOURCE_INVALID',
+        source: 'FattureInCloud',
+        message: `Dati ${label} non validi alla pagina ${page}. Nessuno snapshot aggiornato.`,
+        details: [String(cause)],
+      });
+    }
+  }
+  return ok(undefined);
+}
 
 async function listPendingDocuments(
   companyId: string,
@@ -1186,25 +1214,15 @@ async function listPendingDocuments(
   const seen = new Set<string>();
   const fields =
     'id,type,document_type,date,subject,supplier_name,amount_gross,category';
-  let lastPage = 1;
-  for (let page = 1; page <= lastPage; page++) {
-    const response = await ficFetch(
+  const read = await readAllPages(
+    (page) =>
       `/c/${encodeURIComponent(companyId)}/received_documents/pending?type=${source}&per_page=100&fields=${encodeURIComponent(fields)}&page=${page}`,
-      token,
-      {},
-      fetcher,
-    );
-    if (!response.ok) return response;
-    try {
-      const result = pendingPage.parse(await response.value.json());
-      if (
-        result.current_page !== page ||
-        result.last_page < page ||
-        (page > 1 && result.last_page !== lastPage)
-      )
-        throw new Error('Paginazione pending incoerente.');
-      lastPage = result.last_page;
-      for (const document of result.data) {
+    remotePending,
+    `pending ${source}`,
+    token,
+    fetcher,
+    (rows) => {
+      for (const document of rows) {
         // A pending response can contain sources other than the requested one.
         // Prefer the document's declared source; the query is only a fallback.
         const documentSource = document.type ?? source;
@@ -1229,16 +1247,9 @@ async function listPendingDocuments(
           ...(document.category != null ? { category: document.category } : {}),
         });
       }
-    } catch (cause) {
-      return err({
-        code: 'SOURCE_INVALID',
-        source: 'FattureInCloud',
-        message: `Dati pending ${source} non validi alla pagina ${page}. Nessuno snapshot aggiornato.`,
-        details: [String(cause)],
-      });
-    }
-  }
-  return ok(documents);
+    },
+  );
+  return read.ok ? ok(documents) : read;
 }
 
 async function listFinancialDocuments(
@@ -1251,39 +1262,20 @@ async function listFinancialDocuments(
   const endpoint = issued ? 'issued_documents' : 'received_documents';
   const fields = `id,type,date,entity,amount_gross,payments_list,${issued ? 'number,numeration,subject,stamp_duty' : 'invoice_number,description,category'}`;
   const documents: z.infer<typeof remoteFinancialDocument>[] = [];
-  let lastPage = 1;
-  for (let page = 1; page <= lastPage; page++) {
-    const response = await ficFetch(
+  const read = await readAllPages(
+    (page) =>
       `/c/${encodeURIComponent(companyId)}/${endpoint}?type=${type}&per_page=100&fieldset=detailed&fields=${encodeURIComponent(fields)}&page=${page}`,
-      token,
-      {},
-      fetcher,
-    );
-    if (!response.ok) return response;
-    try {
-      const result = financialPage.parse(await response.value.json());
-      if (
-        result.current_page !== page ||
-        result.last_page < page ||
-        (page > 1 && result.last_page !== lastPage)
-      )
-        throw new Error(
-          'Paginazione incoerente o cambiata durante la lettura. Ripetere l’aggiornamento.',
-        );
-      if (result.data.some((document) => document.type !== type))
+    remoteFinancialDocument,
+    type,
+    token,
+    fetcher,
+    (rows) => {
+      if (rows.some((document) => document.type !== type))
         throw new Error('Tipo documento diverso da quello richiesto.');
-      lastPage = result.last_page;
-      documents.push(...result.data);
-    } catch (cause) {
-      return err({
-        code: 'SOURCE_INVALID',
-        source: 'FattureInCloud',
-        message: `Dati ${type} non validi alla pagina ${page}. Nessuno snapshot aggiornato.`,
-        details: [String(cause)],
-      });
-    }
-  }
-  return ok(documents);
+      documents.push(...rows);
+    },
+  );
+  return read.ok ? ok(documents) : read;
 }
 
 export async function syncFinancialData(
@@ -1427,7 +1419,6 @@ export async function exportQuote(
     product: VerifiedProduct;
     products?: VerifiedProduct[];
     lines: ExportLine[];
-    attemptId: string;
   },
   token: string,
   fetcher: typeof fetch = fetch,

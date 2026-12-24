@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { d, money } from '../../domain/decimal';
+import { parseDecimalInput } from '../../domain/decimal';
 import { Button } from '@/components/ui/button';
 import { DialogFooter } from '@/components/ui/dialog';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -26,21 +26,19 @@ export function FiscalCorrectionForm({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (disabled) return;
-    try {
-      const amount = d(decimalInputValue(value));
-      if (!amount.isFinite() || amount.lt(0) || amount.decimalPlaces() > 2)
-        throw new Error();
-      if (!onSave(money(amount))) {
-        setError('Correzione non salvata. Verifica lo stato dell’archivio.');
-        return;
-      }
-      setError(undefined);
-      onSaved?.();
-    } catch {
+    const amount = parseDecimalInput(decimalInputValue(value), 2);
+    if (!amount.ok) {
       setError(
         'Inserisci un totale non negativo, con al massimo due decimali. Per rimuovere il totale usa «Rimuovi totale annuale».',
       );
+      return;
     }
+    if (!onSave(amount.value)) {
+      setError('Correzione non salvata. Verifica lo stato dell’archivio.');
+      return;
+    }
+    setError(undefined);
+    onSaved?.();
   };
   return (
     <form className="contents" onSubmit={submit} noValidate>

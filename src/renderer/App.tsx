@@ -92,8 +92,6 @@ function AppContent() {
   const [decisionResolver, setDecisionResolver] = useState<
     ((choice: ArchiveDecision) => void) | null
   >(null);
-  const [archiveDecisionAllowsSave, setArchiveDecisionAllowsSave] =
-    useState(true);
   const [hasFicToken, setHasFicToken] = useState(false);
   const [ficConnectionError, setFicConnectionError] = useState(false);
   const [ficSetupInfo, setFicSetupInfo] = useState<{
@@ -101,9 +99,8 @@ function AppContent() {
     requiredScopes: string[];
   }>({ clientId: '', requiredScopes: [] });
 
-  const requestArchiveDecision = (allowSave = true) =>
+  const requestArchiveDecision = () =>
     new Promise<ArchiveDecision>((resolve) => {
-      setArchiveDecisionAllowsSave(allowSave);
       setDecisionResolver(() => resolve);
     });
 
@@ -133,19 +130,11 @@ function AppContent() {
       else state.setError(result.error);
     });
     const unsubscribe = window.cash.onCloseRequested(() => {
-      void requestArchiveDecision().then(async (choice) => {
-        if (choice === 'save') {
-          await state.save();
-          window.cash.resolveClose(
-            state.status === 'Salvato' ? 'discard' : 'cancel',
-          );
-        } else if (choice === 'recovery')
-          window.cash.resolveClose(
-            (await state.recovery()) ? 'discard' : 'cancel',
-          );
-        else
-          window.cash.resolveClose(choice === 'discard' ? 'discard' : 'cancel');
-      });
+      void state
+        .mayReplaceSession()
+        .then((close) =>
+          window.cash.resolveClose(close ? 'discard' : 'cancel'),
+        );
     });
     return () => {
       active = false;
@@ -164,7 +153,14 @@ function AppContent() {
           doc={appState.document}
           appState={appState}
           view={view}
-          setView={setView}
+          // Every screen change passes here: an editor's draft is asked about first.
+          setView={(next, also) => {
+            if (!state.holdsDraft) setView(next, also);
+            else
+              void state
+                .confirmLeave()
+                .then((leave) => leave && setView(next, also));
+          }}
           ficUi={{
             hasToken: hasFicToken,
             connectionError: ficConnectionError,
@@ -192,15 +188,9 @@ function AppContent() {
               Ci sono modifiche non ancora salvate
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {archiveDecisionAllowsSave ? (
-                <>
-                  Prima di aprire un altro archivio o chiudere Cash puoi
-                  attendere il salvataggio, creare una copia di recupero oppure
-                  scartare le modifiche locali.
-                </>
-              ) : (
-                'Prima del ripristino puoi creare una copia di recupero oppure scartare le modifiche locali. Salvare nel file corrente sostituirebbe il backup da recuperare.'
-              )}
+              Prima di aprire un altro archivio o chiudere Cash puoi attendere
+              il salvataggio, creare una copia di recupero oppure scartare le
+              modifiche locali.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-wrap">
@@ -231,16 +221,14 @@ function AppContent() {
             >
               Scarta modifiche
             </Button>
-            {archiveDecisionAllowsSave ? (
-              <Button
-                onClick={() => {
-                  decisionResolver?.('save');
-                  setDecisionResolver(null);
-                }}
-              >
-                Salva e continua
-              </Button>
-            ) : null}
+            <Button
+              onClick={() => {
+                decisionResolver?.('save');
+                setDecisionResolver(null);
+              }}
+            >
+              Salva e continua
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

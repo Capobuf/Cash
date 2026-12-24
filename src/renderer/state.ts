@@ -124,15 +124,32 @@ export class AppState {
   private archiveContextVersion = 0;
   financialSyncError: CashError | null = null;
   private restoringBackup = false;
-  private requestArchiveDecision?: (
-    allowSave: boolean,
-  ) => Promise<ArchiveDecision>;
+  private requestArchiveDecision?: () => Promise<ArchiveDecision>;
+  private archiveDirty = false;
+  private draftGuard?: () => Promise<boolean>;
 
   get document(): CashDocument | undefined {
     return this.session?.document;
   }
   get archiveContext(): number {
     return this.archiveContextVersion;
+  }
+  /** Unsaved work, for the native side: archive changes or an editor's draft. */
+  private markDirty(dirty = this.archiveDirty): void {
+    this.archiveDirty = dirty;
+    window.cash.setDirty(dirty || Boolean(this.draftGuard));
+  }
+  get holdsDraft(): boolean {
+    return Boolean(this.draftGuard);
+  }
+  /** An editor with unsaved changes says how to ask before they are dropped. */
+  holdDraft(guard?: () => Promise<boolean>): void {
+    this.draftGuard = guard;
+    this.markDirty();
+  }
+  /** Whether the screen may be left: asks only while an editor holds a draft. */
+  confirmLeave(): Promise<boolean> {
+    return this.draftGuard?.() ?? Promise.resolve(true);
   }
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -225,7 +242,7 @@ export class AppState {
           ],
         }
       : error;
-    window.cash.setDirty(false);
+    this.markDirty(false);
     this.emit();
   }
 
@@ -506,9 +523,7 @@ export class AppState {
       this.emit();
     }
   }
-  setArchiveDecisionHandler(
-    handler: (allowSave: boolean) => Promise<ArchiveDecision>,
-  ): void {
+  setArchiveDecisionHandler(handler: () => Promise<ArchiveDecision>): void {
     this.requestArchiveDecision = handler;
   }
 
@@ -544,7 +559,7 @@ export class AppState {
     });
     this.status = 'Modifiche non salvate';
     this.error = null;
-    window.cash.setDirty(true);
+    this.markDirty(true);
     this.emit();
     void this.save();
     return true;
@@ -607,7 +622,7 @@ export class AppState {
             this.pendingSaves.shift();
             if (this.hasExternalConflict()) {
               this.session = { ...result.value, document: this.document };
-              window.cash.setDirty(true);
+              this.markDirty(true);
               this.emit();
               return;
             }
@@ -619,7 +634,7 @@ export class AppState {
             } else {
               this.session = { ...result.value, document: this.document };
               this.status = 'Modifiche non salvate';
-              window.cash.setDirty(true);
+              this.markDirty(true);
               this.emit();
             }
           } else {
@@ -630,7 +645,7 @@ export class AppState {
                 : result.error.code === 'VALIDATION'
                   ? 'Dati da correggere'
                   : 'Errore di salvataggio';
-            window.cash.setDirty(true);
+            this.markDirty(true);
             this.emit();
             return;
           }
@@ -669,7 +684,7 @@ export class AppState {
     if (pending?.version === this.mutationVersion) pending.document = document;
     if (this.status !== 'Conflitto esterno')
       this.status = 'Errore di salvataggio';
-    window.cash.setDirty(true);
+    this.markDirty(true);
     this.emit();
     return true;
   }
@@ -701,17 +716,19 @@ export class AppState {
     }
   }
 
-  private async mayReplaceSession(allowSave = true): Promise<boolean> {
-    if (this.restoringBackup && allowSave) return false;
+  /** Whether the session may go (another archive, a restore, closing Cash):
+   * asks about an editor's draft, then about unsaved archive changes. */
+  async mayReplaceSession(): Promise<boolean> {
+    if (this.restoringBackup) return false;
+    if (!(await this.confirmLeave())) return false;
     if (
       !this.session ||
       this.status === 'Salvato' ||
       this.status === 'Sola lettura'
     )
       return true;
-    const choice = (await this.requestArchiveDecision?.(allowSave)) ?? 'cancel';
+    const choice = (await this.requestArchiveDecision?.()) ?? 'cancel';
     if (choice === 'save') {
-      if (!allowSave) return false;
       await this.save();
       return this.isSaved();
     }

@@ -79,10 +79,7 @@ function codeOf(link: unknown): CashErrorCode | undefined {
   );
 }
 
-export function classify(
-  cause: unknown,
-  fallback: CashErrorCode,
-): CashErrorCode {
+function classify(cause: unknown, fallback: CashErrorCode): CashErrorCode {
   let operation: CashErrorCode | undefined;
   for (const link of chain(cause)) {
     const code = codeOf(link);
@@ -177,7 +174,7 @@ export function anonymize(text: string): string {
   return result;
 }
 
-export interface DatabaseEvent {
+interface DatabaseEvent {
   operation: string;
   operationId?: string;
   phase?: string;
@@ -252,9 +249,11 @@ export async function diagnosticReport(
     'Eventi recenti del database:',
     ...(await recentEvents(80)),
   ].join('\n');
-  // The lookbehind keeps this linear: a name only starts after a separator.
-  return anonymize(text).replace(
-    /(?<=^|[\\/\s"'])[^\\/\s"']+\.(sqlite|json)\b/gim,
-    '<file>.$1',
+  return (
+    anonymize(text)
+      // A whole path first: its folders and a name with spaces say as much.
+      .replace(/(?:[a-z]:|~)[\\/][^"'\r\n]*?\.(sqlite|json)\b/gi, '<file>.$1')
+      // The lookbehind keeps this linear: a name only starts after a separator.
+      .replace(/(?<=^|[\\/\s"'])[^\\/\s"']+\.(sqlite|json)\b/gim, '<file>.$1')
   );
 }

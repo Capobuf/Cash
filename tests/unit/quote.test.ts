@@ -117,6 +117,29 @@ describe('preventivo', () => {
       value: { distanceKmPerOccurrence: '1.3', travelMinutesPerOccurrence: 1 },
     });
   });
+  it('calcola il carburante a km di un veicolo a metano dal prezzo al kg', () => {
+    const methane: Vehicle = {
+      ...vehicle,
+      fuel: 'Metano',
+      consumption: '4.50',
+      consumptionUnit: 'kg/100km',
+    };
+    const price: FuelEvidence = {
+      ...evidence,
+      fuel: 'Metano',
+      mode: 'SERVITO',
+      price: '1.400',
+      priceUnit: 'EUR/kg',
+    };
+    // 4.5 kg every 100 km at 1.40 €/kg.
+    expect(calculateVehicleCost(methane, price)).toMatchObject({
+      ok: true,
+      value: { fuelCostPerKm: '0.063000', costPerKm: '0.163000' },
+    });
+    expect(
+      calculateVehicleCost(methane, { ...price, priceUnit: 'EUR/l' }),
+    ).toMatchObject({ ok: false, error: { field: 'consumptionUnit' } });
+  });
   it('calcola costo veicolo e totali usando i valori per occorrenza', () => {
     const cost = calculateVehicleCost(vehicle, evidence);
     expect(cost).toEqual({

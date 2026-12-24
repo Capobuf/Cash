@@ -13,6 +13,7 @@ import type {
 import type { BankName, BankStatement } from '../domain/model';
 import type { BackupApi } from './backup';
 import type { DatabaseApi } from './database';
+import type { SharedApi } from './shared-archive';
 import type {
   FicAccessVerification,
   FicActivationPreview,
@@ -43,6 +44,11 @@ export const IPC = {
   backupOpenFolder: 'cash:backup:open-folder',
   backupReveal: 'cash:backup:reveal',
   backupChanged: 'cash:backup:changed',
+  sharedState: 'cash:shared:state',
+  sharedSelectFolder: 'cash:shared:select-folder',
+  sharedSync: 'cash:shared:sync',
+  sharedDisable: 'cash:shared:disable',
+  sharedChanged: 'cash:shared:changed',
   databaseState: 'cash:database:state',
   databaseChanged: 'cash:database:changed',
   diagnosticsCopy: 'cash:diagnostics:copy',
@@ -112,6 +118,8 @@ export interface CashUpdateStatus {
 
 export interface CashNativeApi {
   backup: BackupApi;
+  /** The archive shared with other computers through a Google Drive folder. */
+  shared: SharedApi;
   database: DatabaseApi;
   bankExpenses: {
     /** Asks for the bank's export and reads it; nothing is imported yet. */

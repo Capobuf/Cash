@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { cn } from 'cn';
+import { localDate } from '../../domain/calendar';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
 import type { CashDocument } from '../../domain/model';
 import type { AppState } from '../state';
@@ -27,9 +28,7 @@ export function FinancialAnalysisView({
   year: number | undefined;
 }) {
   const snapshot = doc.financialSnapshot;
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const today = `${currentYear}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const today = localDate();
   const overview = useMemo(
     () =>
       year !== undefined

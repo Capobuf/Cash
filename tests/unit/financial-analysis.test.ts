@@ -244,8 +244,9 @@ describe('analisi finanziaria', () => {
     ['51.65', '0.00', '0.00', '0.00'],
     ['51.66', '51.66', '0.00', '51.66'],
     ['257.51', '257.51', '0.00', '257.51'],
-    ['257.52', '257.52', '103.01', '154.51'],
-    ['1000.01', '1000.01', '400.00', '600.01'],
+    // Two equal instalments: the odd cent stays with the first.
+    ['257.52', '257.52', '128.76', '128.76'],
+    ['1000.01', '1000.01', '500.01', '500.00'],
   ])('acconto sostitutiva con imposta %s', (tax, total, first, second) => {
     const result = calculateFiscalProjection(
       '1000.00',

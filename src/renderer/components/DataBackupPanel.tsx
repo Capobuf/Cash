@@ -1,5 +1,5 @@
 import { DataTable } from '@/components/ui/data-table';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ClipboardCopy,
   FileDown,
@@ -17,6 +17,7 @@ import {
   type CopyStatus,
 } from '../../shared/backup';
 import type { ArchiveInspection } from '../../shared/archive';
+import type { SharedState, SharedStatus } from '../../shared/shared-archive';
 import type { CashError, Result } from '../../domain/model';
 import type { AppState } from '../state';
 import {
@@ -69,9 +70,11 @@ const kindLabel = (entry: BackupEntry): string =>
         ? 'Sicurezza, prima di un aggiornamento dati'
         : entry.reason === 'restore'
           ? 'Sicurezza, prima di un ripristino'
-          : entry.reason === 'quarantine'
-            ? 'Archivio messo in quarantena'
-            : 'Sicurezza, inizio sessione';
+          : entry.reason === 'drive'
+            ? 'Sicurezza, versione di Google Drive sostituita'
+            : entry.reason === 'quarantine'
+              ? 'Archivio messo in quarantena'
+              : 'Sicurezza, inizio sessione';
 const date = (value?: string | null) =>
   value ? new Date(value).toLocaleString('it-IT') : '—';
 
@@ -127,6 +130,152 @@ export function protectionState(
     explanation:
       'Lo stato salvato dell’archivio è contenuto in una copia verificata.',
   };
+}
+
+const sharedLabels: Record<
+  SharedStatus,
+  { tone: SettingsTone; label: string }
+> = {
+  off: { tone: 'neutral', label: 'Non attivo' },
+  synced: { tone: 'success', label: 'Sincronizzato' },
+  syncing: { tone: 'pending', label: 'Sincronizzazione in corso' },
+  'in-use': { tone: 'warning', label: 'In uso su un altro computer' },
+  'waiting-drive': { tone: 'warning', label: 'In attesa di Google Drive' },
+  missing: { tone: 'warning', label: 'Copia non trovata' },
+  diverged: { tone: 'error', label: 'Versioni diverse' },
+  error: { tone: 'error', label: 'Richiede attenzione' },
+};
+function sharedExplanation(shared: SharedState): string {
+  switch (shared.status) {
+    case 'off':
+      return 'Per usare lo stesso archivio su più computer, uno alla volta, scegli una cartella sincronizzata da Google Drive per desktop. Il file di lavoro resta su questo computer: su Drive va solo una copia verificata.';
+    case 'synced':
+      return `Ultima sincronizzazione: ${date(shared.lastSyncAt)}. Cash aggiorna la copia su Google Drive ogni 2 minuti dopo le modifiche e alla chiusura.`;
+    case 'syncing':
+      return 'Confronto fra questo computer e Google Drive.';
+    case 'in-use':
+      return `Cash risulta aperto su ${shared.holder?.computer ?? 'un altro computer'} (ultima attività: ${date(shared.holder?.since)}). Le modifiche fatte qui non vengono caricate finché non sincronizzi.`;
+    case 'waiting-drive':
+      return 'Google Drive non ha ancora scaricato l’ultima versione salvata su un altro computer: attendi la sincronizzazione, poi premi Sincronizza ora.';
+    case 'missing':
+      return 'Il file Cash.sqlite non è nella cartella condivisa: attendi la sincronizzazione di Google Drive, oppure premi Sincronizza ora per caricare la copia di questo computer.';
+    case 'diverged':
+      return 'Questo computer e Google Drive hanno versioni diverse: premi Sincronizza ora per scegliere quale tenere. L’altra resta tra le copie di sicurezza.';
+    case 'error':
+      return `${shared.error?.message ?? 'Sincronizzazione non riuscita.'} ${shared.error?.action ?? 'Premi Sincronizza ora per riprovare.'}`;
+  }
+}
+
+/** One archive for several computers, through a Google Drive for desktop folder. */
+function SharedArchiveSection({ busy }: { busy: boolean }) {
+  const [shared, setShared] = useState<SharedState | null>(null);
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void window.cash.shared.getState().then((result) => {
+      if (active && result.ok) setShared(result.value);
+    });
+    const unsubscribe = window.cash.shared.onState(setShared);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+  const run = async (
+    task: () => Promise<Result<SharedState>>,
+    success?: string,
+  ) => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const result = await task();
+      if (result.ok) {
+        setShared(result.value);
+        if (success) toast.add({ type: 'success', title: success });
+      } else if (result.error.code !== 'CANCELLED')
+        toast.add({ type: 'error', title: result.error.message });
+    } finally {
+      setPending(false);
+    }
+  };
+  const status = shared?.status ?? 'off';
+  const disabled = busy || pending || status === 'syncing';
+  return (
+    <SettingsSection
+      title="Archivio condiviso su Google Drive"
+      description="Lo stesso archivio su più computer, usato da uno alla volta. All’apertura Cash prende l’ultima versione, mentre lavori aggiorna la copia su Drive e alla chiusura la lascia libera per gli altri computer."
+      className="max-w-[56rem]"
+    >
+      <SettingsRows>
+        <SettingsRow
+          label="Stato"
+          description={shared ? sharedExplanation(shared) : undefined}
+        >
+          <SettingsStatus tone={sharedLabels[status].tone}>
+            {status === 'in-use' && shared?.holder
+              ? `In uso su ${shared.holder.computer}`
+              : sharedLabels[status].label}
+          </SettingsStatus>
+          {shared?.folder ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              onClick={() => void run(() => window.cash.shared.sync())}
+            >
+              <RefreshCw />
+              Sincronizza ora
+            </Button>
+          ) : null}
+        </SettingsRow>
+        <SettingsRow
+          label="Cartella condivisa"
+          htmlFor="shared-folder"
+          description="Una cartella di Google Drive per desktop, la stessa su ogni computer, diversa da quella dei backup."
+        >
+          <Input
+            id="shared-folder"
+            className="w-full min-w-48 @xl:w-64"
+            value={shared?.folder ?? ''}
+            placeholder="Non configurata"
+            readOnly
+          />
+          <Button
+            variant="outline"
+            disabled={disabled}
+            onClick={() => void run(() => window.cash.shared.selectFolder())}
+          >
+            Scegli cartella
+          </Button>
+          {shared?.folder ? (
+            <Button
+              variant="ghost"
+              disabled={disabled}
+              onClick={() =>
+                void run(
+                  () => window.cash.shared.disable(),
+                  'Archivio condiviso disattivato',
+                )
+              }
+            >
+              Disattiva
+            </Button>
+          ) : null}
+        </SettingsRow>
+      </SettingsRows>
+      {shared?.strays.length ? (
+        <Alert variant="destructive">
+          <AlertTitle>Altre copie nella cartella condivisa</AlertTitle>
+          <AlertDescription>
+            Google Drive ha creato {shared.strays.join(', ')}, di solito dopo
+            modifiche quasi contemporanee da due computer. Cash usa solo
+            Cash.sqlite: controlla queste copie con Verifica file di backup, poi
+            eliminale.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+    </SettingsSection>
+  );
 }
 
 /** Impostazioni → Dati e backup: the single place for the user's data. */
@@ -583,6 +732,8 @@ export function DataBackupPanel({ appState }: { appState: AppState }) {
           </Empty>
         )}
       </SettingsSection>
+
+      <SharedArchiveSection busy={busy} />
 
       <SettingsSection
         title="Archivio dei dati"

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cloneReusableSubItem,
   cloneTemplate,
   reusableFromQuoteSubItem,
   templateFromQuote,
@@ -9,7 +8,6 @@ import {
   meta,
   type ChoiceStep,
   type QuoteItem,
-  type ReusableSubItem,
   type Template,
   type TemplateItem,
   type TravelStep,
@@ -46,18 +44,6 @@ describe('copie indipendenti', () => {
     expect(item.subItems[0]).not.toHaveProperty('minutes');
   });
 
-  it('rinnova tutte le identità senza propagare modifiche', () => {
-    const sub: ReusableSubItem = {
-      ...meta(),
-      kind: 'time',
-      description: 'Gestione',
-      minutes: 30,
-    };
-    const copy = cloneReusableSubItem(sub);
-    copy.description = 'Altro';
-    expect(copy.id).not.toBe(sub.id);
-    expect(sub.description).toBe('Gestione');
-  });
   it('rinnova template, voci, scelte, opzioni e default', () => {
     const yes = option('Sì');
     const source = template([

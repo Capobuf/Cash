@@ -3,16 +3,6 @@ import { orderedQuoteItems } from '../../../domain/quote-layout';
 import { type Quote } from '../../../domain/model';
 import { choiceCount } from '../../../domain/template-steps';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -112,40 +102,5 @@ export function SaveTemplateEditor({
         </Button>
       </div>
     </section>
-  );
-}
-
-export function SaveSubDialog({
-  description,
-  onClose,
-  onConfirm,
-}: {
-  description: string;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Salvare nel Catalogo?</AlertDialogTitle>
-          <AlertDialogDescription>
-            “{description}” diventerà una nuova copia indipendente e
-            riutilizzabile. Le modifiche future non si propagheranno.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Annulla</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>
-            Crea copia nel Catalogo
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

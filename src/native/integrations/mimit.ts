@@ -8,7 +8,7 @@ import {
 } from '../../domain/model';
 import { officialFetch } from './http';
 
-export const MIMIT_CSV_URL =
+const MIMIT_CSV_URL =
   'https://www.mimit.gov.it/images/stories/carburanti/MediaRegionaleStradale.csv';
 
 export function parseMimitCsv(

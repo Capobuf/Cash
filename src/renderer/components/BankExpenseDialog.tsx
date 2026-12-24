@@ -5,6 +5,7 @@ import {
   isBankDebit,
 } from '../../domain/bank-expenses';
 import { prepareBankExpense } from '../../domain/bank-expense-editing';
+import { localDate } from '../../domain/calendar';
 import type { BankExpense, CashDocument } from '../../domain/model';
 import type { AppState } from '../state';
 import { BankCategoryChecklist } from './BankCategoryChecklist';
@@ -21,6 +22,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { decimalInputValue } from '@/lib/format';
 
 export function BankExpenseDialog({
   expense,
@@ -42,7 +44,7 @@ export function BankExpenseDialog({
     const today = new Date();
     return year !== undefined && year !== today.getFullYear()
       ? `${year}-01-01`
-      : `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      : localDate(today);
   });
   const [description, setDescription] = useState(expense?.description ?? '');
   // The size only: the direction stays as it is (a new movement is an expense).
@@ -59,7 +61,7 @@ export function BankExpenseDialog({
     if (readOnly || !appState.document) return;
     const prepared = prepareBankExpense(
       appState.document,
-      { date, description, amount, categoryIds },
+      { date, description, amount: decimalInputValue(amount), categoryIds },
       expense?.id,
     );
     if (!prepared.ok) {

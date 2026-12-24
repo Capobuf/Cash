@@ -18,7 +18,6 @@ const input = {
       quantity: 1 as const,
     },
   ],
-  attemptId: 'attempt-1',
 };
 const response = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status });

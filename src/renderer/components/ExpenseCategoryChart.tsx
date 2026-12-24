@@ -17,15 +17,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty';
-import { eur } from '@/lib/format';
-
-const compactEuro = (value: number) =>
-  new Intl.NumberFormat('it-IT', {
-    style: 'currency',
-    currency: 'EUR',
-    notation: 'compact',
-    maximumFractionDigits: 0,
-  }).format(value);
+import { compactEuro, eur } from '@/lib/format';
 
 export function ExpenseCategoryChart({
   title,

@@ -79,7 +79,7 @@ it('uses the existing dirty decision and prevents edits during the native restor
   );
   vi.stubGlobal('window', { cash: { backup: { restore }, setDirty: vi.fn() } });
   await state.restoreFromBackup();
-  expect(decision).toHaveBeenCalledWith(true);
+  expect(decision).toHaveBeenCalledOnce();
   expect(restore).not.toHaveBeenCalled();
   decision.mockResolvedValue('discard');
   const restoring = state.restoreFromBackup();

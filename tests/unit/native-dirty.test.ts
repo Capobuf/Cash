@@ -14,6 +14,9 @@ const native = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(),
   events: new Map<string, (...args: any[]) => void>(),
   windowEvents: new Map<string, (...args: any[]) => void>(),
+  pageEvents: new Map<string, (...args: any[]) => void>(),
+  windowOpenHandler: undefined as (() => unknown) | undefined,
+  goBack: vi.fn(),
   send: vi.fn(),
   openArchive: vi.fn(),
   showMessageBox: vi.fn(),
@@ -77,7 +80,19 @@ vi.mock('electron', () => ({
     showSaveDialog: native.showSaveDialog,
   },
   BrowserWindow: class {
-    webContents = { send: native.send };
+    webContents = {
+      send: native.send,
+      on: (name: string, callback: (...args: any[]) => void) =>
+        native.pageEvents.set(name, callback),
+      setWindowOpenHandler: (handler: () => unknown) => {
+        native.windowOpenHandler = handler;
+      },
+      navigationHistory: {
+        canGoBack: () => true,
+        canGoForward: () => false,
+        goBack: native.goBack,
+      },
+    };
     removeMenu() {}
     once() {}
     async loadFile() {}
@@ -301,6 +316,26 @@ it.each([0, 1, 2])(
     }
   },
 );
+it('never lets the window leave the app or open another one', async () => {
+  await import('../../src/native/main');
+  await vi.advanceTimersByTimeAsync(0);
+  const preventDefault = vi.fn();
+  native.pageEvents.get('will-navigate')!({ preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(native.windowOpenHandler!()).toEqual({ action: 'deny' });
+});
+
+it('ignores the mouse back button while unsaved work is on screen', async () => {
+  await import('../../src/native/main');
+  await vi.advanceTimersByTimeAsync(0);
+  native.events.get(IPC.appDirty)!({}, true);
+  native.windowEvents.get('app-command')!({}, 'browser-backward');
+  expect(native.goBack).not.toHaveBeenCalled();
+  native.events.get(IPC.appDirty)!({}, false);
+  native.windowEvents.get('app-command')!({}, 'browser-backward');
+  expect(native.goBack).toHaveBeenCalledOnce();
+});
+
 it('refuses update installation while a backup is active', async () => {
   await import('../../src/native/main');
   native.backupRunning = true;

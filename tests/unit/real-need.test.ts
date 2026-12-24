@@ -21,6 +21,7 @@ import {
 } from '../../src/domain/model';
 import {
   accountBalances,
+  breakEvenRates,
   calculateBreakEven,
   calculateRealNeed,
   fixedWorkCosts,
@@ -28,6 +29,11 @@ import {
 } from '../../src/domain/real-need';
 import { cashDocumentSchema } from '../../src/domain/schema';
 
+const months2027 = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, index) => `2027-${String(index + 1).padStart(2, '0')}`,
+  );
 const movement = (
   date: string,
   amount: string,
@@ -91,9 +97,39 @@ describe('fabbisogno reale', () => {
 
   it('guarda al massimo dodici mesi', () => {
     const { doc } = fixture();
+    for (const month of ['2026-12', ...months2027(10)])
+      doc.bankExpenses.push(movement(`${month}-10`, '-600.00'));
     expect(calculateRealNeed(doc, '2027-10-15')?.months).toBe(12);
-    // September 2026 has left the window: October's 1,300 and November's 5,000 remain.
-    expect(calculateRealNeed(doc, '2027-10-15')?.monthly).toBe('525.00');
+    // September 2026 has left the window: October's 1,300, November's 5,000
+    // and ten months at 600 remain.
+    expect(calculateRealNeed(doc, '2027-10-15')?.monthly).toBe('1025.00');
+  });
+
+  it('i mesi dopo l’ultimo movimento non contano come mesi a spesa zero', () => {
+    const { doc } = fixture();
+    // Nothing imported since November 2026, its month partial like the first.
+    expect(calculateRealNeed(doc, '2027-03-15')).toMatchObject({
+      months: 2,
+      monthly: '1250.00',
+    });
+    expect(calculateRealNeed(doc, '2028-03-15')).toBeUndefined();
+  });
+
+  it('senza fabbisogno non c’è una tariffa minima', () => {
+    const snapshot = {
+      hourlyTarget: '60.00',
+      fiscal: createFiscalPreset2026().fiscal,
+      availableClientMinutes: 60_000,
+    };
+    expect(breakEvenRates(snapshot, undefined)).toBeUndefined();
+    expect(breakEvenRates(undefined, undefined)).toBeUndefined();
+    const { doc } = fixture();
+    const need = calculateRealNeed(doc, '2026-11-15')!;
+    const rates = breakEvenRates(snapshot, need)!;
+    expect(rates.hourly).toBe(
+      calculateBreakEven(need.annual, snapshot.fiscal, 60_000)!.hourly,
+    );
+    expect(rates.hourly).not.toBe(snapshot.hourlyTarget);
   });
 
   it('il costo di lavoro si eredita dalla categoria principale e alimenta il profilo', () => {
@@ -153,6 +189,31 @@ describe('fabbisogno reale', () => {
     expect(need.businessAnnual).toBe('0.00');
     // It still counts in what the accounts spend.
     expect(need.monthly).toBe('1250.00');
+  });
+
+  it('un veicolo senza categoria non toglie i costi di lavoro delle categorie principali', () => {
+    const { doc, work } = fixture();
+    doc.bankExpenseCategories[1] = { ...work, business: true };
+    doc.bankExpenses.push(
+      movement('2026-10-12', '-300.00', { categoryIds: [work.id] }),
+    );
+    const withoutVehicles = calculateRealNeed(doc, '2026-11-15')!;
+    expect(withoutVehicles.businessAnnual).toBe('3000.00');
+    doc.vehicles = [
+      {
+        ...meta(),
+        name: 'Auto',
+        fuel: 'Benzina',
+        consumption: '15',
+        consumptionUnit: 'km/l',
+        annualKm: '10000',
+        annualInsurance: '0.00',
+        annualTax: '0.00',
+        annualMaintenance: '0.00',
+      },
+    ];
+    expect(cashDocumentSchema.safeParse(doc).success).toBe(true);
+    expect(calculateRealNeed(doc, '2026-11-15')).toEqual(withoutVehicles);
   });
 });
 

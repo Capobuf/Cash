@@ -1155,6 +1155,8 @@ export async function runWorkspaceChecks() {
     );
     results.push('profile-selections');
 
+    // The native side asks only while something is unsaved: here a failed save.
+    state.status = 'Errore di salvataggio';
     await act(async () => {
       closeRequested();
     });

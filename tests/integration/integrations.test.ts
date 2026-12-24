@@ -37,6 +37,18 @@ describe('fonti ufficiali', () => {
     expect(result.ok).toBe(false);
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it('rifiuta i reindirizzamenti: un host ammesso non porta altrove', async () => {
+    const fetcher = vi.fn(async () => new Response('{}'));
+    await officialFetch(
+      'https://api-v2.fattureincloud.it/user/companies',
+      {},
+      fetcher as unknown as typeof fetch,
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ redirect: 'error' }),
+    );
+  });
   it('applica il limite di 15 secondi anche alla lettura del corpo', async () => {
     vi.useFakeTimers();
     try {
@@ -436,7 +448,6 @@ describe('fonti ufficiali', () => {
             quantity: 1,
           },
         ],
-        attemptId: 'tentativo-1',
       },
       'token',
       fetcher,
@@ -487,7 +498,6 @@ describe('fonti ufficiali', () => {
           productId: '2',
           product: { id: '2', name: 'Consulenza', vat: { id: '3' } },
           lines: [],
-          attemptId: 'tentativo-1',
         },
         'token',
         fetcher,
@@ -786,7 +796,6 @@ it('blocca un cliente senza nome prima della POST', async () => {
       productId: '3',
       product: { id: '3', name: 'Consulenza', vat: { id: '0' } },
       lines: [],
-      attemptId: 'attempt',
     },
     'token',
     fetcher,
@@ -813,7 +822,6 @@ it.each([422, 500])(
         productId: '3',
         product: { id: '3', name: 'Consulenza', vat: { id: '0' } },
         lines: [],
-        attemptId: 'attempt',
       },
       'token',
       vi.fn(

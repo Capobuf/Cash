@@ -41,6 +41,23 @@ const preferencesSchema = z
       })
       .passthrough()
       .optional(),
+    /** The Google Drive folder shared with other computers, and the copy last seen there. */
+    shared: z
+      .object({
+        folder: z
+          .string()
+          .min(1)
+          .refine(isAbsolute, 'La cartella deve essere un percorso assoluto.'),
+        computerId: z.uuid(),
+        base: z
+          .object({
+            sha256: z.string().regex(/^[a-f0-9]{64}$/),
+            documentId: z.uuid(),
+            revision: z.number().int().positive(),
+          })
+          .optional(),
+      })
+      .optional(),
   })
   .passthrough();
 type Preferences = z.infer<typeof preferencesSchema>;

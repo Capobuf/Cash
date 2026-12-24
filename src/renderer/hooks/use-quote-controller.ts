@@ -293,36 +293,47 @@ export function useQuoteController({
       appState.setError({ ...commission.error, field: 'commission' });
       return 'invalid';
     }
+    // Only what the user changed is rewritten: the profile and site snapshots
+    // otherwise stay as taken, until «Aggiorna con valori correnti».
     const date = updates.date ?? quote.date;
-    const profileId =
-      updates.profileId === undefined
-        ? quote.profileId
-        : updates.profileId || undefined;
+    const changesProfile = updates.profileId !== undefined;
+    const changesSite = updates.mainSiteId !== undefined;
+    const nextCommission = commission?.ok ? commission.value : undefined;
+    const changesCommission =
+      updates.commission !== undefined && nextCommission !== quote.commission;
+    if (
+      !changesProfile &&
+      !changesSite &&
+      !changesCommission &&
+      date === quote.date
+    )
+      return 'updated';
+    const profileId = changesProfile
+      ? updates.profileId || undefined
+      : quote.profileId;
     const profile = doc.profiles.find((entry) => entry.id === profileId);
     if (
+      (changesProfile || date !== quote.date) &&
       profile &&
       profile.year !== Number(date.slice(0, 4)) &&
       !allowYearMismatch
     )
       return 'year-mismatch';
-    const snapshot = profile
-      ? snapshotProfile(profile, fixedWorkCosts(doc, localDate()))
-      : undefined;
-    if (profile && !snapshot?.ok) {
-      appState.setError(
-        snapshot?.error ?? {
-          code: 'MISSING_DATA',
-          message: 'Il profilo selezionato non è calcolabile.',
-        },
-      );
+    const snapshot =
+      changesProfile && profile
+        ? snapshotProfile(profile, fixedWorkCosts(doc, localDate()))
+        : undefined;
+    if (snapshot && !snapshot.ok) {
+      appState.setError(snapshot.error);
       return 'invalid';
     }
-    const siteId =
-      updates.mainSiteId === undefined
-        ? quote.mainSite?.sourceId
-        : updates.mainSiteId || undefined;
-    const site = doc.sites.find((entry) => entry.id === siteId);
-    if (siteId && (!site || !siteMatchesClient(site, quote.client))) {
+    const site = changesSite
+      ? doc.sites.find((entry) => entry.id === updates.mainSiteId)
+      : undefined;
+    if (
+      updates.mainSiteId &&
+      (!site || !siteMatchesClient(site, quote.client))
+    ) {
       appState.setError({
         code: 'VALIDATION',
         field: 'mainSiteId',
@@ -335,12 +346,13 @@ export function useQuoteController({
       const target = touch(
         document.quotes.find((entry) => entry.id === quote.id)!,
       );
-      target.date = date;
-      target.profileId = profile?.id;
-      target.profileSnapshot = snapshot?.ok ? snapshot.value : undefined;
-      target.mainSite = site ? snapshotSite(site) : undefined;
-      if (updates.commission !== undefined)
-        target.commission = commission?.ok ? commission.value : undefined;
+      if (updates.date !== undefined) target.date = date;
+      if (changesProfile) {
+        target.profileId = profile?.id;
+        target.profileSnapshot = snapshot?.value;
+      }
+      if (changesSite) target.mainSite = site ? snapshotSite(site) : undefined;
+      if (changesCommission) target.commission = nextCommission;
     });
     return updated ? 'updated' : 'invalid';
   };

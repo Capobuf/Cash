@@ -31,7 +31,7 @@ import {
 import { DataTable } from '@/components/ui/data-table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ExpenseCategoryChart } from '@/components/ExpenseCategoryChart';
-import { eur, formatNumber } from '@/lib/format';
+import { compactEuro, eur, formatNumber } from '@/lib/format';
 
 const percentage = (value: string | undefined) =>
   value === undefined ? 'Non disponibile' : `${formatNumber(value, 2)}%`;
@@ -39,13 +39,6 @@ const days = (value: number | undefined) =>
   value === undefined
     ? 'Non disponibile'
     : `${formatNumber(String(Math.round(value)), 0)} gg`;
-const compactEuro = (value: number) =>
-  new Intl.NumberFormat('it-IT', {
-    style: 'currency',
-    currency: 'EUR',
-    notation: 'compact',
-    maximumFractionDigits: 0,
-  }).format(value);
 
 type RankingRow = {
   key: string;

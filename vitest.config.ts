@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
@@ -7,6 +7,8 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Other sessions' worktrees hold whole copies of the repo.
+    exclude: [...configDefaults.exclude, '.claude/**'],
     coverage: {
       reporter: ['text', 'html'],
       include: ['src/domain/**/*.ts', 'src/native/persistence.ts'],

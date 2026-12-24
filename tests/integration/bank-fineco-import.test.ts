@@ -121,6 +121,26 @@ describe('importatore Fineco XLSX', () => {
     });
   });
 
+  it('legge anche le date come numeri seriali di Excel e gli importi scritti come testo', async () => {
+    const serial = async (days: number, date1904 = false) => {
+      const book = finecoWorkbook(period, [booked()]);
+      book.properties.date1904 = date1904;
+      const sheet = book.getWorksheet('Movimenti')!;
+      sheet.getCell('A14').numFmt = 'General';
+      sheet.getCell('A14').value = days;
+      sheet.getCell('D14').value = '-1.234,56';
+      return parseFinecoWorkbook(await reloaded(book), 'x.xlsx');
+    };
+    // 10/02/2025: serial 45698 in the 1900 calendar, which counts a 29/02/1900
+    // that never was; 1462 days less in the 1904 calendar.
+    for (const result of [await serial(45698), await serial(44236, true)])
+      expect(result).toMatchObject({
+        ok: true,
+        value: { rows: [{ date: '2025-02-10', amount: '-1234.56' }] },
+      });
+    expect(await serial(60)).toMatchObject({ ok: false });
+  });
+
   it('senza periodo valido nel preambolo lascia decidere all’utente', async () => {
     for (const text of [
       undefined,

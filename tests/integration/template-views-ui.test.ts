@@ -132,6 +132,7 @@ app.whenReady().then(async () => {
     assert.equal(s.view, 'Builder', 'Builder is the default view');
     assert.deepEqual([...s.nodes].sort(), [...allIds].sort(), 'builder shows every block');
     assert.equal(s.dirty, false);
+    assert.equal(s.guarded, false, 'nothing to protect yet');
 
     // Real pointer on the canvas: menus open on mousedown, which the pan must not swallow.
     const click = async (selector) => {
@@ -243,6 +244,7 @@ app.whenReady().then(async () => {
     assert.equal(s.titles[ids.config], 'Configurazione PC', 'builder edit visible in lista');
     assert.equal(s.selected, ids.config, 'selection survives the switch');
     assert.equal(s.dirty, true);
+    assert.equal(s.guarded, true, 'the unsaved draft is announced to app and native side');
 
     // Between rows the + shows only under the pointer.
     const between = gap(ids.voce + '::1') + ' > div';
@@ -327,6 +329,7 @@ app.whenReady().then(async () => {
     assert.equal(s.error, null, 'draft is valid');
     assert.deepEqual(s.saved, s.tree, 'saved structure equals the lista');
     assert.equal(s.dirty, false);
+    assert.equal(s.guarded, false, 'a saved draft needs no question');
     const screenshots = process.env.CASH_UI_SCREENSHOTS;
     if (screenshots) {
       mkdirSync(screenshots, { recursive: true });

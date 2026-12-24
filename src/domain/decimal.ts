@@ -32,7 +32,5 @@ export const perKm = (value: Decimal.Value): string =>
 export const percentOut = (value: Decimal.Value): string =>
   d(value).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
 export const decimalHours = (minutes: number): Decimal => d(minutes).div(60);
-export const floorMinute = (hours: Decimal.Value): number =>
-  d(hours).mul(60).floor().toNumber();
 export const sumMoney = (values: Decimal.Value[]): string =>
   money(values.reduce<Decimal>((sum, value) => sum.plus(value), d(0)));

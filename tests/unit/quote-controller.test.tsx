@@ -574,6 +574,26 @@ describe('contesto delle operazioni asincrone sui preventivi', () => {
     );
     expect(state.document?.quotes[0]?.profileSnapshot?.year).toBe(2025);
   });
+  it('data, sede e provvigione non rifanno la fotografia del profilo', () => {
+    const { state, document, controller, quote, save } = setup();
+    const taken = structuredClone(quote.profileSnapshot);
+    // An unchanged field saves nothing at all.
+    expect(controller.updateQuote({ commission: '' })).toBe('updated');
+    expect(controller.updateQuote({ date: quote.date })).toBe('updated');
+    expect(save).not.toHaveBeenCalled();
+    // The profile changes, then goes: only «Aggiorna» or a new choice may tell the quote.
+    document.profiles[0]!.desiredMonthlyNet = '9000.00';
+    expect(controller.updateQuote({ commission: '10' })).toBe('updated');
+    document.profiles.length = 0;
+    expect(controller.updateQuote({ date: '2026-10-03' })).toBe('updated');
+    expect(controller.updateQuote({ mainSiteId: '' })).toBe('updated');
+    expect(state.document!.quotes[0]).toMatchObject({
+      date: '2026-10-03',
+      commission: '10.00',
+      profileId: quote.profileId,
+      profileSnapshot: taken,
+    });
+  });
   it.each([false, true])(
     'salva una trasferta verso un fornitore (cliente presente: %s)',
     async (withClient) => {

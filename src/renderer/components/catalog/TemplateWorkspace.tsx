@@ -100,7 +100,20 @@ export function TemplateWorkspace({
   const [panelOpen, setPanelOpen] = useState(true);
   const [simulating, setSimulating] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest>();
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [answerDiscard, setAnswerDiscard] =
+    useState<(discard: boolean) => void>();
+  const askDiscard = () =>
+    new Promise<boolean>((resolve) => setAnswerDiscard(() => resolve));
+  const answer = (discard: boolean) => {
+    answerDiscard?.(discard);
+    setAnswerDiscard(undefined);
+  };
+  // While the draft has changes, leaving this screen in any way asks first.
+  useEffect(() => {
+    if (!editor.dirty) return;
+    appState.holdDraft(askDiscard);
+    return () => appState.holdDraft(undefined);
+  }, [editor.dirty, appState]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -118,7 +131,7 @@ export function TemplateWorkspace({
   });
 
   const close = () => {
-    if (editor.dirty) setConfirmDiscard(true);
+    if (editor.dirty) void askDiscard().then((discard) => discard && onClose());
     else onClose();
   };
 
@@ -402,7 +415,12 @@ export function TemplateWorkspace({
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+      <AlertDialog
+        open={Boolean(answerDiscard)}
+        onOpenChange={(open) => {
+          if (!open) answer(false);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -414,7 +432,10 @@ export function TemplateWorkspace({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Continua a modificare</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={onClose}>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => answer(true)}
+            >
               Scarta modifiche
             </AlertDialogAction>
           </AlertDialogFooter>

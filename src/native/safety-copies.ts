@@ -24,9 +24,9 @@ import {
 // to it (the active archive is always on a local disk), so they work even when
 // the backup destination is offline.
 
-export type SafetyReason = 'session' | 'migration' | 'restore';
+export type SafetyReason = 'session' | 'migration' | 'restore' | 'drive';
 export const safetyName =
-  /^Cash-(\d{8}T\d{9}Z)-rev(\d+)-[a-f0-9-]{36}-(session|migration|restore)\.sqlite$/;
+  /^Cash-(\d{8}T\d{9}Z)-rev(\d+)-[a-f0-9-]{36}-(session|migration|restore|drive)\.sqlite$/;
 const KEEP_RECENT = 5;
 const KEEP_DAYS = 30;
 
@@ -73,8 +73,10 @@ export async function createSafetyCopy(
   archivePath: string,
   reason: SafetyReason,
   expected?: ConcurrencyToken,
+  /** The archive whose safety folder receives the copy, when the source is another file. */
+  into = archivePath,
 ): Promise<string> {
-  const folder = safetyFolder(archivePath);
+  const folder = safetyFolder(into);
   await mkdir(folder, { recursive: true });
   await ensureSpace(folder, (await archiveSize(archivePath)) + 1048576);
   // Short name: SQLite on Windows cannot open paths near 260 characters, and
