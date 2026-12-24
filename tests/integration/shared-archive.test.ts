@@ -28,6 +28,8 @@ import type { ArchiveSession } from '../../src/shared/archive';
 
 const native = vi.hoisted(() => ({ directory: '' }));
 vi.mock('electron', () => ({ app: { getPath: () => native.directory } }));
+// Real SQLite archives on disk: a busy CI runner took over the default 5 s.
+vi.setConfig({ testTimeout: 20_000 });
 
 function unwrap<T>(result: Result<T>): T {
   if (!result.ok)
