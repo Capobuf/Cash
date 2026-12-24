@@ -23,6 +23,11 @@ import {
   templateIssues,
 } from './template-steps';
 
+/** Every id renewed, internal references (rules, defaults, parameters) remapped. */
+export function cloneTemplate(source: Template, name = source.name): Template {
+  return { ...renewIds(source), name };
+}
+
 /**
  * Step ids are scoped to the row's own template copy, so a duplicate keeps
  * them; a new instance id makes the copy independent from its siblings.

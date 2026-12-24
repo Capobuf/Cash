@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { renewIds } from '../../src/domain/template-steps';
+import { cloneTemplate } from '../../src/domain/catalog';
 import {
   createEmptyDocument,
   meta,
@@ -83,7 +83,7 @@ it('rejects nested UUID collisions across collections', () => {
 
 it('accepts independent copies and repeated source and remote references', () => {
   const doc = fixture();
-  doc.catalog.templates.push(renewIds(doc.catalog.templates[0]!));
+  doc.catalog.templates.push(cloneTemplate(doc.catalog.templates[0]!));
   const site = doc.sites[0]!;
   site.client = {
     source: 'fatture_in_cloud',

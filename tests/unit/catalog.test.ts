@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cloneTemplate,
   reusableFromQuoteSubItem,
   templateFromQuote,
 } from '../../src/domain/catalog';
@@ -11,7 +12,7 @@ import {
   type TemplateItem,
   type TravelStep,
 } from '../../src/domain/model';
-import { renewIds, resolveTemplate } from '../../src/domain/template-steps';
+import { resolveTemplate } from '../../src/domain/template-steps';
 import {
   answers,
   choice,
@@ -48,7 +49,7 @@ describe('copie indipendenti', () => {
     const source = template([
       voce([choice('Firmware', [yes], { defaultOptionIds: [yes.id] })]),
     ]);
-    const copy = renewIds(source);
+    const copy = cloneTemplate(source);
     const copied = copy.items[0]!.steps[0] as ChoiceStep;
     expect(copy.id).not.toBe(source.id);
     expect(copy.items[0]!.id).not.toBe(source.items[0]!.id);
