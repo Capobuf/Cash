@@ -10,10 +10,12 @@ import {
 export function RowMenu({
   label,
   onEdit,
+  onDuplicate,
   onDelete,
 }: {
   label: string;
   onEdit: () => void;
+  onDuplicate?: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -31,6 +33,9 @@ export function RowMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem onClick={onEdit}>Apri e modifica</DropdownMenuItem>
+        {onDuplicate ? (
+          <DropdownMenuItem onClick={onDuplicate}>Duplica</DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem variant="destructive" onClick={onDelete}>
           Elimina
         </DropdownMenuItem>
