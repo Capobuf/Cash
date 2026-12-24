@@ -31,6 +31,7 @@ import {
   type SubItemDefinition,
   type TemplateAnswers,
   type TravelStep,
+  type TravelSubItem,
 } from '../../domain/model';
 import { addQuote } from '../../domain/quotes';
 import {
@@ -72,6 +73,19 @@ export interface TravelInput {
   distanceSource?: 'route' | 'manual';
   durationSource?: 'route' | 'manual';
 }
+
+/** What the user sets on a trip. A computed route is not part of it. */
+const handSet = (travel: TravelSubItem) =>
+  JSON.stringify([
+    travel.description,
+    travel.departure?.sourceId,
+    travel.destination?.sourceId,
+    travel.vehicleId,
+    travel.roundTrip,
+    travel.occurrences,
+    travel.distanceSource === 'manual' && travel.distanceKmPerOccurrence,
+    travel.durationSource === 'manual' && travel.travelMinutesPerOccurrence,
+  ]);
 
 export type SimpleSubInput =
   | { kind: 'time'; description: string; minutes?: number }
@@ -140,7 +154,7 @@ export function useQuoteController({
     targetQuote: Quote,
     context?: TravelContext,
     previous?: Extract<QuoteSubItem, { kind: 'travel' }>,
-  ): Promise<QuoteSubItem | undefined> => {
+  ): Promise<TravelSubItem | undefined> => {
     const direct = 'departureSiteId' in definition ? definition : undefined;
     const departureId =
       direct?.departureSiteId ||
@@ -851,13 +865,21 @@ export function useQuoteController({
         item.name = built.description;
       if (index >= 0) {
         const previous = item.subItems[index]!;
+        // An untouched trip keeps following the template's answers.
+        const manuallyModified =
+          previous.manuallyModified ||
+          previous.kind !== 'travel' ||
+          handSet(previous) !== handSet(built);
         item.subItems[index] = {
           ...built,
           id: previous.id,
           createdAt: previous.createdAt,
           updatedAt: new Date().toISOString(),
           ...(previous.origin
-            ? { origin: previous.origin, manuallyModified: true }
+            ? {
+                origin: previous.origin,
+                ...(manuallyModified ? { manuallyModified } : {}),
+              }
             : {}),
         };
       } else item.subItems.push(built);

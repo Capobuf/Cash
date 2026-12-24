@@ -18,6 +18,7 @@ import {
   moveTargets,
   newStep,
   precedingQuestions,
+  renameQuickActivities,
   stepDependents,
   voceDependents,
 } from '../../src/domain/template-editing';
@@ -169,5 +170,54 @@ describe('operazioni del template per ID', () => {
         'serve almeno un’attività o una trasferta, anche dentro una scelta.',
       ]),
     );
+  });
+});
+
+describe('nome delle attività rapide di una scelta', () => {
+  const names = (step: ReturnType<typeof choice>) =>
+    step.options.map((entry) =>
+      flattenSteps(entry.steps).map((leaf) =>
+        leaf.kind === 'time' ? leaf.description : leaf.kind,
+      ),
+    );
+
+  it('con più opzioni ogni riga prende il nome dell’opzione, con una sola quello della domanda', () => {
+    const single = choice('Applicazioni', [
+      option('Office', [time('Applicazioni', 10)]),
+      option('CAD', [time('Applicazioni', 55)]),
+    ]);
+    const multiple = renameQuickActivities(single, {
+      ...single,
+      mode: 'multiple',
+    });
+    expect(names(multiple)).toEqual([['Office'], ['CAD']]);
+    expect(names(renameQuickActivities(multiple, single))).toEqual([
+      ['Applicazioni'],
+      ['Applicazioni'],
+    ]);
+  });
+
+  it('segue le rinomine senza toccare nomi scelti a mano o opzioni con più passaggi', () => {
+    const step = choice(
+      'Applicazioni',
+      [
+        option('Office', [time('Office', 10)]),
+        option('CAD', [time('Licenza e collaudo', 55)]),
+        option('Suite', [time('Suite', 5), time('Prova', 5)]),
+      ],
+      { mode: 'multiple' },
+    );
+    const renamed = renameQuickActivities(step, {
+      ...step,
+      options: step.options.map((entry) => ({
+        ...entry,
+        name: `${entry.name} 2`,
+      })),
+    });
+    expect(names(renamed)).toEqual([
+      ['Office 2'],
+      ['Licenza e collaudo'],
+      ['Suite', 'Prova'],
+    ]);
   });
 });

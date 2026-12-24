@@ -11,13 +11,17 @@ import {
   type ReusableSubItem,
   type Template,
   type TravelStep,
+  type TravelSubItem,
   type ChoiceStep,
 } from '../../src/domain/model';
 import { emptyAnswers } from '../../src/domain/template-steps';
 import { answers, choice, row, voce } from '../fixtures/template-steps';
 import { cloneTemplate } from '../../src/domain/catalog';
 import { AppState } from '../../src/renderer/state';
-import { useQuoteController } from '../../src/renderer/hooks/use-quote-controller';
+import {
+  useQuoteController,
+  type TravelInput,
+} from '../../src/renderer/hooks/use-quote-controller';
 
 function setup() {
   const document = createEmptyDocument();
@@ -124,7 +128,7 @@ function setup() {
   let controller!: ReturnType<typeof useQuoteController>;
   function Harness() {
     controller = useQuoteController({
-      doc: document,
+      doc: state.document!,
       hasToken: false,
       appState: state,
       activeQuoteId: quote.id,
@@ -133,7 +137,12 @@ function setup() {
     });
     return null;
   }
-  renderToStaticMarkup(createElement(Harness));
+  // Like the app: a new render after every change.
+  const render = () => {
+    renderToStaticMarkup(createElement(Harness));
+    return controller;
+  };
+  render();
   const operations = {
     saveTravel: () => controller.saveTravel(item.id, travel),
     editTravel: () => controller.saveTravel(item.id, travel, previous.id),
@@ -153,7 +162,7 @@ function setup() {
   return {
     state,
     document,
-    controller,
+    render,
     item,
     previous,
     travel,
@@ -343,3 +352,86 @@ it.each([true, false])(
     }
   },
 );
+
+describe('trasferta di un template dopo il calcolo del percorso', () => {
+  const site = (name: string) => ({ ...meta(), name });
+  async function computed() {
+    const test = setup();
+    const [office, first, second] = ['Ufficio', 'Alfa', 'Beta'].map(site);
+    test.document.sites.push(office!, first!, second!);
+    test.document.settings.defaultDepartureSiteId = office!.id;
+    const supplier = { ...meta(), label: 'Fornitore', kind: 'site' as const };
+    test.template.references = [supplier];
+    const pickup: TravelStep = {
+      ...meta(),
+      kind: 'travel',
+      description: 'Ritiro',
+      roundTrip: true,
+      occurrences: 1,
+      destination: { kind: 'reference', referenceId: supplier.id },
+    };
+    test.template.items = [voce([pickup], 'Fornitura')];
+    const from = (siteId: string) =>
+      answers({ references: { [supplier.id]: siteId } });
+    expect(
+      await test.render().insertTemplate(test.template.id, from(first!.id), {}),
+    ).toBe(true);
+    const current = () => {
+      const item = test.state.document!.quotes[0]!.items.at(-1)!;
+      return { item, sub: item.subItems[0] as TravelSubItem };
+    };
+    // What the trip form sends once the route is known.
+    const save = (patch: Partial<TravelInput> = {}) => {
+      const { item, sub } = current();
+      return test.render().saveTravel(
+        item.id,
+        {
+          description: sub.description,
+          departureSiteId: sub.departure!.sourceId,
+          destinationSiteId: sub.destination!.sourceId,
+          vehicleId: sub.vehicleId,
+          roundTrip: sub.roundTrip,
+          occurrences: sub.occurrences,
+          distanceKmPerOccurrence: '20.0',
+          travelMinutesPerOccurrence: 20,
+          distanceSource: 'route',
+          durationSource: 'route',
+          ...patch,
+        },
+        sub.id,
+      );
+    };
+    const toSecond = () =>
+      test
+        .render()
+        .reconfigureItem(current().item.id, from(second!.id), {}, true);
+    return { current, save, toSecond };
+  }
+
+  it('segue ancora il riferimento condiviso: il percorso calcolato non è una modifica a mano', async () => {
+    const { current, save, toSecond } = await computed();
+    expect(await save()).toBe(true);
+    expect(current().sub).toMatchObject({ totalDistanceKm: '20.0' });
+    expect(current().sub.manuallyModified).toBeFalsy();
+    expect(await toSecond()).toBe(true);
+    expect(current().sub.destination?.name).toBe('Beta');
+    // The old route belonged to the old trip.
+    expect(current().sub.distanceKmPerOccurrence).toBeUndefined();
+  });
+
+  it.each<[string, Partial<TravelInput>]>([
+    ['occorrenze', { occurrences: 3 }],
+    ['descrizione', { description: 'Ritiro urgente' }],
+    ['distanza manuale', { distanceSource: 'manual' }],
+    ['tempo manuale', { durationSource: 'manual' }],
+  ])('conserva una modifica a mano: %s', async (_, patch) => {
+    const { current, save, toSecond } = await computed();
+    expect(await save(patch)).toBe(true);
+    expect(current().sub.manuallyModified).toBe(true);
+    // Computing the route again does not forget it.
+    expect(await save({ ...patch, travelMinutesPerOccurrence: 25 })).toBe(true);
+    expect(current().sub.manuallyModified).toBe(true);
+    expect(await toSecond()).toBe(true);
+    expect(current().sub.destination?.name).toBe('Alfa');
+  });
+});

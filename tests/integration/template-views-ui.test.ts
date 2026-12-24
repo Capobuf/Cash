@@ -133,6 +133,9 @@ app.whenReady().then(async () => {
     assert.deepEqual([...s.nodes].sort(), [...allIds].sort(), 'builder shows every block');
     assert.equal(s.dirty, false);
     assert.equal(s.guarded, false, 'nothing to protect yet');
+    // Links run downwards: no loop back above the block they leave.
+    const upwards = await js('[...document.querySelectorAll(".react-flow__edge-path")].map((path) => path.getAttribute("d")).filter((d) => { const ys = d.match(/-?[\\d.]+/g).map(Number).filter((_, i) => i % 2); return ys.some((y, i) => i > 0 && y < ys[i - 1]); })');
+    assert.deepEqual(upwards, [], 'links never go back up');
 
     // Real pointer on the canvas: menus open on mousedown, which the pan must not swallow.
     const click = async (selector) => {
