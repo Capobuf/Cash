@@ -39,11 +39,15 @@ interface Block {
   exit: string;
 }
 
-const edge = (source: string, target: string, branch = false): Edge => ({
+/** `bend`: how far down a branch link turns, from its source (0) to its target (1). */
+const edge = (source: string, target: string, bend?: number): Edge => ({
   id: `${source}->${target}`,
   source,
   target,
-  type: branch ? 'smoothstep' : 'straight',
+  // No offset: blocks are closer than the default one, which loops back up.
+  ...(bend === undefined
+    ? { type: 'straight' }
+    : { type: 'smoothstep', pathOptions: { offset: 0, stepPosition: bend } }),
   selectable: false,
   focusable: false,
 });
@@ -109,8 +113,9 @@ function branches(header: Block, columns: Block[], mergeId: string): Block {
     nodes.push(...shift(column, x, top));
     edges.push(
       ...column.edges,
-      edge(header.exit, column.entry, true),
-      edge(column.exit, mergeId, true),
+      edge(header.exit, column.entry, 0.5),
+      // Below the tallest column, or the line would cross its blocks.
+      edge(column.exit, mergeId, 1),
     );
     x += column.width + COLUMN_GAP;
   }

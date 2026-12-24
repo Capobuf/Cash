@@ -4,6 +4,7 @@ import {
   meta,
   ok,
   touch,
+  type ChoiceOption,
   type ChoiceStep,
   type ConditionStep,
   type OptionalStep,
@@ -164,6 +165,41 @@ export const replaceStep = (template: Template, step: TemplateStep) =>
     const found = locateStep(draft, step.id);
     if (found) found.steps[found.index] = touch(structuredClone(step));
   });
+
+/** Names what tells the rows apart: the question, or each option when several can be chosen. */
+export function quickActivityName(
+  choice: Pick<ChoiceStep, 'name' | 'mode'>,
+  option: Pick<ChoiceOption, 'name'>,
+): string {
+  const [first, second] =
+    choice.mode === 'multiple' ? [option, choice] : [choice, option];
+  return first.name.trim() || second.name.trim();
+}
+
+/** Quick activities still carrying their automatic name follow the renamed choice. */
+export function renameQuickActivities(
+  previous: ChoiceStep,
+  next: ChoiceStep,
+): ChoiceStep {
+  return {
+    ...next,
+    options: next.options.map((option) => {
+      const before = previous.options.find((entry) => entry.id === option.id);
+      const [only] = option.steps;
+      if (
+        !before ||
+        option.steps.length !== 1 ||
+        only?.kind !== 'time' ||
+        only.description !== quickActivityName(previous, before)
+      )
+        return option;
+      const description = quickActivityName(next, option);
+      return description === only.description
+        ? option
+        : { ...option, steps: [touch({ ...only, description })] };
+    }),
+  };
+}
 
 export const updateVoce = (template: Template, item: TemplateItem) =>
   edit(template, (draft) => {

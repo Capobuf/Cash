@@ -34,6 +34,8 @@ import {
   dependentConditions,
   findStep,
   precedingQuestions,
+  quickActivityName,
+  renameQuickActivities,
   replaceStep,
   updateVoce,
   usages,
@@ -775,7 +777,16 @@ function StepFields({
   confirm: (request: ConfirmRequest) => void;
 }) {
   const set = (next: TemplateStep, key?: string) =>
-    editor.apply((t) => replaceStep(t, next), key);
+    editor.apply(
+      (t) =>
+        replaceStep(
+          t,
+          step.kind === 'choice' && next.kind === 'choice'
+            ? renameQuickActivities(step, next)
+            : next,
+        ),
+      key,
+    );
   const nameField = (label: string, placeholder: string) =>
     'name' in step ? (
       <TextField
@@ -1400,8 +1411,10 @@ function ChoiceFields({
                                   {
                                     ...meta(),
                                     kind: 'time',
-                                    description:
-                                      step.name.trim() || option.name.trim(),
+                                    description: quickActivityName(
+                                      step,
+                                      option,
+                                    ),
                                     minutes: { value: minutes },
                                   },
                                 ],

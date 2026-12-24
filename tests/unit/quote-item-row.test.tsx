@@ -12,6 +12,14 @@ import {
   type LegacyVariantGroup,
 } from '../../src/domain/legacy-templates';
 import {
+  answers,
+  choice,
+  option,
+  row,
+  time,
+  voce,
+} from '../fixtures/template-steps';
+import {
   QuoteItemRow,
   type QuoteItemActions,
 } from '../../src/renderer/components/quotes/QuoteItemRow';
@@ -344,5 +352,38 @@ describe('azioni della voce del preventivo', () => {
     );
     expect(html.match(/aria-label="Prezzo scelto di /g)).toHaveLength(1);
     expect(item.subItems.at(-1)!.id).toBe(firstExpense.id);
+  });
+
+  it('non offre il menu a scelta singola per una scelta multipla: perderebbe le altre opzioni', () => {
+    const office = option('Office', [time('Office', 10)]);
+    const erp = option('Gestionale', [time('Gestionale', 40)]);
+    const apps = choice('Applicazioni', [office, erp], { mode: 'multiple' });
+    const plan = option('Base', [time('Gestione', 15)]);
+    const single = choice('Gestione', [plan]);
+    const item = row(
+      [voce([apps, single])],
+      answers({
+        choices: { [apps.id]: [office.id, erp.id], [single.id]: [plan.id] },
+      }),
+    );
+    item.subItems = [office, erp, plan].map((entry) => ({
+      ...meta(),
+      kind: 'time',
+      description: entry.name,
+      minutes: 10,
+      origin: { stepId: entry.steps[0]!.id },
+    }));
+    const html = renderToStaticMarkup(
+      <QuoteItemRow
+        item={item}
+        doc={createEmptyDocument()}
+        actions={actions()}
+        expanded
+      />,
+    );
+    expect(html).toContain('value="Office"');
+    expect(html).toContain('value="Gestionale"');
+    expect(html).not.toContain(`variant-${item.id}-${apps.id}`);
+    expect(html).toContain(`id="variant-${item.id}-${single.id}"`);
   });
 });

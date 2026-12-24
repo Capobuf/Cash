@@ -727,7 +727,8 @@ export function QuoteItemRow({
               missing={missing?.message}
               note={variantNote(item, sub)}
               variantControl={
-                group && firstFromGroup ? (
+                // This menu holds one answer: several are changed in Configura.
+                group?.mode === 'single' && firstFromGroup ? (
                   <QuoteVariantSelect
                     group={group}
                     id={`variant-${item.id}-${group.id}`}
@@ -882,7 +883,8 @@ function QuoteSubRow({
     { ...item, subItems: [sub], chosenPrice: undefined },
     rates,
   );
-  const owner = subChoices(item)(sub)?.choice.id;
+  const choice = subChoices(item)(sub)?.choice;
+  const owner = choice?.id;
   const Icon =
     sub.kind === 'time'
       ? ListChecks
@@ -897,7 +899,11 @@ function QuoteSubRow({
       data-quote-sub={sub.id}
       data-quote-variant={owner}
       data-quote-variant-selector={variantControl ? owner : undefined}
-      aria-describedby={owner ? `variant-${item.id}-${owner}-label` : undefined}
+      aria-describedby={
+        choice?.mode === 'single'
+          ? `variant-${item.id}-${owner}-label`
+          : undefined
+      }
       className={`${quoteColumns} min-h-12 border-b bg-muted/10 py-1 outline-none hover:bg-muted/20 ${missing ? 'ring-2 ring-inset ring-primary' : ''}`}
     >
       <div

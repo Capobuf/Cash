@@ -1,9 +1,15 @@
-import { getViewportForBounds } from '@xyflow/react';
+import {
+  getSmoothStepPath,
+  getViewportForBounds,
+  Position,
+} from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import {
   builderViewport,
+  layoutBuilder,
   READABLE_ZOOM,
 } from '../../src/renderer/components/catalog/builder-layout';
+import { choice, option, time, voce } from '../fixtures/template-steps';
 
 const size = { width: 1000, height: 800 };
 const short = { x: -150, y: 0, width: 300, height: 500 };
@@ -41,4 +47,54 @@ describe('vista del Builder', () => {
       zoom: 0.2,
     });
   });
+});
+
+it('i rami di altezza diversa si ricongiungono sotto tutti i blocchi, senza attraversarli', () => {
+  const system = choice('Sistema', [
+    option('Windows', [time('Setup Windows', 10)]),
+    option('Linux', [time('Setup Linux', 20), time('Driver', 20)]),
+    option('macOS', [time('Setup macOS', 15)]),
+  ]);
+  const { nodes, edges } = layoutBuilder(
+    { items: [voce([system])] },
+    new Set(),
+  );
+  const box = (id: string) => {
+    const node = nodes.find((entry) => entry.id === id)!;
+    const { x, y } = node.position;
+    return { x, y, width: node.width!, height: node.height! };
+  };
+  const branches = edges.filter((edge) => edge.type === 'smoothstep');
+  expect(branches).toHaveLength(6);
+  const blocks = nodes
+    .filter((node) => node.type === 'block')
+    .map((node) => box(node.id));
+  for (const edge of branches) {
+    const [from, to] = [box(edge.source), box(edge.target)];
+    const [path] = getSmoothStepPath({
+      sourceX: from.x + from.width / 2,
+      sourceY: from.y + from.height,
+      sourcePosition: Position.Bottom,
+      targetX: to.x + to.width / 2,
+      targetY: to.y,
+      targetPosition: Position.Top,
+      ...(edge as { pathOptions?: object }).pathOptions,
+    });
+    const numbers = path.match(/-?[\d.]+/g)!.map(Number);
+    const points = numbers.flatMap((value, index) =>
+      index % 2 ? [] : [{ x: value, y: numbers[index + 1]! }],
+    );
+    points.slice(1).forEach((point, index) => {
+      const before = points[index]!;
+      expect(point.y).toBeGreaterThanOrEqual(before.y);
+      for (const block of blocks)
+        expect(
+          Math.max(point.x, before.x) > block.x &&
+            Math.min(point.x, before.x) < block.x + block.width &&
+            point.y > block.y &&
+            before.y < block.y + block.height,
+          `${edge.id} attraversa un blocco`,
+        ).toBe(false);
+    });
+  }
 });
