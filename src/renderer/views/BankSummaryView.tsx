@@ -23,13 +23,14 @@ import { StatCard, StatGroup } from '@/components/StatCard';
 import { completedMonthsTrend, Sparkline } from '@/components/Sparkline';
 import { clickMonth, PeriodTimeline } from '@/components/PeriodTimeline';
 import {
-  monthNames,
+  shortMonths,
   OutflowsTable,
   rangeLabel,
   type OutflowKind,
 } from '@/components/FinancialDetails';
 import { useHistoryState } from '@/hooks/use-history-state';
 import { buildBankExpenseFlow } from '../../domain/bank-expense-flow';
+import { localDate } from '../../domain/calendar';
 import {
   calculateFinancialOverview,
   inMonthRange,
@@ -63,7 +64,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from '@/components/ui/chart';
-import { dateIt, eur, formatNumber } from '@/lib/format';
+import { compactEuro, dateIt, eur, formatNumber } from '@/lib/format';
 import { bankBrands } from '@/lib/bank-brands';
 
 type Outflows = FinancialOverview['outflows'];
@@ -75,14 +76,6 @@ interface ExpenseDetail {
   account?: string;
 }
 
-const compactEuro = (value: number) =>
-  new Intl.NumberFormat('it-IT', {
-    style: 'currency',
-    currency: 'EUR',
-    notation: 'compact',
-    maximumFractionDigits: 0,
-  }).format(value);
-const shortMonths = monthNames.map((name) => name.slice(0, 3));
 const share = (amount: string, total: string) =>
   d(total).gt(0) ? Number(d(amount).div(total).mul(100)) : 0;
 const total = (rows: Outflows) => sumMoney(rows.map((row) => row.amount));
@@ -930,8 +923,7 @@ export function BankSummaryView({
   doc: CashDocument;
   year: number | undefined;
 }) {
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const today = localDate();
   // Same overview as Situazione finanziaria: outflows and collections share one source.
   const overview = useMemo(
     () =>

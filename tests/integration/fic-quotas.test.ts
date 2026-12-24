@@ -25,7 +25,6 @@ const exportInput = {
   clientId: '2',
   clientName: 'Mario Rossi',
   productId: '3',
-  attemptId: 'attempt',
   lines: [],
   product: { id: '3', name: 'Consulenza', vat: { id: '4' } },
 };
@@ -136,6 +135,8 @@ it.each([403, 429])(
     vi.advanceTimersByTime(30000);
     expect(fic.getFicQuota('1')).toEqual(previous);
     await fic.searchClients('1', '', 'secret', async () => response(page()));
+    // A cooldown that has passed is not carried into the next observation.
+    expect(fic.getFicQuota('1')?.suspendedUntil).toBeUndefined();
   },
 );
 

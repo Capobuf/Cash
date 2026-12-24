@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cloneReusableSubItem,
-  cloneTemplate,
   reusableFromQuoteSubItem,
   templateFromQuote,
 } from '../../src/domain/catalog';
@@ -9,12 +7,11 @@ import {
   meta,
   type ChoiceStep,
   type QuoteItem,
-  type ReusableSubItem,
   type Template,
   type TemplateItem,
   type TravelStep,
 } from '../../src/domain/model';
-import { resolveTemplate } from '../../src/domain/template-steps';
+import { renewIds, resolveTemplate } from '../../src/domain/template-steps';
 import {
   answers,
   choice,
@@ -46,24 +43,12 @@ describe('copie indipendenti', () => {
     expect(item.subItems[0]).not.toHaveProperty('minutes');
   });
 
-  it('rinnova tutte le identità senza propagare modifiche', () => {
-    const sub: ReusableSubItem = {
-      ...meta(),
-      kind: 'time',
-      description: 'Gestione',
-      minutes: 30,
-    };
-    const copy = cloneReusableSubItem(sub);
-    copy.description = 'Altro';
-    expect(copy.id).not.toBe(sub.id);
-    expect(sub.description).toBe('Gestione');
-  });
   it('rinnova template, voci, scelte, opzioni e default', () => {
     const yes = option('Sì');
     const source = template([
       voce([choice('Firmware', [yes], { defaultOptionIds: [yes.id] })]),
     ]);
-    const copy = cloneTemplate(source);
+    const copy = renewIds(source);
     const copied = copy.items[0]!.steps[0] as ChoiceStep;
     expect(copy.id).not.toBe(source.id);
     expect(copy.items[0]!.id).not.toBe(source.items[0]!.id);

@@ -89,12 +89,6 @@ const views: readonly View[] = [
   'bank-categories',
 ];
 
-/** Destinations of the former tabs, for callers that still name them. */
-const legacyTabs: Record<string, SettingsLocation> = {
-  planning: { page: 'vehicles' },
-  resources: { page: 'vehicles' },
-};
-
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object'
     ? (value as Record<string, unknown>)
@@ -105,13 +99,6 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
  * Panoramica, never an empty screen.
  */
 export function parseSettingsLocation(value: unknown): SettingsLocation {
-  if (typeof value === 'string')
-    return (
-      legacyTabs[value] ??
-      (pages.includes(value as SettingsPage)
-        ? parseSettingsLocation({ page: value })
-        : { page: 'overview' })
-    );
   const entry = record(value);
   const page = entry?.page;
   if (page === 'profiles')

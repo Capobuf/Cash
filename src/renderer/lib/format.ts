@@ -7,6 +7,15 @@ export const eur = (value?: string): string =>
         useGrouping: 'always',
       }).format(Number(value));
 
+/** Whole euro in compact form, for chart axes. */
+export const compactEuro = (value: number): string =>
+  new Intl.NumberFormat('it-IT', {
+    style: 'currency',
+    currency: 'EUR',
+    notation: 'compact',
+    maximumFractionDigits: 0,
+  }).format(value);
+
 export const formatNumber = (value?: string | number, decimals = 0): string =>
   value === undefined
     ? '—'

@@ -58,7 +58,7 @@ export function effectiveCategoryIds(
 export const isBankDebit = (expense: Pick<BankExpense, 'amount'>): boolean =>
   expense.amount.startsWith('-');
 /** What a debit costs, as the positive amount the expense views and totals use. */
-export const bankDebitAmount = (expense: Pick<BankExpense, 'amount'>): string =>
+const bankDebitAmount = (expense: Pick<BankExpense, 'amount'>): string =>
   money(d(expense.amount).neg());
 
 export function isBankExpenseExcluded(

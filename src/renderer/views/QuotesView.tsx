@@ -26,7 +26,7 @@ import {
 } from '../../domain/calculations';
 import { localDate } from '../../domain/calendar';
 import {
-  calculateBreakEven,
+  breakEvenRates,
   calculateRealNeed,
   priceBreakdown,
 } from '../../domain/real-need';
@@ -100,7 +100,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useQuoteController } from '@/hooks/use-quote-controller';
-import { dateIt, decimalInputValue, moneyInputValue } from '@/lib/format';
+import { dateIt, moneyInputValue } from '@/lib/format';
 import {
   missingAnalysisTargets,
   type PartialMetric,
@@ -216,16 +216,7 @@ export function QuotesView({
   );
   const total = calculateQuote(previewItems, rates);
   // The rate that only covers the real need: the floor under every price.
-  const floorRates = snapshotRates(
-    snapshot,
-    need && snapshot
-      ? calculateBreakEven(
-          need.annual,
-          snapshot.fiscal,
-          snapshot.availableClientMinutes,
-        )?.hourly
-      : undefined,
-  );
+  const floorRates = breakEvenRates(snapshot, need);
   const floor = floorRates
     ? calculateQuote(previewItems, floorRates).theoreticalValue
     : undefined;
@@ -754,9 +745,7 @@ export function QuotesView({
               defaultValue={moneyInputValue(quote.commission ?? '')}
               inputMode="decimal"
               onBlur={(event) =>
-                setQuoteValue({
-                  commission: decimalInputValue(event.target.value),
-                })
+                setQuoteValue({ commission: event.target.value })
               }
             />
           </InputGroup>

@@ -132,8 +132,7 @@ it('hands the archive from one computer to another without corrupting it', async
   // A closes; B downloads the copy and works on its own local file.
   unwrap(await a.shared.release());
   expect(await note()).toMatchObject({ state: 'libero' });
-  const pulled = unwrap(await b.shared.sync());
-  expect(pulled).toMatchObject({ decision: { action: 'pull' }, pulled: true });
+  expect(unwrap(await b.shared.sync()).decision).toEqual({ action: 'pull' });
   expect(b.current?.document?.settings.fuelTerritory).toBe('Lazio');
   expect(b.current?.token.documentId).toBe(a.current?.token.documentId);
 
@@ -188,7 +187,9 @@ it('keeps both versions when two computers changed the archive', async () => {
   unwrap(await b.shared.sync());
   unwrap(await b.shared.release());
   expect(unwrap(await a.shared.sync()).decision).toEqual({ action: 'choose' });
-  expect(unwrap(await a.shared.resolve('drive')).pulled).toBe(true);
+  expect(unwrap(await a.shared.resolve('drive')).decision).toEqual({
+    action: 'pull',
+  });
   expect(a.current?.document?.settings.fuelTerritory).toBe('Molise');
   expect(
     (await listLocalCopies(a.archivePath)).some(

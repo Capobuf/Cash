@@ -13,9 +13,8 @@ import {
   type TravelStep,
   type ChoiceStep,
 } from '../../src/domain/model';
-import { emptyAnswers } from '../../src/domain/template-steps';
+import { emptyAnswers, renewIds } from '../../src/domain/template-steps';
 import { answers, choice, row, voce } from '../fixtures/template-steps';
-import { cloneTemplate } from '../../src/domain/catalog';
 import { AppState } from '../../src/renderer/state';
 import { useQuoteController } from '../../src/renderer/hooks/use-quote-controller';
 
@@ -76,7 +75,7 @@ function setup() {
     references: [],
     items: [voce([], 'Preparazione'), voce([leaf()], 'Visita')],
   };
-  const variantTemplate = cloneTemplate({
+  const variantTemplate = renewIds({
     ...meta(),
     name: 'Modello con variante',
     parameters: [],

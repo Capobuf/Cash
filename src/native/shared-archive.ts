@@ -52,8 +52,6 @@ export interface SharedOutcome {
   note?: SharedNote;
   /** When the copy on Drive was saved, if it was read. */
   sharedUpdatedAt?: string;
-  /** The local archive was replaced by the copy on Drive. */
-  pulled?: boolean;
 }
 interface Staged {
   path: string;
@@ -327,7 +325,6 @@ export class SharedArchive {
           return ok(outcome);
         }
         await this.pullFrom(config, staged!);
-        outcome.pulled = true;
       }
       if (decision.action === 'push') await this.push(config, sha);
       // The note changes only when there is news: Drive need not upload it every round.
@@ -396,10 +393,7 @@ export class SharedArchive {
           holder: undefined,
           error: undefined,
         });
-        return ok({
-          decision: { action: keep === 'drive' ? 'pull' : 'push' },
-          pulled: keep === 'drive',
-        });
+        return ok({ decision: { action: keep === 'drive' ? 'pull' : 'push' } });
       } catch (cause) {
         return err(
           this.fail(cause, 'Sincronizzazione con Google Drive non riuscita.'),

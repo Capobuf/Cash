@@ -58,10 +58,10 @@ import {
 import { FinancialCharts } from '@/components/FinancialDashboard';
 import {
   FinancialDetails,
-  monthNames,
+  shortMonths,
   type DetailTarget,
 } from '@/components/FinancialDetails';
-import { dateIt, eur, formatNumber } from '@/lib/format';
+import { compactEuro, dateIt, eur, formatNumber } from '@/lib/format';
 import { FiscalCorrectionDialog } from './FiscalCorrectionDialog';
 import { MoneyFlowChart } from './MoneyFlowChart';
 
@@ -70,14 +70,6 @@ interface FiscalCorrectionControls {
   correctionDisabled?: boolean;
 }
 
-const compactEuro = (value: number) =>
-  new Intl.NumberFormat('it-IT', {
-    style: 'currency',
-    currency: 'EUR',
-    notation: 'compact',
-    maximumFractionDigits: 0,
-  }).format(value);
-const shortMonths = monthNames.map((name) => name.slice(0, 3));
 const negative = (value: string | undefined) =>
   value !== undefined && d(value).lt(0);
 

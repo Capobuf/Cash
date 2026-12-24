@@ -13,6 +13,11 @@ import { AppState } from '../../src/renderer/state';
 import { choice, option, time, voce } from './template-steps';
 
 const state = new AppState();
+// What the native side hears about unsaved work.
+let nativeDirty = false;
+Object.assign(window, {
+  cash: { setDirty: (dirty: boolean) => (nativeDirty = dirty) },
+});
 const root = createRoot(document.getElementById('root')!);
 let source: Template;
 let snapshot = '';
@@ -131,6 +136,8 @@ export function info() {
         ),
       ) ?? null,
     dirty: document.body.textContent?.includes('Modifiche non salvate'),
+    // The draft is announced: leaving the screen or closing Cash asks first.
+    guarded: state.holdsDraft && nativeDirty,
     canUndo: !document.querySelector<HTMLButtonElement>(
       '[aria-label="Annulla modifica"]',
     )!.disabled,

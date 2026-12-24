@@ -8,6 +8,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -49,8 +50,12 @@ import {
   openArchive,
   restoreArchiveCopy,
   saveArchive,
+  snapshotArchive,
 } from '../../src/native/persistence';
-import { rememberArchive } from '../../src/native/preferences';
+import {
+  rememberArchive,
+  updatePreferences,
+} from '../../src/native/preferences';
 import {
   listLocalCopies,
   pruneSafetyCopies,
@@ -59,6 +64,7 @@ import {
 } from '../../src/native/safety-copies';
 import { STORAGE_VERSION } from '../../src/native/sqlite-document';
 import { runSchemaMigrations } from '../../src/native/sqlite-migrations';
+import type { ArchiveSession } from '../../src/shared/archive';
 import type { DatabaseState } from '../../src/shared/database';
 
 const native = vi.hoisted(() => ({ directory: '' }));
@@ -492,21 +498,64 @@ describe('diagnostica', () => {
     expect(report).toContain('Stato archivio: blocking-error');
     expect(report).toContain('DB_CORRUPT');
     expect(report).not.toContain(homedir());
-    expect(report).not.toContain('Studio Rossi');
+    // Neither the folders nor any word of the name survive.
+    expect(report).not.toContain('Studio');
+    expect(report).not.toContain('Documenti');
     expect(report).toContain('<file>.sqlite');
   });
 });
 
 describe('coordinatore del database', () => {
-  const coordinator = (states: DatabaseState[] = []) =>
+  const coordinator = (
+    states: DatabaseState[] = [],
+    reloaded: (session: ArchiveSession) => void = () => undefined,
+  ) =>
     new DatabaseManager({
       userData: root,
       defaultBackupDestination: join(root, 'backups'),
       closing: () => false,
       changed: (state) => states.push(state),
       backupChanged: () => undefined,
-      reloaded: () => undefined,
+      reloaded,
     });
+
+  it('avvisa l’interfaccia quando la sincronizzazione scarica la copia condivisa', async () => {
+    const drive = join(root, 'Drive');
+    const origin = join(root, 'Altro computer');
+    await mkdir(drive);
+    await mkdir(origin);
+    const document = createEmptyDocument();
+    document.settings.fuelTerritory = 'Sicilia';
+    const published = unwrap(
+      await createArchive(join(origin, 'Cash.sqlite'), document),
+    );
+    // A closed, self-contained copy, as the other computer publishes it.
+    unwrap(
+      await snapshotArchive(
+        published.path,
+        join(drive, 'Cash.sqlite'),
+        published.token,
+      ),
+    );
+    closeArchive(published.path);
+    unwrap(
+      await updatePreferences({
+        shared: { folder: drive, computerId: randomUUID() },
+      }),
+    );
+    const reloaded: ArchiveSession[] = [];
+    const db = coordinator([], (session) => reloaded.push(session));
+    // The periodic synchronization, with no dialog and nobody asking.
+    expect(unwrap(await db.shared.sync()).decision).toEqual({
+      action: 'pull',
+    });
+    expect(reloaded).toHaveLength(1);
+    expect(reloaded[0]).toBe(db.current);
+    expect(reloaded[0]!.document!.settings.fuelTerritory).toBe('Sicilia');
+    // The new archive starts its first automatic backup: let it end before the folder goes.
+    await db.backups.check();
+    await db.backups.finish(false);
+  });
 
   it('ripristina nell’archivio che non si apre, mettendolo in quarantena', async () => {
     const work = join(root, 'Lavoro');

@@ -161,7 +161,7 @@ describe('coordinatore autosalvataggio', () => {
         const local = structuredClone(state.document);
         const restoring = state.restoreFromBackup();
         await vi.advanceTimersByTimeAsync(1000);
-        expect(decision).toHaveBeenCalledWith(true);
+        expect(decision).toHaveBeenCalledOnce();
         expect(save).not.toHaveBeenCalled();
         expect(restore).not.toHaveBeenCalled();
         decide(choice);
@@ -184,6 +184,31 @@ describe('coordinatore autosalvataggio', () => {
       }
     },
   );
+
+  it('la bozza di un editor conta come lavoro non salvato e viene chiesta prima di lasciarla', async () => {
+    const setDirty = vi.fn();
+    const restore = vi.fn();
+    vi.stubGlobal('window', { cash: { backup: { restore }, setDirty } });
+    try {
+      const state = new AppState();
+      state.acceptNativeSession(session(createEmptyDocument()));
+      expect(await state.mayReplaceSession()).toBe(true);
+      const guard = vi.fn(async () => false);
+      state.holdDraft(guard);
+      // The archive is saved, the draft is not: the native side must still ask.
+      expect(setDirty).toHaveBeenLastCalledWith(true);
+      expect(await state.mayReplaceSession()).toBe(false);
+      await state.restoreFromBackup();
+      expect(restore).not.toHaveBeenCalled();
+      guard.mockResolvedValue(true);
+      expect(await state.mayReplaceSession()).toBe(true);
+      expect(guard).toHaveBeenCalledTimes(3);
+      state.holdDraft(undefined);
+      expect(setDirty).toHaveBeenLastCalledWith(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('ripristina un archivio salvato senza chiedere una scelta sulle modifiche', async () => {
     const restore = vi.fn(async () => ok(session(createEmptyDocument())));

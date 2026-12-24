@@ -40,6 +40,7 @@ export const monthNames = [
   'Novembre',
   'Dicembre',
 ];
+export const shortMonths = monthNames.map((name) => name.slice(0, 3));
 
 /** 'other' = every outflow but taxes. */
 export type OutflowKind = 'all' | 'tax' | 'other' | 'uncategorized';

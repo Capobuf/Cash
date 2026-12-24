@@ -61,6 +61,21 @@ it('opens the project downloads page even when automatic updates are unsupported
   }
 });
 
+it.skipIf(process.platform !== 'win32')(
+  'never downloads, installs, downgrades or takes a prerelease on its own',
+  async () => {
+    const updates = await import('../../src/native/updates');
+    updates.initializeCashUpdates(() => undefined);
+    const { autoUpdater } = (await import('electron-updater')).default;
+    expect(autoUpdater).toMatchObject({
+      autoDownload: false,
+      autoInstallOnAppQuit: false,
+      allowPrerelease: false,
+      allowDowngrade: false,
+    });
+  },
+);
+
 it('reports a downloads page opening failure without changing updater status', async () => {
   const updates = await import('../../src/native/updates');
   const status = updates.getCashUpdateStatus();

@@ -1,5 +1,5 @@
 import { isBankDebit, normalizeBankDescription } from './bank-expenses';
-import { d, money } from './decimal';
+import { d, money, parseDecimalInput } from './decimal';
 import {
   err,
   meta,
@@ -159,8 +159,8 @@ export function prepareBankExpense(
       code: 'VALIDATION',
       message: 'La spesa non è più presente nell’archivio.',
     });
-  const input = draft.amount.trim().replace(',', '.');
-  if (!/^\d+(?:\.\d{1,2})?$/.test(input) || d(input).lte(0))
+  const amount = parseDecimalInput(draft.amount, 2);
+  if (!amount.ok || d(amount.value).lte(0))
     return err({
       code: 'VALIDATION',
       message:
@@ -172,7 +172,7 @@ export function prepareBankExpense(
   const row = bankExpenseRowSchema.safeParse({
     date: draft.date,
     description: normalizeBankDescription(draft.description),
-    amount: money(credit ? d(input) : d(input).neg()),
+    amount: money(credit ? amount.value : d(amount.value).neg()),
   });
   if (!row.success)
     return err({

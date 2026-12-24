@@ -154,9 +154,11 @@ export function calculateFiscalAdvances(
 ) {
   const substituteTax = d(projection.substituteTax);
   const taxAdvance = substituteTax.lte('51.65') ? d(0) : substituteTax;
+  // Two equal instalments for the forfait regime (Agenzia delle Entrate,
+  // risoluzione 93/E of 12/11/2019), not the ordinary 40% and 60%.
   const taxFirst = taxAdvance.lt('257.52')
     ? '0.00'
-    : money(taxAdvance.mul('0.4'));
+    : money(taxAdvance.mul('0.5'));
   const referenceContributions = d(projection.contributionBase)
     .mul(contributionRate)
     .div(100);
@@ -533,7 +535,6 @@ export interface ItemAnalysis {
   chosenPrice?: string;
   minutesPartial: boolean;
   expensesPartial: boolean;
-  timeValuePartial: boolean;
   theoreticalPartial: boolean;
   blockers: string[];
 }
@@ -609,7 +610,6 @@ export function calculateItem(item: QuoteItem, rates?: Rates): ItemAnalysis {
     chosenPrice: item.chosenPrice,
     minutesPartial,
     expensesPartial,
-    timeValuePartial: minutesPartial,
     theoreticalPartial,
     blockers,
   };
@@ -706,10 +706,6 @@ export function calculateQuote(
     ),
     expensesPartial: analyses.some(
       (analysis) => analysis.expensesPartial || analysis.expenses === undefined,
-    ),
-    timeValuePartial: analyses.some(
-      (analysis) =>
-        analysis.timeValuePartial || analysis.timeValue === undefined,
     ),
     theoreticalPartial,
     blockers: blockingItems,

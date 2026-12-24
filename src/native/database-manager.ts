@@ -99,11 +99,15 @@ export class DatabaseManager {
       writeConfig: (shared) =>
         updatePreferences({ shared: shared ?? undefined }),
       // The restore flow: verified staging, safety copy of the replaced data.
-      pull: (path) =>
-        this.restore(
+      // The renderer hears of it here, whoever started the synchronization.
+      pull: async (path) => {
+        const pulled = await this.restore(
           async () => ok(path),
           async () => true,
-        ),
+        );
+        if (pulled.ok) services.reloaded(pulled.value);
+        return pulled;
+      },
       changed: (state) => services.sharedChanged?.(state),
     });
   }

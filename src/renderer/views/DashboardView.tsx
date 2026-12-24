@@ -13,6 +13,7 @@ import {
 import { AsciiHero } from '@/components/AsciiHero';
 import { completedMonthsTrend, Sparkline } from '@/components/Sparkline';
 import { calculateProfile } from '../../domain/calculations';
+import { localDate } from '../../domain/calendar';
 import { Amount } from '@/components/Amount';
 import { calculateFinancialOverview } from '../../domain/financial-overview';
 import { quoteTitle } from '../../domain/quotes';
@@ -66,7 +67,7 @@ export function DashboardView({
   onNavigate?: (view: View) => void;
 }) {
   const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const today = localDate(now);
   // Same source as Situazione finanziaria and Analisi spese: no duplicated totals.
   const overview = useMemo(
     () => calculateFinancialOverview(doc, year, today),

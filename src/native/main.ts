@@ -274,7 +274,6 @@ async function askKeep(
 async function sharedFlow(): Promise<void> {
   if (sharedFlowActive) return;
   sharedFlowActive = true;
-  let pulled = false;
   try {
     let ignoreNote = false;
     for (;;) {
@@ -292,14 +291,10 @@ async function sharedFlow(): Promise<void> {
         if (choice.response === 0) continue;
         return;
       }
-      pulled ||= Boolean(result.value.pulled);
       const { decision } = result.value;
       if (decision.action === 'choose') {
         const keep = await askKeep(result.value);
-        if (keep) {
-          const resolved = await db.shared.resolve(keep);
-          pulled ||= resolved.ok && Boolean(resolved.value.pulled);
-        }
+        if (keep) await db.shared.resolve(keep);
         return;
       }
       if (decision.action !== 'wait') return;
@@ -313,8 +308,6 @@ async function sharedFlow(): Promise<void> {
     }
   } finally {
     sharedFlowActive = false;
-    // Only a download replaces the renderer's session: its pending edits are never dropped otherwise.
-    if (pulled && db.current) send(IPC.appArchiveReloaded, db.current);
   }
 }
 /** Every few minutes: publishes saved changes while this computer holds the archive. */
@@ -1140,6 +1133,12 @@ async function createWindow(): Promise<void> {
     },
   }));
   createdWindow.removeMenu();
+  // Cash is one page: a dropped file or a link must never replace it, since
+  // whatever loads in this window gets the preload API.
+  createdWindow.webContents.on('will-navigate', (event) =>
+    event.preventDefault(),
+  );
+  createdWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   windowState.manage(createdWindow);
   const reveal = () => {
     if (createdWindow.isDestroyed() || createdWindow.isVisible()) return;
@@ -1153,6 +1152,8 @@ async function createWindow(): Promise<void> {
   createdWindow.on('focus', () => void detectExternalChange());
   // Mouse back/forward buttons (Windows app-command) walk the renderer's in-page history.
   createdWindow.on('app-command', (_event, command) => {
+    // Unsaved work (an editor's draft included) is on the screen: stay on it.
+    if (db.dirty) return;
     const history = createdWindow.webContents.navigationHistory;
     if (command === 'browser-backward' && history.canGoBack()) history.goBack();
     if (command === 'browser-forward' && history.canGoForward())
